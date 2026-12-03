@@ -1,0 +1,560 @@
+const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
+const DEFAULT_TIMEOUT_MS = 25000;
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+
+const clientCache = new Map();
+const inFlightRequests = new Map();
+const MAX_CLIENT_CACHE = 200;
+
+export const IMAGE_SIZES = {
+  posterSm: 'w342',
+  posterMd: 'w500',
+  backdropMd: 'w780',
+  backdropLg: 'w1280',
+  backdropOriginal: 'original',
+  profile: 'w185',
+  still: 'w500',
+  logo: 'w154',
+};
+
+export function getImageUrl(path, size = IMAGE_SIZES.posterMd) {
+  if (!path || typeof path !== 'string') return null;
+  const clean = path.startsWith('/') ? path : `/${path}`;
+  return `${TMDB_IMAGE_BASE}/${size}${clean}`;
+}
+
+export function normalizeMediaItem(raw, fallbackType = null) {
+  if (!raw || !raw.id) return null;
+  const mediaType =
+    raw.media_type === 'movie' || raw.media_type === 'tv'
+      ? raw.media_type
+      : fallbackType || (raw.first_air_date || raw.name ? 'tv' : 'movie');
+
+  const title = raw.title || raw.name || raw.original_title || raw.original_name || 'Untitled';
+  const releaseDate = raw.release_date || raw.first_air_date || '';
+  const year = releaseDate ? String(releaseDate).slice(0, 4) : '';
+
+  return {
+    id: raw.id,
+    mediaType,
+    title,
+    overview: raw.overview || '',
+    posterPath: raw.poster_path || null,
+    backdropPath: raw.backdrop_path || null,
+    releaseDate,
+    year,
+    voteAverage: typeof raw.vote_average === 'number' ? raw.vote_average : 0,
+    voteCount: typeof raw.vote_count === 'number' ? raw.vote_count : 0,
+    popularity: typeof raw.popularity === 'number' ? raw.popularity : 0,
+    genreIds: Array.isArray(raw.genre_ids)
+      ? raw.genre_ids
+      : Array.isArray(raw.genres)
+      ? raw.genres.map((g) => g.id)
+      : [],
+    originalLanguage: raw.original_language || 'en',
+  };
+}
+
+function setClientCache(key, value, ttlMs) {
+  if (clientCache.size >= MAX_CLIENT_CACHE) {
+    const oldestKey = clientCache.keys().next().value;
+    if (oldestKey !== undefined) clientCache.delete(oldestKey);
+  }
+  clientCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
+function getClientCache(key) {
+  const hit = clientCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    clientCache.delete(key);
+    return null;
+  }
+  return hit.value;
+}
+
+async function fetchTmdb(endpoint, params = {}, { signal, ttlMs = 5 * 60 * 1000 } = {}) {
+  const cleanEndpoint = endpoint.replace(/^\/+/, '');
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      query.set(k, String(v));
+    }
+  });
+  if (!query.has('language')) {
+    query.set('language', 'en-US');
+  }
+
+  const url = `/api/tmdb/${cleanEndpoint}?${query.toString()}`;
+  const cached = getClientCache(url);
+  if (cached) return cached;
+
+  if (!signal && inFlightRequests.has(url)) {
+    return inFlightRequests.get(url);
+  }
+
+  const run = async () => {
+    const timeoutController = new AbortController();
+    const timeoutId = setTimeout(() => timeoutController.abort(), DEFAULT_TIMEOUT_MS);
+
+    const onExternalAbort = () => timeoutController.abort();
+    if (signal) {
+      if (signal.aborted) {
+        clearTimeout(timeoutId);
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await fetch(url, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: timeoutController.signal,
+        });
+
+        const data = await response.json().catch(() => null);
+        if (response.ok) {
+          setClientCache(url, data, ttlMs);
+          return data;
+        }
+
+        if (attempt === 0 && RETRYABLE_STATUSES.has(response.status)) {
+          const retryAfterSec = Number(response.headers?.get?.('retry-after') || 0);
+          const delayMs = retryAfterSec > 0 ? Math.min(retryAfterSec * 1000, 2000) : 350;
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          if (signal?.aborted || timeoutController.signal.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
+          continue;
+        }
+
+        const message = data?.error || `Request failed (${response.status})`;
+        const error = new Error(message);
+        error.status = response.status;
+        throw error;
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
+      inFlightRequests.delete(url);
+    }
+  };
+
+  const promise = run();
+  if (!signal) {
+    inFlightRequests.set(url, promise);
+  }
+  return promise;
+}
+
+function normalizeList(data, fallbackType = null) {
+  const results = Array.isArray(data?.results) ? data.results : [];
+  return results
+    .filter((item) => item && item.media_type !== 'person')
+    .map((item) => normalizeMediaItem(item, fallbackType))
+    .filter(Boolean);
+}
+
+export async function getTrendingAll(timeWindow = 'day', options = {}) {
+  const data = await fetchTmdb(`trending/all/${timeWindow}`, {}, options);
+  return normalizeList(data);
+}
+
+export async function getTrendingMovies(timeWindow = 'day', options = {}) {
+  const data = await fetchTmdb(`trending/movie/${timeWindow}`, {}, options);
+  return normalizeList(data, 'movie');
+}
+
+export async function getTrendingTv(timeWindow = 'day', options = {}) {
+  const data = await fetchTmdb(`trending/tv/${timeWindow}`, {}, options);
+  return normalizeList(data, 'tv');
+}
+
+export async function getPopularMovies(page = 1, options = {}) {
+  const data = await fetchTmdb('movie/popular', { page }, options);
+  return normalizeList(data, 'movie');
+}
+
+export async function getPopularTv(page = 1, options = {}) {
+  const data = await fetchTmdb('tv/popular', { page }, options);
+  return normalizeList(data, 'tv');
+}
+
+export async function getTopRatedMovies(page = 1, options = {}) {
+  const data = await fetchTmdb('movie/top_rated', { page }, options);
+  return normalizeList(data, 'movie');
+}
+
+export async function getTopRatedTv(page = 1, options = {}) {
+  const data = await fetchTmdb('tv/top_rated', { page }, options);
+  return normalizeList(data, 'tv');
+}
+
+export async function getUpcomingMovies(page = 1, options = {}) {
+  const data = await fetchTmdb('movie/upcoming', { page }, options);
+  return normalizeList(data, 'movie');
+}
+
+export async function getNowPlayingMovies(page = 1, options = {}) {
+  const data = await fetchTmdb('movie/now_playing', { page }, options);
+  return normalizeList(data, 'movie');
+}
+
+export async function getGenreMaps(options = {}) {
+  const [movieGenres, tvGenres] = await Promise.all([
+    fetchTmdb('genre/movie/list', {}, { ...options, ttlMs: 60 * 60 * 1000 }),
+    fetchTmdb('genre/tv/list', {}, { ...options, ttlMs: 60 * 60 * 1000 }),
+  ]);
+
+  const map = {};
+  for (const g of movieGenres?.genres || []) {
+    map[g.id] = g.name;
+  }
+  for (const g of tvGenres?.genres || []) {
+    map[g.id] = g.name;
+  }
+  return {
+    byId: map,
+    movie: movieGenres?.genres || [],
+    tv: tvGenres?.genres || [],
+  };
+}
+
+export async function discoverTitles(mediaType = 'movie', params = {}, options = {}) {
+  const endpoint = mediaType === 'tv' ? 'discover/tv' : 'discover/movie';
+  const data = await fetchTmdb(
+    endpoint,
+    {
+      include_adult: false,
+      sort_by: 'popularity.desc',
+      ...params,
+    },
+    options
+  );
+  return normalizeList(data, mediaType);
+}
+
+export async function getKoreanDramas(options = {}) {
+  return discoverTitles(
+    'tv',
+    {
+      with_original_language: 'ko',
+      with_genres: '18',
+      'vote_count.gte': 15,
+    },
+    options
+  );
+}
+
+export async function getAnimeSeries(options = {}) {
+  return discoverTitles(
+    'tv',
+    {
+      with_original_language: 'ja',
+      with_genres: '16',
+      'vote_count.gte': 30,
+    },
+    options
+  );
+}
+
+export async function searchMulti(query, page = 1, options = {}) {
+  const trimmed = (query || '').trim();
+  if (!trimmed) return { results: [], totalPages: 0, totalResults: 0 };
+
+  const data = await fetchTmdb(
+    'search/multi',
+    {
+      query: trimmed,
+      page,
+      include_adult: false,
+    },
+    { ...options, ttlMs: 2 * 60 * 1000 }
+  );
+
+  return {
+    results: normalizeList(data),
+    totalPages: data?.total_pages || 1,
+    totalResults: data?.total_results || 0,
+  };
+}
+
+function normalizeSearchText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function levenshteinDistance(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+
+  const prev = new Array(b.length + 1);
+  const curr = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+export function scoreTitleSimilarity(query, title) {
+  const q = normalizeSearchText(query);
+  const t = normalizeSearchText(title);
+  if (!q || !t) return 0;
+  if (q === t) return 1;
+  if (t.includes(q)) {
+    return 0.86 + Math.min(0.12, (q.length / t.length) * 0.12);
+  }
+
+  const fullSim = 1 - levenshteinDistance(q, t) / Math.max(q.length, t.length);
+  const qTokens = q.split(' ').filter(Boolean);
+  const tTokens = t.split(' ').filter(Boolean);
+
+  let bestWindowSim = 0;
+  const multiWordFactor = qTokens.length === 1 && tTokens.length > 1 ? 0.85 : 1;
+  for (let i = 0; i < tTokens.length; i++) {
+    const single = tTokens[i];
+    const singleSim = (1 - levenshteinDistance(q, single) / Math.max(q.length, single.length)) * multiWordFactor;
+    if (singleSim > bestWindowSim) bestWindowSim = singleSim;
+
+    if (i + 1 < tTokens.length) {
+      const pair = `${single} ${tTokens[i + 1]}`;
+      const pairSim = 1 - levenshteinDistance(q, pair) / Math.max(q.length, pair.length);
+      if (pairSim > bestWindowSim) bestWindowSim = pairSim;
+    }
+  }
+
+  let tokenSum = 0;
+  for (const qt of qTokens) {
+    let bestToken = 0;
+    for (const tt of tTokens) {
+      const sim = tt.startsWith(qt)
+        ? 0.9
+        : 1 - levenshteinDistance(qt, tt) / Math.max(qt.length, tt.length);
+      if (sim > bestToken) bestToken = sim;
+    }
+    tokenSum += bestToken;
+  }
+  const tokenAvgSim = qTokens.length > 0 ? (tokenSum / qTokens.length) * 0.95 : 0;
+
+  return Math.max(fullSim, bestWindowSim, tokenAvgSim);
+}
+
+function buildFallbackSearchQueries(query) {
+  const normalized = normalizeSearchText(query);
+  if (!normalized) return [];
+  const words = normalized.split(' ').filter((w) => w.length >= 2);
+  const candidates = [];
+
+  const byLength = [...words].sort((a, b) => b.length - a.length);
+  if (byLength[0] && byLength[0].length >= 4 && byLength[0] !== normalized) {
+    candidates.push(byLength[0]);
+  }
+
+  const primary = words[0] || normalized;
+  if (primary.length >= 4) {
+    const longPrefix = Math.min(primary.length - 1, Math.max(4, Math.ceil(primary.length * 0.58)));
+    const shortPrefix = Math.max(3, Math.floor(primary.length * 0.45));
+    candidates.push(primary.slice(0, longPrefix));
+    if (shortPrefix < longPrefix) candidates.push(primary.slice(0, shortPrefix));
+  } else if (primary.length === 3) {
+    candidates.push(primary.slice(0, 2));
+  }
+
+  return [...new Set(candidates)].filter((c) => c.length >= 2 && c !== normalized).slice(0, 3);
+}
+
+/**
+ * Finds the closest matching titles when an exact TMDB search returns no results.
+ * Combines local catalog items with progressive TMDB prefix/keyword lookups ranked by similarity.
+ */
+export async function findClosestMatches(query, { localPool = [], signal } = {}) {
+  const trimmed = (query || '').trim();
+  if (!trimmed) return { matches: [], suggestedTitle: '' };
+
+  const fallbackQueries = buildFallbackSearchQueries(trimmed);
+  const remoteResponses = await Promise.allSettled(
+    fallbackQueries.map((fq) => searchMulti(fq, 1, { signal }))
+  );
+
+  for (const res of remoteResponses) {
+    if (res.status === 'rejected' && res.reason?.name === 'AbortError') {
+      throw res.reason;
+    }
+  }
+
+  const seen = new Set();
+  const candidates = [];
+  const addCandidate = (item) => {
+    if (!item || !item.id) return;
+    const key = `${item.mediaType}-${item.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(item);
+  };
+
+  for (const res of remoteResponses) {
+    if (res.status === 'fulfilled') {
+      for (const item of res.value.results || []) addCandidate(item);
+    }
+  }
+  for (const item of localPool) addCandidate(item);
+
+  const scored = candidates
+    .map((item) => {
+      const similarity = scoreTitleSimilarity(trimmed, item.title);
+      const popularityBoost = Math.min(Math.log10((item.popularity || 0) + 1) * 0.04, 0.12);
+      return { item, similarity, totalScore: similarity + popularityBoost };
+    })
+    .filter((entry) => entry.similarity >= 0.36)
+    .sort((a, b) => b.totalScore - a.totalScore);
+
+  const matches = scored.slice(0, 18).map((entry) => entry.item);
+  return {
+    matches,
+    suggestedTitle: matches[0]?.title || '',
+  };
+}
+
+export async function getTitleDetails(mediaType, id, options = {}) {
+  const type = mediaType === 'tv' ? 'tv' : 'movie';
+  const append =
+    type === 'tv'
+      ? 'credits,videos,similar,recommendations,watch/providers,content_ratings'
+      : 'credits,videos,similar,recommendations,watch/providers,release_dates';
+
+  const data = await fetchTmdb(
+    `${type}/${id}`,
+    { append_to_response: append },
+    { ...options, ttlMs: 10 * 60 * 1000 }
+  );
+
+  const normalized = normalizeMediaItem(data, type);
+  const videos = Array.isArray(data?.videos?.results) ? data.videos.results : [];
+
+  return {
+    ...normalized,
+    tagline: data?.tagline || '',
+    status: data?.status || '',
+    runtime: data?.runtime || (Array.isArray(data?.episode_run_time) ? data.episode_run_time[0] : null) || null,
+    genres: Array.isArray(data?.genres) ? data.genres : [],
+    numberOfSeasons: data?.number_of_seasons || null,
+    numberOfEpisodes: data?.number_of_episodes || null,
+    seasons: Array.isArray(data?.seasons) ? data.seasons : [],
+    cast: Array.isArray(data?.credits?.cast) ? data.credits.cast.slice(0, 16) : [],
+    crew: Array.isArray(data?.credits?.crew) ? data.credits.crew : [],
+    videos,
+    officialTrailer: pickOfficialTrailer(videos),
+    similar: normalizeList(data?.similar, type),
+    recommendations: normalizeList(data?.recommendations, type),
+    watchProvidersByRegion: data?.['watch/providers']?.results || {},
+    certification: extractCertification(data, type),
+  };
+}
+
+export async function getSeasonDetails(tvId, seasonNumber, options = {}) {
+  const data = await fetchTmdb(
+    `tv/${tvId}/season/${seasonNumber}`,
+    {},
+    { ...options, ttlMs: 10 * 60 * 1000 }
+  );
+  return {
+    id: data?.id,
+    name: data?.name || `Season ${seasonNumber}`,
+    overview: data?.overview || '',
+    seasonNumber: data?.season_number ?? seasonNumber,
+    airDate: data?.air_date || '',
+    episodes: Array.isArray(data?.episodes) ? data.episodes : [],
+  };
+}
+
+export async function getRecommendationsForUser(seedItems = [], options = {}) {
+  const seeds = seedItems.slice(0, 2);
+  if (seeds.length > 0) {
+    try {
+      const responses = await Promise.all(
+        seeds.map((item) =>
+          fetchTmdb(`${item.mediaType === 'tv' ? 'tv' : 'movie'}/${item.id}/recommendations`, {}, options)
+        )
+      );
+      const seen = new Set(seedItems.map((s) => `${s.mediaType}-${s.id}`));
+      const merged = [];
+      for (let i = 0; i < responses.length; i++) {
+        const type = seeds[i].mediaType === 'tv' ? 'tv' : 'movie';
+        for (const item of normalizeList(responses[i], type)) {
+          const key = `${item.mediaType}-${item.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(item);
+          }
+        }
+      }
+      if (merged.length >= 6) {
+        return merged.slice(0, 20);
+      }
+    } catch {
+      // Fall back to curated discovery picks if seed recommendations fail
+    }
+  }
+
+  return discoverTitles(
+    'movie',
+    {
+      sort_by: 'vote_average.desc',
+      'vote_count.gte': 1200,
+      'vote_average.gte': 7.5,
+    },
+    options
+  );
+}
+
+export function pickOfficialTrailer(videos = []) {
+  if (!Array.isArray(videos) || videos.length === 0) return null;
+  const ytVideos = videos.filter((v) => v.site === 'YouTube' && v.key);
+  if (ytVideos.length === 0) return null;
+
+  const scoreVideo = (v) => {
+    let score = 0;
+    if (v.official) score += 100;
+    if (v.type === 'Trailer') score += 50;
+    else if (v.type === 'Teaser') score += 30;
+    else if (v.type === 'Clip') score += 10;
+    if (/official trailer/i.test(v.name || '')) score += 25;
+    return score;
+  };
+
+  return [...ytVideos].sort((a, b) => scoreVideo(b) - scoreVideo(a))[0];
+}
+
+function extractCertification(data, mediaType) {
+  if (mediaType === 'tv') {
+    const results = data?.content_ratings?.results || [];
+    const us = results.find((r) => r.iso_3166_1 === 'US') || results[0];
+    return us?.rating || '';
+  }
+  const results = data?.release_dates?.results || [];
+  const us = results.find((r) => r.iso_3166_1 === 'US') || results[0];
+  const match = us?.release_dates?.find((rd) => rd.certification);
+  return match?.certification || '';
+}
+
+export function formatRuntime(minutes) {
+  if (!minutes || typeof minutes !== 'number') return '';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}

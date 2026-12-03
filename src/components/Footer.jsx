@@ -1,0 +1,119 @@
+import React, { useState } from 'react';
+import { ArrowUpRight, X } from 'lucide-react';
+import { CinovaWordmark } from './Navbar';
+
+const INFO_CONTENT = {
+  about: {
+    title: 'About CINOVA',
+    body: 'CINOVA is a curated streaming discovery platform designed for exploring trending films, global series, cast details, official trailers, and lawful watch providers powered by The Movie Database (TMDB).',
+  },
+  contact: {
+    title: 'Contact CINOVA',
+    body: 'For catalog inquiries, press, or technical feedback, reach the CINOVA product team at hello@cinova.example.',
+  },
+  privacy: {
+    title: 'Privacy Policy',
+    body: 'CINOVA respects your privacy. Your My List watchlist, liked titles, recent searches, and region preferences are stored exclusively in your browser LocalStorage and are never sold or shared.',
+  },
+  terms: {
+    title: 'Terms of Use',
+    body: 'CINOVA is a discovery guide and official trailer viewer. Metadata and artwork are provided by TMDB, and watch provider availability is attributed to JustWatch. Always use authorized streaming services.',
+  },
+  help: {
+    title: 'Help Center',
+    body: 'Use the top navigation bar to switch between Home, Movies, TV Shows, K-Drama, Anime, Trending, and My List. Click any card for full synopsis, cast, TV season episodes, official trailers, and regional watch providers.',
+  },
+};
+
+export default function Footer() {
+  const [activeDoc, setActiveDoc] = useState(null);
+
+  const links = [
+    { id: 'about', label: 'About CINOVA' },
+    { id: 'contact', label: 'Contact' },
+    { id: 'privacy', label: 'Privacy' },
+    { id: 'terms', label: 'Terms' },
+    { id: 'help', label: 'Help' },
+  ];
+
+  return (
+    <>
+      <footer className="border-t border-white/10 bg-[#080808] mt-12">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14 py-10 sm:py-12">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="space-y-2 max-w-md">
+              <CinovaWordmark />
+              <p className="text-xs text-[#808080] leading-relaxed">
+                Cinematic discovery for films and series. Metadata and artwork powered by TMDB. Lawful streaming availability via JustWatch.
+              </p>
+            </div>
+
+            <nav className="flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Footer navigation">
+              {links.map((link) => (
+                <button
+                  key={link.id}
+                  type="button"
+                  onClick={() => setActiveDoc(INFO_CONTENT[link.id])}
+                  className="text-xs sm:text-sm text-[#B3B3B3] hover:text-white transition cursor-pointer"
+                >
+                  {link.label}
+                </button>
+              ))}
+            </nav>
+          </div>
+
+          <div className="mt-8 pt-6 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#808080]">
+            <p>&copy; {new Date().getFullYear()} CINOVA Entertainment Discovery. All rights reserved.</p>
+            <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+          </div>
+
+          <div className="mt-6 pt-5 border-t border-white/5 flex justify-center">
+            <a
+              href="https://amal42.pages.dev"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ fontFamily: 'var(--font-display)' }}
+              className="group inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-[#E50914]/50 shadow-[0_0_24px_rgba(229,9,20,0.08)] hover:shadow-[0_0_28px_rgba(229,9,20,0.22)] text-sm sm:text-base font-medium tracking-wide transition-all duration-300"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#E50914] shadow-[0_0_8px_#E50914]" />
+              <span className="text-[#B3B3B3] group-hover:text-white transition-colors">
+                Designed and engineered by{' '}
+                <span className="font-bold bg-gradient-to-r from-white via-[#ffe5e7] to-[#ff4d57] bg-clip-text text-transparent">
+                  Amal
+                </span>
+              </span>
+              <ArrowUpRight className="w-4 h-4 text-[#E50914] transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            </a>
+          </div>
+        </div>
+      </footer>
+
+      {activeDoc && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setActiveDoc(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-6 shadow-2xl animate-modal-enter"
+          >
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-lg font-bold text-white">{activeDoc.title}</h3>
+              <button
+                type="button"
+                onClick={() => setActiveDoc(null)}
+                aria-label="Close dialog"
+                className="p-1.5 rounded-full hover:bg-white/10 text-[#B3B3B3] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm text-[#B3B3B3] leading-relaxed">{activeDoc.body}</p>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
