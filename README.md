@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/openflix-logo.jpg" alt="OpenFlix Logo" width="440" />
+  <img src="docs/openflix-logo.png" alt="OpenFlix Logo" width="440" />
 
   # OpenFlix (`CINOVA` Streaming Discovery Platform)
 
@@ -195,7 +195,7 @@ npm test
 ```text
 openflix/
 ├── docs/
-│   └── openflix-logo.jpg          # OpenFlix repository brand logo
+│   └── openflix-logo.png          # Transparent OpenFlix repository brand logo
 ├── migrations/
 │   └── 0001_init.sql              # D1 database schema (users, watchlist, history, progress, preferences)
 ├── public/                        # Static PWA icons, _headers, robots.txt, llms.txt, static sitemap
