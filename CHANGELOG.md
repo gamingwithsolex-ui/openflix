@@ -1,6 +1,6 @@
 # Changelog
 
-- 2026-12-05 (`shared/movieboxProvider.mjs`, `shared/apiHandlers.mjs`, `tests/cinova.test.mjs`): Added MovieBox H5 Web BFF (`h5-api.aoneroom.com`) resolution with dynamic player `Referer` + browser `User-Agent` (`rf`) header forwarding on `/api/streams/media` & `/api/streams/subtitle` (fixing `bcdnxw.hakunaymatata.com` HTTP `428`/`429`), TV season-suffix title matching (`rankMovieBoxSubjects`), and H5 gateway probing in `/probe`.
+- 2026-12-05 (`shared/movieboxProvider.mjs`, `shared/apiHandlers.mjs`, `relay/server.mjs`, `tests/cinova.test.mjs`): Added MovieBox H5 Web BFF (`h5-api.aoneroom.com`) resolution, shared `buildMovieBoxMediaHeaders` (`Referer`, `Origin`, browser `User-Agent`), TV season-suffix title matching, H5 gateway probing, and Render relay `/media` streaming proxy fallback for Cloudflare `427`/`428`/`429` CDN blocks.
 ## 2026-12-01
 - Created `.gitignore`, `.env.example`, `.env`, `package.json`, `vite.config.js`, `index.html`, `public/favicon.svg`, and `src/index.css` for CINOVA project setup and credential hygiene.
 - Created `server/index.mjs` and `scripts/dev.mjs` for secure server-side TMDB proxying, in-memory TTL caching, and NexStream capability verification.

@@ -1,6 +1,8 @@
 import {
+  buildMovieBoxMediaHeaders,
   convertSrtToVtt,
   isAllowedMovieBoxMediaUrl,
+  normalizeMovieBoxReferer,
   resolveMovieBoxForTmdb,
 } from './movieboxProvider.mjs';
 
@@ -881,22 +883,31 @@ export function createApiHandler({
     }
   }
 
-  function normalizeMovieBoxReferer(rawRef) {
-    const cleaned = String(rawRef || '').replace(/[\r\n\0]/g, '').trim();
-    if (!cleaned) return '';
-    try {
-      const parsed = new URL(cleaned);
-      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !parsed.hostname) {
-        return '';
-      }
-      return parsed.toString();
-    } catch {
-      return '';
-    }
+  function buildRelayMediaTarget(rawUrl, url) {
+    const relayBase = secrets.MOVIEBOX_API_URL?.trim()?.replace(/\/+$/, '');
+    if (!relayBase) return '';
+    const params = new URLSearchParams({ u: rawUrl });
+    const rawCookie = (url.searchParams.get('ck') || '').replace(/[\r\n]/g, '').trim();
+    if (rawCookie) params.set('ck', rawCookie);
+    const referer = normalizeMovieBoxReferer(url.searchParams.get('rf'));
+    if (referer) params.set('rf', referer);
+    return `${relayBase}/media?${params.toString()}`;
   }
 
-  const H5_PLAYER_USER_AGENT =
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  async function fetchUpstreamMedia(targetUrl, method, headers) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      return await fetchImpl(targetUrl, {
+        method,
+        headers,
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async function handleMediaProxy(request, url, corsHeaders) {
     const rawUrl = url.searchParams.get('u') || '';
@@ -904,31 +915,29 @@ export function createApiHandler({
       return jsonResponse({ error: 'Media host is not allowed.' }, 403, {}, corsHeaders);
     }
 
-    const referer = normalizeMovieBoxReferer(url.searchParams.get('rf'));
-    const upstreamHeaders = {
-      'User-Agent': referer ? H5_PLAYER_USER_AGENT : 'ExoPlayerLib/2.18.7',
-    };
-    const rangeHeader = request.headers.get('Range');
-    if (rangeHeader) {
-      upstreamHeaders.Range = rangeHeader;
-    }
-    const rawCookie = (url.searchParams.get('ck') || '').replace(/[\r\n]/g, '').trim();
-    if (rawCookie) {
-      upstreamHeaders.Cookie = rawCookie;
-    }
-    if (referer) {
-      upstreamHeaders.Referer = referer;
-    }
+    const upstreamHeaders = buildMovieBoxMediaHeaders({
+      referer: url.searchParams.get('rf') || '',
+      cookie: url.searchParams.get('ck') || '',
+      range: request.headers.get('Range') || '',
+    });
+    const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
+    const relayTarget = buildRelayMediaTarget(rawUrl, url);
+    const relaySecret = secrets.MOVIEBOX_RELAY_SECRET?.trim() || '';
+    const relayHeaders = {};
+    if (upstreamHeaders.Range) relayHeaders.Range = upstreamHeaders.Range;
+    if (relaySecret) relayHeaders.Authorization = `Bearer ${relaySecret}`;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const upstreamHost = new URL(rawUrl).hostname.toLowerCase();
+    const preferRelay = Boolean(relayTarget && upstreamHost.startsWith('bcdnxw.'));
+
     try {
-      const upstream = await fetchImpl(rawUrl, {
-        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
-        headers: upstreamHeaders,
-        redirect: 'follow',
-        signal: controller.signal,
-      });
+      let upstream = preferRelay
+        ? await fetchUpstreamMedia(relayTarget, method, relayHeaders)
+        : await fetchUpstreamMedia(rawUrl, method, upstreamHeaders);
+
+      if (!preferRelay && relayTarget && [403, 427, 428, 429].includes(upstream.status)) {
+        upstream = await fetchUpstreamMedia(relayTarget, method, relayHeaders);
+      }
 
       const outHeaders = new Headers();
       outHeaders.set('Access-Control-Allow-Origin', '*');
@@ -952,8 +961,6 @@ export function createApiHandler({
       });
     } catch {
       return jsonResponse({ error: 'Unable to stream upstream media.' }, 502, {}, corsHeaders);
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -963,13 +970,9 @@ export function createApiHandler({
       return jsonResponse({ error: 'Subtitle host is not allowed.' }, 403, {}, corsHeaders);
     }
 
-    const referer = normalizeMovieBoxReferer(url.searchParams.get('rf'));
-    const upstreamHeaders = {
-      'User-Agent': referer ? H5_PLAYER_USER_AGENT : 'ExoPlayerLib/2.18.7',
-    };
-    if (referer) {
-      upstreamHeaders.Referer = referer;
-    }
+    const upstreamHeaders = buildMovieBoxMediaHeaders({
+      referer: url.searchParams.get('rf') || '',
+    });
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);

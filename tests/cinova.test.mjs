@@ -1774,7 +1774,12 @@ test('MovieBox H5 TV resolver handles season-suffixed search titles, player Refe
 
     const mediaRes = await fetch(mediaUrl.toString(), { headers: { Range: 'bytes=0-12' } });
     assert.equal(mediaRes.status, 206);
+    assert.equal(await mediaRes.text(), 'FAKE_MP4_DATA');
     assert.match(seenMediaReferer, /^https:\/\/mzfi\.me\//);
+
+    // Relay /media enforces SSRF allowlist cleanly
+    const ssrfRelay = await fetch(`${relayBaseUrl}/media?u=${encodeURIComponent('https://evil.example/video.mp4')}`);
+    assert.equal(ssrfRelay.status, 403);
 
     // Invalid non-https rf must be ignored rather than sent upstream
     const badRefMedia = new URL('/api/streams/media', cinovaBase);

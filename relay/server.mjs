@@ -1,6 +1,9 @@
 import http from 'node:http';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
+  buildMovieBoxMediaHeaders,
+  isAllowedMovieBoxMediaUrl,
   probeMovieBoxGateways,
   resolveMovieBoxDirect,
 } from '../shared/movieboxProvider.mjs';
@@ -103,6 +106,74 @@ export function createRelayServer({
         });
       } catch {
         return json(res, 502, { ok: false, sources: [], subtitles: [] });
+      }
+    }
+
+    if (url.pathname === '/media') {
+      if (relaySecret) {
+        const authHeader = req.headers.authorization || '';
+        if (authHeader !== `Bearer ${relaySecret}`) {
+          return json(res, 401, { ok: false, error: 'Unauthorized' });
+        }
+      }
+
+      const rawUrl = url.searchParams.get('u') || '';
+      if (!isAllowedMovieBoxMediaUrl(rawUrl)) {
+        return json(res, 403, { ok: false, error: 'Media host is not allowed.' });
+      }
+
+      const upstreamHeaders = buildMovieBoxMediaHeaders({
+        referer: url.searchParams.get('rf') || '',
+        cookie: url.searchParams.get('ck') || '',
+        range: req.headers.range || '',
+      });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const upstream = await fetchImpl(rawUrl, {
+          method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+          headers: upstreamHeaders,
+          redirect: 'follow',
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+
+        const outHeaders = {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+          'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
+          'Cache-Control': 'private, max-age=300',
+        };
+        for (const hName of ['content-type', 'content-length', 'content-range']) {
+          const val = upstream.headers.get(hName);
+          if (val) outHeaders[hName] = val;
+        }
+        if (!outHeaders['content-type'] || outHeaders['content-type'] === 'application/octet-stream') {
+          outHeaders['content-type'] = rawUrl.toLowerCase().includes('.m3u8')
+            ? 'application/vnd.apple.mpegurl'
+            : 'video/mp4';
+        }
+
+        res.writeHead(upstream.status, outHeaders);
+        if (req.method === 'HEAD' || !upstream.body) {
+          res.end();
+          return;
+        }
+        const nodeStream = Readable.fromWeb(upstream.body);
+        nodeStream.on('error', () => {
+          if (!res.headersSent) res.writeHead(502);
+          res.end();
+        });
+        req.on('close', () => nodeStream.destroy());
+        nodeStream.pipe(res);
+        return;
+      } catch {
+        clearTimeout(timer);
+        if (!res.headersSent) {
+          return json(res, 502, { ok: false, error: 'Unable to stream upstream media.' });
+        }
+        res.end();
+        return;
       }
     }
 

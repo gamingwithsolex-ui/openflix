@@ -188,6 +188,43 @@ export function generateMovieBoxSignature(method, requestUrl, bodyStr = '', time
   return `${timestamp}|2|${sigB64}`;
 }
 
+export function normalizeMovieBoxReferer(rawRef) {
+  const cleaned = String(rawRef || '').replace(/[\r\n\0]/g, '').trim();
+  if (!cleaned) return '';
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !parsed.hostname) {
+      return '';
+    }
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+const H5_PLAYER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+export function buildMovieBoxMediaHeaders({ referer = '', cookie = '', range = '' } = {}) {
+  const validReferer = normalizeMovieBoxReferer(referer);
+  const headers = {
+    'User-Agent': validReferer ? H5_PLAYER_USER_AGENT : 'ExoPlayerLib/2.18.7',
+  };
+  const cleanRange = String(range || '').replace(/[\r\n]/g, '').trim();
+  if (cleanRange) {
+    headers.Range = cleanRange;
+  }
+  const cleanCookie = String(cookie || '').replace(/[\r\n]/g, '').trim();
+  if (cleanCookie) {
+    headers.Cookie = cleanCookie;
+  }
+  if (validReferer) {
+    headers.Referer = validReferer;
+    headers.Origin = new URL(validReferer).origin;
+  }
+  return headers;
+}
+
 export function isAllowedMovieBoxMediaUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
   try {
