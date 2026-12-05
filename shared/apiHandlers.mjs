@@ -895,14 +895,18 @@ export function createApiHandler({
     }
   }
 
+  const H5_PLAYER_USER_AGENT =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
   async function handleMediaProxy(request, url, corsHeaders) {
     const rawUrl = url.searchParams.get('u') || '';
     if (!isAllowedMovieBoxMediaUrl(rawUrl)) {
       return jsonResponse({ error: 'Media host is not allowed.' }, 403, {}, corsHeaders);
     }
 
+    const referer = normalizeMovieBoxReferer(url.searchParams.get('rf'));
     const upstreamHeaders = {
-      'User-Agent': 'ExoPlayerLib/2.18.7',
+      'User-Agent': referer ? H5_PLAYER_USER_AGENT : 'ExoPlayerLib/2.18.7',
     };
     const rangeHeader = request.headers.get('Range');
     if (rangeHeader) {
@@ -912,7 +916,6 @@ export function createApiHandler({
     if (rawCookie) {
       upstreamHeaders.Cookie = rawCookie;
     }
-    const referer = normalizeMovieBoxReferer(url.searchParams.get('rf'));
     if (referer) {
       upstreamHeaders.Referer = referer;
     }
@@ -960,8 +963,10 @@ export function createApiHandler({
       return jsonResponse({ error: 'Subtitle host is not allowed.' }, 403, {}, corsHeaders);
     }
 
-    const upstreamHeaders = { 'User-Agent': 'ExoPlayerLib/2.18.7' };
     const referer = normalizeMovieBoxReferer(url.searchParams.get('rf'));
+    const upstreamHeaders = {
+      'User-Agent': referer ? H5_PLAYER_USER_AGENT : 'ExoPlayerLib/2.18.7',
+    };
     if (referer) {
       upstreamHeaders.Referer = referer;
     }

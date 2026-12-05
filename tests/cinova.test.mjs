@@ -1714,8 +1714,12 @@ test('MovieBox H5 TV resolver handles season-suffixed search titles, player Refe
 
     if (parsed.hostname === 'bcdnxw.hakunaymatata.com') {
       seenMediaReferer = init.headers?.Referer || init.headers?.referer || '';
+      const ua = init.headers?.['User-Agent'] || init.headers?.['user-agent'] || '';
       if (!seenMediaReferer.startsWith('https://mzfi.me/')) {
         return new Response('Missing Referer', { status: 429 });
+      }
+      if (!ua.includes('Chrome/')) {
+        return new Response('428 Forbidden', { status: 428 });
       }
       return new Response('FAKE_MP4_DATA', {
         status: 206,
