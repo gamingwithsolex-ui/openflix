@@ -988,21 +988,25 @@ export function createApiHandler({
     const embedProviders = buildEmbedProviders({ mediaType, id, season, episode, startAt });
     const buildFallbackResponse = (reasonText) => {
       if (embedProviders.length > 0) {
+        const renumberedProviders = embedProviders.map((provider, idx) => ({
+          ...provider,
+          name: `Server ${idx + 1}`,
+        }));
         return jsonResponse(
           {
             authorized: true,
-            provider: 'Server 2',
+            provider: renumberedProviders[0].name,
             mediaType,
             id: Number(id),
             season: resolvedSeason,
             episode: resolvedEpisode,
-            embedUrl: embedProviders[0].url,
-            providers: embedProviders,
+            embedUrl: renumberedProviders[0].url,
+            providers: renumberedProviders,
             sources: [],
             subtitles: [],
             reason:
               reasonText ||
-              'Server 1 had no browser-playable stream for this title. Switched automatically to Server 2.',
+              'Server 1 is active for this title; Server 2 is available if playback fails.',
           },
           200,
           {},
@@ -1064,7 +1068,7 @@ export function createApiHandler({
       }
 
       return buildFallbackResponse(
-        'Server 2 is active for this title; Server 3 is available if playback fails.'
+        'Server 1 is active for this title; Server 2 is available if playback fails.'
       );
     }
 

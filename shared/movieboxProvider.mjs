@@ -366,15 +366,15 @@ function normalizeTitle(str) {
     .trim();
 }
 
-export function pickBestMovieBoxSubject(items, { titles = [], year = '', mediaType = 'movie' } = {}) {
-  if (!Array.isArray(items) || items.length === 0) return null;
+const DUB_TAG_RE = /\[(hindi|tamil|telugu|dubbed|malayalam|kannada)\]/i;
+
+export function rankMovieBoxSubjects(items, { titles = [], year = '', mediaType = 'movie', maxResults = 3 } = {}) {
+  if (!Array.isArray(items) || items.length === 0) return [];
   const expectedType = mediaType === 'tv' ? 2 : 1;
   const normTargets = titles.map(normalizeTitle).filter(Boolean);
   const targetYear = /^\d{4}/.test(String(year || '')) ? Number(String(year).slice(0, 4)) : 0;
 
-  let bestItem = null;
-  let bestScore = -Infinity;
-
+  const scored = [];
   for (const item of items) {
     if (!item?.subjectId) continue;
     let score = 0;
@@ -387,9 +387,10 @@ export function pickBestMovieBoxSubject(items, { titles = [], year = '', mediaTy
     if (normTargets.includes(normItem)) score += 60;
     else if (normTargets.some((t) => normItem.startsWith(t) || t.startsWith(normItem))) score += 20;
 
-    // Prefer original/clean English editions over dubbed tags unless only dub exists
-    if (!/\[(hindi|tamil|telugu|dubbed|malayalam|kannada)\]/i.test(rawTitle)) {
-      score += 15;
+    if (!DUB_TAG_RE.test(rawTitle)) {
+      score += 20;
+    } else {
+      score -= 40;
     }
 
     const itemYear = /^\d{4}/.test(String(item.releaseDate || ''))
@@ -402,15 +403,20 @@ export function pickBestMovieBoxSubject(items, { titles = [], year = '', mediaTy
       else if (diff > 3) score -= 25;
     }
 
-    if (item.hasResource) score += 8;
+    if (item.hasResource === true) score += 25;
+    else if (item.hasResource === false) score -= 15;
 
-    if (score > bestScore) {
-      bestScore = score;
-      bestItem = item;
+    if (score >= 40) {
+      scored.push({ item, score });
     }
   }
 
-  return bestScore >= 40 ? bestItem : null;
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, maxResults).map((entry) => entry.item);
+}
+
+export function pickBestMovieBoxSubject(items, opts = {}) {
+  return rankMovieBoxSubjects(items, { ...opts, maxResults: 1 })[0] || null;
 }
 
 function parseQualityRank(label, codec = '') {
@@ -735,8 +741,11 @@ export async function resolveMovieBoxDirect({
     let token = await getGuestToken({ gatewayUrl, memoryCache, kvCache, fetchImpl });
     if (!token) continue;
 
-    let subjectId = explicitSubjectId ? String(explicitSubjectId) : '';
-    if (!subjectId) {
+    let candidates = explicitSubjectId
+      ? [{ subjectId: String(explicitSubjectId) }]
+      : [];
+
+    if (candidates.length === 0) {
       let searchRes = await movieBoxRequest({
         gatewayUrl,
         method: 'POST',
@@ -779,113 +788,118 @@ export async function resolveMovieBoxDirect({
         continue;
       }
 
-      const matched = pickBestMovieBoxSubject(searchRes.json?.data?.items || [], {
+      candidates = rankMovieBoxSubjects(searchRes.json?.data?.items || [], {
         titles,
         year,
         mediaType,
+        maxResults: 2,
       });
-      if (!matched?.subjectId) {
+      if (candidates.length === 0) {
         return { sources: [], subtitles: [], gateway: new URL(gatewayUrl).host };
       }
-      subjectId = String(matched.subjectId);
     }
 
-    const [detailRes, r2Res, playV2Res] = await Promise.all([
-      movieBoxRequest({
-        gatewayUrl,
-        method: 'GET',
-        endpoint: '/wefeed-mobile-bff/subject-api/get',
-        params: { subjectId },
-        token,
-        fetchImpl,
-      }),
-      movieBoxRequest({
-        gatewayUrl,
-        method: 'GET',
-        endpoint: '/wefeed-mobile-bff/subject-api/resource/v2',
-        params: {
-          subjectId,
-          page: 1,
-          perPage: 20,
-          all: 0,
-          startPosition: 1,
-          endPosition: 1,
-          pagerMode: 2,
-          resolution: 0,
-          isVip: 'true',
-          ...(mediaType === 'tv' ? { se: season, epFrom: episode, epTo: episode } : {}),
-        },
-        token,
-        fetchImpl,
-      }),
-      movieBoxRequest({
-        gatewayUrl,
-        method: 'GET',
-        endpoint: '/wefeed-mobile-bff/subject-api/play-info/v2',
-        params: mediaType === 'tv' ? { subjectId, se: season, ep: episode } : { subjectId },
-        token,
-        fetchImpl,
-      }),
-    ]);
+    for (const candidate of candidates) {
+        const sid = String(candidate.subjectId);
+        const [detailRes, r2Res, playV2Res] = await Promise.all([
+          movieBoxRequest({
+            gatewayUrl,
+            method: 'GET',
+            endpoint: '/wefeed-mobile-bff/subject-api/get',
+            params: { subjectId: sid },
+            token,
+            fetchImpl,
+          }),
+          movieBoxRequest({
+            gatewayUrl,
+            method: 'GET',
+            endpoint: '/wefeed-mobile-bff/subject-api/resource/v2',
+            params: {
+              subjectId: sid,
+              page: 1,
+              perPage: 20,
+              all: 0,
+              startPosition: 1,
+              endPosition: 1,
+              pagerMode: 2,
+              resolution: 0,
+              isVip: 'true',
+              ...(mediaType === 'tv' ? { se: season, epFrom: episode, epTo: episode } : {}),
+            },
+            token,
+            fetchImpl,
+          }),
+          movieBoxRequest({
+            gatewayUrl,
+            method: 'GET',
+            endpoint: '/wefeed-mobile-bff/subject-api/play-info/v2',
+            params: mediaType === 'tv' ? { subjectId: sid, se: season, ep: episode } : { subjectId: sid },
+            token,
+            fetchImpl,
+          }),
+        ]);
 
-    const detectors = detailRes.json?.data?.resourceDetectors || [];
-    const r2List = r2Res.json?.data?.list || [];
-    const playStreams =
-      playV2Res.json?.data?.streams || playV2Res.json?.data?.streamList || [];
+        const detectors = detailRes.json?.data?.resourceDetectors || [];
+        const r2List = r2Res.json?.data?.list || [];
+        const playStreams =
+          playV2Res.json?.data?.streams || playV2Res.json?.data?.streamList || [];
 
-    const sources = extractStreamsFromSubjectData({
-      detectors,
-      r2List,
-      playStreams,
-      mediaType,
-      season,
-      episode,
-      proxyUrls,
-    });
+        const sources = extractStreamsFromSubjectData({
+          detectors,
+          r2List,
+          playStreams,
+          mediaType,
+          season,
+          episode,
+          proxyUrls,
+        });
 
-    if (sources.length === 0) {
-      return { sources: [], subtitles: [], subjectId, gateway: new URL(gatewayUrl).host };
-    }
+        if (sources.length === 0) {
+          continue;
+        }
 
-    const resourceId = String(
-      detectors[0]?.resourceId || r2List[0]?.resourceId || subjectId
-    );
-    const capRes = await movieBoxRequest({
-      gatewayUrl,
-      method: 'GET',
-      endpoint: '/wefeed-mobile-bff/subject-api/get-ext-captions',
-      params: { resourceId, subjectId, episode: mediaType === 'tv' ? episode : 1 },
-      token,
-      fetchImpl,
-    }).catch(() => null);
+        const resourceId = String(
+          detectors[0]?.resourceId || r2List[0]?.resourceId || sid
+        );
+        const capRes = await movieBoxRequest({
+          gatewayUrl,
+          method: 'GET',
+          endpoint: '/wefeed-mobile-bff/subject-api/get-ext-captions',
+          params: { resourceId, subjectId: sid, episode: mediaType === 'tv' ? episode : 1 },
+          token,
+          fetchImpl,
+        }).catch(() => null);
 
-    const rawSubs = [
-      ...(Array.isArray(playV2Res.json?.data?.subTitleList) ? playV2Res.json.data.subTitleList : []),
-      ...(Array.isArray(capRes?.json?.data?.extCaptions) ? capRes.json.data.extCaptions : []),
-    ];
+        const rawSubs = [
+          ...(Array.isArray(playV2Res.json?.data?.subTitleList) ? playV2Res.json.data.subTitleList : []),
+          ...(Array.isArray(capRes?.json?.data?.extCaptions) ? capRes.json.data.extCaptions : []),
+        ];
 
-    const seenSubs = new Set();
-    const subtitles = [];
-    for (const sub of rawSubs) {
-      const subUrl = sub?.url;
-      if (!subUrl || seenSubs.has(subUrl) || !isAllowedMovieBoxMediaUrl(subUrl)) continue;
-      seenSubs.add(subUrl);
-      subtitles.push(
-        proxyUrls
-          ? {
-              lang: String(sub.lan || sub.lang || 'en'),
-              label: String(sub.lanName || sub.label || sub.lan || 'Subtitles'),
-              src: buildProxiedSubtitleUrl(subUrl),
-            }
-          : {
-              lang: String(sub.lan || sub.lang || 'en'),
-              label: String(sub.lanName || sub.label || sub.lan || 'Subtitles'),
-              url: subUrl,
-            }
-      );
-    }
+        const seenSubs = new Set();
+        const subtitles = [];
+        for (const sub of rawSubs) {
+          const subUrl = sub?.url;
+          if (!subUrl || seenSubs.has(subUrl) || !isAllowedMovieBoxMediaUrl(subUrl)) continue;
+          seenSubs.add(subUrl);
+          subtitles.push(
+            proxyUrls
+              ? {
+                  lang: String(sub.lan || sub.lang || 'en'),
+                  label: String(sub.lanName || sub.label || sub.lan || 'Subtitles'),
+                  src: buildProxiedSubtitleUrl(subUrl),
+                }
+              : {
+                  lang: String(sub.lan || sub.lang || 'en'),
+                  label: String(sub.lanName || sub.label || sub.lan || 'Subtitles'),
+                  url: subUrl,
+                }
+          );
+        }
 
-    return { sources, subtitles, subjectId, gateway: new URL(gatewayUrl).host };
+        return { sources, subtitles, subjectId: sid, gateway: new URL(gatewayUrl).host };
+      }
+
+    return { sources: [], subtitles: [], subjectId: String(candidates[0].subjectId), gateway: new URL(gatewayUrl).host };
   }
 
   return { sources: [], subtitles: [] };

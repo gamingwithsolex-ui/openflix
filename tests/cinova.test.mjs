@@ -129,22 +129,22 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
     assert.equal(movieRes.status, 200);
     const movie = await movieRes.json();
     assert.equal(movie.authorized, true);
-    assert.equal(movie.provider, 'Server 2');
+    assert.equal(movie.provider, 'Server 1');
     assert.equal(movie.embedUrl, 'https://vidsrc.sh/embed/movie/447365');
     assert.deepEqual(movie.providers, [
-      { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/movie/447365' },
-      { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/movie/447365' },
+      { ...PROVIDER_CAPABILITIES.vidsrc, name: 'Server 1', url: 'https://vidsrc.sh/embed/movie/447365' },
+      { ...PROVIDER_CAPABILITIES.vidlink, name: 'Server 2', url: 'https://vidlink.pro/movie/447365' },
     ]);
 
     const tvRes = await fetch(`${baseUrl}/api/streams/tv/114472?season=1&episode=2`);
     assert.equal(tvRes.status, 200);
     const tv = await tvRes.json();
     assert.equal(tv.authorized, true);
-    assert.equal(tv.provider, 'Server 2');
+    assert.equal(tv.provider, 'Server 1');
     assert.equal(tv.embedUrl, 'https://vidsrc.sh/embed/tv/114472/1/2');
     assert.deepEqual(tv.providers, [
-      { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/tv/114472/1/2' },
-      { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/tv/114472/1/2' },
+      { ...PROVIDER_CAPABILITIES.vidsrc, name: 'Server 1', url: 'https://vidsrc.sh/embed/tv/114472/1/2' },
+      { ...PROVIDER_CAPABILITIES.vidlink, name: 'Server 2', url: 'https://vidlink.pro/tv/114472/1/2' },
     ]);
 
     const badStream = await fetch(`${baseUrl}/api/streams/invalid/abc`);
@@ -489,14 +489,14 @@ test('MovieBox end-to-end integration resolves HTML5 Server 1, proxies Range med
     const ssrfSub = await fetch(`${baseUrl}/api/streams/subtitle?u=${encodeURIComponent('https://evil.example.com/a.srt')}`);
     assert.equal(ssrfSub.status, 403);
 
-    // When MovieBox returns only trap clips, server automatically fails over to Server 2 (VidSrc)
+    // When MovieBox returns only trap clips, server renumbers embed fallbacks cleanly so Server 1 (VidSrc) is active
     mode = 'trap-only';
     const fbRes = await fetch(`${baseUrl}/api/streams/movie/27205`);
     const fbJson = await fbRes.json();
     assert.equal(fbJson.authorized, true);
-    assert.equal(fbJson.provider, 'Server 2');
+    assert.equal(fbJson.provider, 'Server 1');
     assert.equal(fbJson.embedUrl, 'https://vidsrc.sh/embed/movie/27205');
-    assert.deepEqual(fbJson.providers.map((p) => p.name), ['Server 2', 'Server 3']);
+    assert.deepEqual(fbJson.providers.map((p) => p.name), ['Server 1', 'Server 2']);
   } finally {
     if (prevTmdbToken === undefined) delete process.env.TMDB_ACCESS_TOKEN;
     else process.env.TMDB_ACCESS_TOKEN = prevTmdbToken;
@@ -1564,6 +1564,8 @@ test('VideoPlayer and TrailerPlayer auto-hide controls cleanly without iframe sa
   assert.match(videoPlayerCode, /onMouseLeave=\{hideControlsNow\}/);
   assert.match(videoPlayerCode, /onPlaying=\{/);
   assert.match(videoPlayerCode, /pointerTypeRef\.current === 'touch'/);
+  assert.match(videoPlayerCode, /!effectiveFullscreen &&[\s\S]*sources\.length > 1/);
+  assert.match(videoPlayerCode, /mode === 'pseudo'/);
 
   const trailerPlayerCode = fs.readFileSync(
     path.resolve(process.cwd(), 'src', 'components', 'TrailerPlayer.jsx'),

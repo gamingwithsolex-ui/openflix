@@ -63,6 +63,7 @@ export default function VideoPlayer({
   onPlaybackEnded,
   onProviderError,
   onFallbackToTrailer,
+  onFullscreenChange,
 }) {
   const containerRef = useRef(null);
   const videoRef = useRef(null);
@@ -97,8 +98,11 @@ export default function VideoPlayer({
   const [errorMsg, setErrorMsg] = useState(null);
   const [unsupportedFormat, setUnsupportedFormat] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const [resumedFrom, setResumedFrom] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+
+  const effectiveFullscreen = isFullscreen || pseudoFullscreen;
 
   const episodeContext = useMemo(
     () => ({ season: target?.season, episode: target?.episode }),
@@ -340,6 +344,23 @@ export default function VideoPlayer({
     };
   }, []);
 
+  useEffect(() => {
+    onFullscreenChange?.(pseudoFullscreen);
+  }, [pseudoFullscreen, onFullscreenChange]);
+
+  useEffect(() => {
+    if (!pseudoFullscreen) return undefined;
+    const onEscape = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPseudoFullscreen(false);
+        unlockOrientation();
+      }
+    };
+    window.addEventListener('keydown', onEscape, true);
+    return () => window.removeEventListener('keydown', onEscape, true);
+  }, [pseudoFullscreen]);
+
   const persistProgress = useCallback(
     (force = false, explicitCompleted = false) => {
       const video = videoRef.current;
@@ -424,8 +445,16 @@ export default function VideoPlayer({
     const el = containerRef.current;
     const video = videoRef.current;
     if (!el) return;
-    await enterLandscapeFullscreen(el, { fallbackVideo: video });
-  }, []);
+    if (pseudoFullscreen) {
+      setPseudoFullscreen(false);
+      unlockOrientation();
+      return;
+    }
+    const mode = await enterLandscapeFullscreen(el, { fallbackVideo: video });
+    if (mode === 'pseudo') {
+      setPseudoFullscreen(true);
+    }
+  }, [pseudoFullscreen]);
 
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
@@ -532,9 +561,9 @@ export default function VideoPlayer({
       onMouseMove={handlePointerMove}
       onMouseLeave={hideControlsNow}
       onTouchStart={scheduleHideControls}
-      className={`w-full bg-black flex flex-col focus:outline-none select-none ${isFullscreen ? 'h-[100dvh] max-h-[100dvh]' : ''} ${isPlaying && !controlsVisible ? 'cursor-none' : ''}`}
+      className={`cinova-video-stage w-full bg-black flex flex-col focus:outline-none select-none ${pseudoFullscreen ? 'is-fullscreen' : ''} ${effectiveFullscreen ? 'h-[100dvh] max-h-[100dvh]' : ''} ${isPlaying && !controlsVisible ? 'cursor-none' : ''}`}
     >
-      <div className={`relative aspect-video w-full bg-black overflow-hidden group/player ${isFullscreen ? 'flex-1 min-h-0 aspect-auto' : ''}`}>
+      <div className={`relative aspect-video w-full bg-black overflow-hidden group/player ${effectiveFullscreen ? 'flex-1 min-h-0 h-full w-full aspect-auto' : ''}`}>
         {posterUrl && !isPlaying && currentTime === 0 && !errorMsg && (
           <img
             src={posterUrl}
@@ -813,10 +842,10 @@ export default function VideoPlayer({
                 <button
                   type="button"
                   onClick={toggleFullscreen}
-                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                  aria-label={effectiveFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
                   className="p-1.5 rounded-md hover:bg-white/15 transition cursor-pointer"
                 >
-                  {isFullscreen ? (
+                  {effectiveFullscreen ? (
                     <Minimize2 className="w-4 h-4" />
                   ) : (
                     <Maximize2 className="w-4 h-4" />
@@ -862,11 +891,12 @@ export default function VideoPlayer({
         )}
       </div>
 
-      {/* Player Track Utility Bar: Source, HLS Quality, Subtitles, Audio Tracks */}
-      {(sources.length > 1 ||
-        hlsLevels.length > 0 ||
-        subtitles.length > 0 ||
-        audioTracks.length > 1) && (
+      {/* Player Track Utility Bar: hidden in fullscreen for unobstructed playback */}
+      {!effectiveFullscreen &&
+        (sources.length > 1 ||
+          hlsLevels.length > 0 ||
+          subtitles.length > 0 ||
+          audioTracks.length > 1) && (
         <div className="px-4 py-2.5 bg-[#0d0d0d] border-t border-white/10 flex flex-wrap items-center gap-3 text-xs">
           {sources.length > 1 && (
             <label className="inline-flex items-center gap-1.5 text-[#B3B3B3]">
