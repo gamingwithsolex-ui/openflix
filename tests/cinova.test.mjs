@@ -1611,3 +1611,182 @@ test('App closes active modals on navigation, syncs SearchPage ?q= URL, and chec
   const apiCode = fs.readFileSync(path.resolve(process.cwd(), 'shared', 'apiHandlers.mjs'), 'utf8');
   assert.match(apiCode, /SELECT id, auth_identifier, display_name FROM users WHERE id = \?/);
 });
+
+test('MovieBox H5 TV resolver handles season-suffixed search titles, player Referer forwarding, and invalid rf sanitization', async () => {
+  const { rankMovieBoxSubjects } = await import('../shared/movieboxProvider.mjs');
+  const { createRelayServer } = await import('../relay/server.mjs');
+  const { createServer } = await import('../server/index.mjs');
+
+  // Verify season suffix stripping + non-dub preference + subjectId dedupe
+  const rankedTv = rankMovieBoxSubjects(
+    [
+      { subjectId: 'bb-hi', title: 'Breaking Bad [Hindi] S1', subjectType: 2, releaseDate: '2008-01-20', hasResource: true },
+      { subjectId: 'bb-en', title: 'Breaking Bad S5', subjectType: 2, releaseDate: '2012-07-15', hasResource: true },
+      { subjectId: 'bb-en', title: 'Breaking Bad S4', subjectType: 2, releaseDate: '2011-07-17', hasResource: true },
+    ],
+    { titles: ['Breaking Bad'], year: '2008', mediaType: 'tv', maxResults: 3 }
+  );
+  assert.equal(rankedTv.length, 2);
+  assert.equal(rankedTv[0].subjectId, 'bb-en');
+
+  let seenPlayReferer = '';
+  let seenMediaReferer = '';
+  const mockFetch = async (url, init = {}) => {
+    const parsed = new URL(String(url));
+    if (parsed.hostname === 'h5-api.aoneroom.com') {
+      if (parsed.pathname.endsWith('/home')) {
+        return new Response('{"code":0}', {
+          status: 200,
+          headers: { 'x-user': JSON.stringify({ token: 'h5-bearer-tok' }) },
+        });
+      }
+      if (parsed.pathname.endsWith('/media-player/get-domain')) {
+        return new Response(JSON.stringify({ code: 0, data: 'https://mzfi.me/' }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/subject/search')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: {
+              items: [
+                {
+                  subjectId: '7845473610491125400',
+                  detailPath: 'the-mentalist-oIq4LvQlyl9',
+                  title: 'The Mentalist S7',
+                  subjectType: 2,
+                  releaseDate: '2014-11-30',
+                  hasResource: true,
+                },
+                {
+                  subjectId: '7845473610491125400',
+                  detailPath: 'the-mentalist-oIq4LvQlyl9',
+                  title: 'The Mentalist S1',
+                  subjectType: 2,
+                  releaseDate: '2008-09-23',
+                  hasResource: true,
+                },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (parsed.pathname.endsWith('/subject/play')) {
+        seenPlayReferer = init.headers?.Referer || init.headers?.referer || '';
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: {
+              hasResource: true,
+              streams: [
+                {
+                  id: 'str-1080',
+                  format: 'MP4',
+                  resolutions: '1080',
+                  codecName: 'h264',
+                  url: 'https://bcdnxw.hakunaymatata.com/bt/mentalist-s1e1-1080.mp4?sign=abc&t=123',
+                },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (parsed.pathname.endsWith('/subject/caption')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: {
+              captions: [
+                { lan: 'en', lanName: 'English', url: 'https://cacdn.hakunaymatata.com/msubt/m-en.srt?Policy=xyz' },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }
+
+    if (parsed.hostname === '127.0.0.1') {
+      return globalThis.fetch(url, init);
+    }
+
+    if (parsed.hostname === 'bcdnxw.hakunaymatata.com') {
+      seenMediaReferer = init.headers?.Referer || init.headers?.referer || '';
+      if (!seenMediaReferer.startsWith('https://mzfi.me/')) {
+        return new Response('Missing Referer', { status: 429 });
+      }
+      return new Response('FAKE_MP4_DATA', {
+        status: 206,
+        headers: {
+          'content-type': 'video/mp4',
+          'content-range': 'bytes 0-12/13',
+        },
+      });
+    }
+
+    return new Response('{}', { status: 404 });
+  };
+
+  const relayServer = createRelayServer({ fetchImpl: mockFetch, region: 'singapore' });
+  await new Promise((resolve) => relayServer.listen(0, '127.0.0.1', resolve));
+  const relayBaseUrl = `http://127.0.0.1:${relayServer.address().port}`;
+
+  const prevTmdbToken = process.env.TMDB_ACCESS_TOKEN;
+  const prevRelayUrl = process.env.MOVIEBOX_API_URL;
+  const prevMovieBox = process.env.MOVIEBOX_ENABLED;
+  process.env.TMDB_ACCESS_TOKEN = 'test-tmdb-token';
+  process.env.MOVIEBOX_API_URL = relayBaseUrl;
+  process.env.MOVIEBOX_ENABLED = 'true';
+
+  const cinovaServer = createServer({
+    fetchImpl: mockFetch,
+    tmdbFetch: async () => ({
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: JSON.stringify({ name: 'The Mentalist', first_air_date: '2008-09-23' }),
+    }),
+  });
+  await new Promise((resolve) => cinovaServer.listen(0, '127.0.0.1', resolve));
+  const cinovaBase = `http://127.0.0.1:${cinovaServer.address().port}`;
+
+  try {
+    const probeRes = await fetch(`${relayBaseUrl}/probe`);
+    assert.equal(probeRes.status, 200);
+    const probeJson = await probeRes.json();
+    assert.equal(probeJson.results['h5-api.aoneroom.com'].searchStatus, 200);
+
+    const tvRes = await fetch(`${cinovaBase}/api/streams/tv/5920?season=1&episode=1`);
+    assert.equal(tvRes.status, 200);
+    const tvJson = await tvRes.json();
+    assert.equal(tvJson.authorized, true);
+    assert.equal(tvJson.provider, 'Server 1');
+    assert.equal(tvJson.sources.length, 1);
+    assert.match(seenPlayReferer, /^https:\/\/mzfi\.me\/spa\/videoPlayPage\/movies\/the-mentalist-oIq4LvQlyl9\?id=7845473610491125400/);
+
+    const mediaUrl = new URL(tvJson.sources[0].url, cinovaBase);
+    assert.ok(mediaUrl.searchParams.get('rf')?.startsWith('https://mzfi.me/'));
+
+    const mediaRes = await fetch(mediaUrl.toString(), { headers: { Range: 'bytes=0-12' } });
+    assert.equal(mediaRes.status, 206);
+    assert.match(seenMediaReferer, /^https:\/\/mzfi\.me\//);
+
+    // Invalid non-https rf must be ignored rather than sent upstream
+    const badRefMedia = new URL('/api/streams/media', cinovaBase);
+    badRefMedia.searchParams.set('u', 'https://bcdnxw.hakunaymatata.com/bt/test.mp4');
+    badRefMedia.searchParams.set('rf', 'http://127.0.0.1:8080/evil\r\nX-Injected: 1');
+    const badRefRes = await fetch(badRefMedia.toString());
+    assert.equal(badRefRes.status, 429);
+    assert.equal(seenMediaReferer, '');
+  } finally {
+    if (prevTmdbToken === undefined) delete process.env.TMDB_ACCESS_TOKEN;
+    else process.env.TMDB_ACCESS_TOKEN = prevTmdbToken;
+    if (prevRelayUrl === undefined) delete process.env.MOVIEBOX_API_URL;
+    else process.env.MOVIEBOX_API_URL = prevRelayUrl;
+    if (prevMovieBox === undefined) delete process.env.MOVIEBOX_ENABLED;
+    else process.env.MOVIEBOX_ENABLED = prevMovieBox;
+    await new Promise((resolve) => cinovaServer.close(resolve));
+    await new Promise((resolve) => relayServer.close(resolve));
+  }
+});

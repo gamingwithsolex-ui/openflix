@@ -881,6 +881,20 @@ export function createApiHandler({
     }
   }
 
+  function normalizeMovieBoxReferer(rawRef) {
+    const cleaned = String(rawRef || '').replace(/[\r\n\0]/g, '').trim();
+    if (!cleaned) return '';
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !parsed.hostname) {
+        return '';
+      }
+      return parsed.toString();
+    } catch {
+      return '';
+    }
+  }
+
   async function handleMediaProxy(request, url, corsHeaders) {
     const rawUrl = url.searchParams.get('u') || '';
     if (!isAllowedMovieBoxMediaUrl(rawUrl)) {
@@ -897,6 +911,10 @@ export function createApiHandler({
     const rawCookie = (url.searchParams.get('ck') || '').replace(/[\r\n]/g, '').trim();
     if (rawCookie) {
       upstreamHeaders.Cookie = rawCookie;
+    }
+    const referer = normalizeMovieBoxReferer(url.searchParams.get('rf'));
+    if (referer) {
+      upstreamHeaders.Referer = referer;
     }
 
     const controller = new AbortController();
@@ -942,12 +960,18 @@ export function createApiHandler({
       return jsonResponse({ error: 'Subtitle host is not allowed.' }, 403, {}, corsHeaders);
     }
 
+    const upstreamHeaders = { 'User-Agent': 'ExoPlayerLib/2.18.7' };
+    const referer = normalizeMovieBoxReferer(url.searchParams.get('rf'));
+    if (referer) {
+      upstreamHeaders.Referer = referer;
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const upstream = await fetchImpl(rawUrl, {
         method: 'GET',
-        headers: { 'User-Agent': 'ExoPlayerLib/2.18.7' },
+        headers: upstreamHeaders,
         redirect: 'follow',
         signal: controller.signal,
       });
