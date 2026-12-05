@@ -143,8 +143,8 @@ export async function resolveStreamingSources({
               provider &&
               typeof provider.id === 'string' &&
               typeof provider.name === 'string' &&
-              typeof provider.url === 'string' &&
-              /^https:\/\//i.test(provider.url)
+              ((provider.id === 'stream' && Array.isArray(data.sources) && data.sources.length > 0) ||
+                (typeof provider.url === 'string' && /^https:\/\//i.test(provider.url)))
           )
         : [],
       sources: Array.isArray(data.sources) ? data.sources : [],
@@ -176,22 +176,22 @@ export const SERVER1_PLAYBACK_TIMEOUT_MS = 11000;
 /**
  * Classifies postMessage payloads emitted by Server 1 (vidsrc.sh and nested player frame).
  */
-export function classifyVidsrcMessage(payload) {
+export function classifyVidsrcMessage(payload, serverLabel = 'Server 1') {
   if (!payload || typeof payload !== 'object') return { kind: 'ignore' };
   const type = String(payload.type || '').toUpperCase();
 
   if (type === 'MEDIA_NOT_FOUND') {
-    return { kind: 'fail', reason: 'Server 1 reported media unavailable.' };
+    return { kind: 'fail', reason: `${serverLabel} reported media unavailable.` };
   }
   if (type === 'VS_DEVTOOLS') {
-    return { kind: 'fail', reason: 'Server 1 paused playback.' };
+    return { kind: 'fail', reason: `${serverLabel} paused playback.` };
   }
   if (type === 'PLAYER_EVENT') {
     const status = String(payload.data?.player_status || payload.data?.event || '').toLowerCase();
     const currentTime = Number(payload.data?.player_progress ?? payload.data?.currentTime ?? 0);
     const duration = Number(payload.data?.player_duration ?? payload.data?.duration ?? 0);
     if (status === 'error' || status === 'failed') {
-      return { kind: 'fail', reason: 'Server 1 encountered a playback error.' };
+      return { kind: 'fail', reason: `${serverLabel} encountered a playback error.` };
     }
     if (status === 'playing' || currentTime > 0 || duration > 0) {
       return {
@@ -218,11 +218,12 @@ export function classifyVidsrcMessage(payload) {
 }
 
 /**
- * Coordinates two-phase automatic failover from Server 1 when the embed never boots
+ * Coordinates two-phase automatic failover from an iframe server when the embed never boots
  * or when video playback fails to start after user interaction / inner player load.
  */
 export function createServerFailoverWatchdog({
   onFailover,
+  serverLabel = 'Server 1',
   bootTimeoutMs = SERVER1_BOOT_TIMEOUT_MS,
   playbackTimeoutMs = SERVER1_PLAYBACK_TIMEOUT_MS,
   schedule = setTimeout,
@@ -255,13 +256,13 @@ export function createServerFailoverWatchdog({
   };
 
   bootTimer = schedule(() => {
-    if (!booted) trigger('Server 1 did not respond in time.');
+    if (!booted) trigger(`${serverLabel} did not respond in time.`);
   }, bootTimeoutMs);
 
   const armPlaybackCheck = () => {
     if (disposed || playing || failedOver || playbackTimer !== null) return;
     playbackTimer = schedule(() => {
-      if (!playing) trigger('Server 1 could not start video playback.');
+      if (!playing) trigger(`${serverLabel} could not start video playback.`);
     }, playbackTimeoutMs);
   };
 
@@ -285,7 +286,7 @@ export function createServerFailoverWatchdog({
       clearTimers();
     },
     failNow(reason) {
-      return trigger(reason || 'Server 1 reported media unavailable.');
+      return trigger(reason || `${serverLabel} reported media unavailable.`);
     },
     dispose() {
       disposed = true;

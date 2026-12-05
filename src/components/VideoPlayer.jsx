@@ -70,6 +70,7 @@ export default function VideoPlayer({
   const lastSavedRef = useRef(0);
   const watchRecordedRef = useRef(false);
   const hideTimerRef = useRef(null);
+  const persistProgressRef = useRef(null);
   const lastPointerRef = useRef({ x: -1, y: -1 });
   const pointerTypeRef = useRef('mouse');
 
@@ -117,6 +118,19 @@ export default function VideoPlayer({
   }, [target?.id, target?.season, target?.episode, sources, subtitles]);
 
   const activeSource = sources[selectedIndex] || sources[0] || null;
+
+  const handleSourceFailure = useCallback(
+    (msg) => {
+      if (selectedIndex + 1 < sources.length) {
+        setSelectedIndex(selectedIndex + 1);
+        return;
+      }
+      setLoading(false);
+      setErrorMsg(msg);
+      onProviderError?.(msg);
+    },
+    [selectedIndex, sources.length, onProviderError]
+  );
 
   const scheduleHideControls = useCallback(() => {
     clearTimeout(hideTimerRef.current);
@@ -216,20 +230,14 @@ export default function VideoPlayer({
         hls.on(Hls.Events.ERROR, (_evt, data) => {
           if (!data?.fatal) return;
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            const msg = 'Network error while loading the HLS stream.';
-            setErrorMsg(msg);
-            setLoading(false);
-            onProviderError?.(msg);
+            handleSourceFailure('Network error while loading the HLS stream.');
           } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
             recoveredMedia = true;
             hls.recoverMediaError();
           } else {
-            const msg = 'Unable to play this HLS stream.';
-            setLoading(false);
-            setErrorMsg(msg);
             hls.destroy();
             hlsRef.current = null;
-            onProviderError?.(msg);
+            handleSourceFailure('Unable to play this HLS stream.');
           }
         });
 
@@ -258,9 +266,15 @@ export default function VideoPlayer({
     }
 
     if (activeSource.type && video.canPlayType(activeSource.type) === '') {
-      setLoading(false);
-      setUnsupportedFormat(true);
-      setErrorMsg(`Unsupported media format (${activeSource.type}) in this browser.`);
+      if (selectedIndex + 1 < sources.length) {
+        setSelectedIndex(selectedIndex + 1);
+      } else {
+        setLoading(false);
+        setUnsupportedFormat(true);
+        const msg = `Unsupported media format (${activeSource.type}) in this browser.`;
+        setErrorMsg(msg);
+        onProviderError?.(msg);
+      }
       return undefined;
     }
 
@@ -358,18 +372,20 @@ export default function VideoPlayer({
     [target, episodeContext, onSaveProgress]
   );
 
+  persistProgressRef.current = persistProgress;
+
   useEffect(() => {
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        persistProgress(true);
+        persistProgressRef.current?.(true);
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      persistProgress(true);
+      persistProgressRef.current?.(true);
     };
-  }, [persistProgress]);
+  }, []);
 
   const togglePlay = useCallback(async () => {
     const video = videoRef.current;
@@ -519,10 +535,17 @@ export default function VideoPlayer({
       className={`w-full bg-black flex flex-col focus:outline-none select-none ${isFullscreen ? 'h-[100dvh] max-h-[100dvh]' : ''} ${isPlaying && !controlsVisible ? 'cursor-none' : ''}`}
     >
       <div className={`relative aspect-video w-full bg-black overflow-hidden group/player ${isFullscreen ? 'flex-1 min-h-0 aspect-auto' : ''}`}>
+        {posterUrl && !isPlaying && currentTime === 0 && !errorMsg && (
+          <img
+            src={posterUrl}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-50"
+          />
+        )}
         {!unsupportedFormat && activeSource?.url && !errorMsg && (
           <video
             ref={videoRef}
-            poster={posterUrl || undefined}
             playsInline
             preload="metadata"
             crossOrigin="anonymous"
@@ -559,6 +582,12 @@ export default function VideoPlayer({
               persistProgress(true);
             }}
             onLoadedMetadata={handleLoadedMetadata}
+            onLoadedData={() => {
+              const vid = videoRef.current;
+              if (vid && !hlsRef.current && vid.videoWidth === 0 && vid.videoHeight === 0) {
+                handleSourceFailure('Video codec is unsupported by this browser.');
+              }
+            }}
             onTimeUpdate={handleTimeUpdate}
             onProgress={handleTimeUpdate}
             onEnded={() => {
@@ -570,10 +599,7 @@ export default function VideoPlayer({
             }}
             onError={() => {
               if (!hlsRef.current) {
-                setLoading(false);
-                const msg = 'Playback failed while loading this stream source.';
-                setErrorMsg(msg);
-                onProviderError?.(msg);
+                handleSourceFailure('Playback failed while loading this stream source.');
               }
             }}
             className="w-full h-full bg-black cursor-pointer object-contain"

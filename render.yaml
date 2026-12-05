@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: cinova-moviebox-relay
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: echo "Node relay ready"
+    startCommand: node relay/server.mjs
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_ENV
+        value: production

@@ -64,7 +64,7 @@ export default function TrailerPlayer({
   );
   const [retryTick, setRetryTick] = useState(0);
   const [selectedEmbedProvider, setSelectedEmbedProvider] = useState(
-    preferences?.preferredProvider || 'vidsrc'
+    preferences?.preferredProvider === 'vidlink' ? 'vidlink' : 'stream'
   );
   const [providerNotice, setProviderNotice] = useState('');
   const [adBlockedCount, setAdBlockedCount] = useState(0);
@@ -143,7 +143,9 @@ export default function TrailerPlayer({
     setNavSeason(initialSeason);
     setEpisodes(Array.isArray(target?.episodes) ? target.episodes : []);
     setNavEpisodes(Array.isArray(target?.episodes) ? target.episodes : []);
-    setSelectedEmbedProvider(preferences?.preferredProvider || 'vidsrc');
+    setSelectedEmbedProvider(
+      preferences?.preferredProvider === 'vidlink' ? 'vidlink' : 'stream'
+    );
     setProviderNotice('');
     setAdBlockedCount(0);
     setEmbedPseudoFullscreen(false);
@@ -205,7 +207,7 @@ export default function TrailerPlayer({
           setProviderNotice('Blocked an external redirect attempt from the stream player.');
         } else if (reason === 'popup' || reason === 'popup-tab' || reason === 'popup-return') {
           setProviderNotice(
-            'External embed opened a popup/new-tab ad. Close the extra tab or switch to Server 2 for cleaner playback.'
+            'External embed opened a popup/new-tab ad. Close the extra tab or switch to Server 3 for cleaner playback.'
           );
         }
       },
@@ -443,13 +445,22 @@ export default function TrailerPlayer({
     [embedProviders, activeEmbedProvider?.id]
   );
 
-  // Automatic failover from Server 1 to Server 2 if the embed stalls or fails to start playback
+  const vidsrcServerLabel = useMemo(
+    () => embedProviders.find((p) => p.id === 'vidsrc')?.name || 'Server 2',
+    [embedProviders]
+  );
+  const vidlinkServer = useMemo(
+    () => embedProviders.find((p) => p.id === 'vidlink') || null,
+    [embedProviders]
+  );
+
+  // Automatic failover from Server 2 iframe to Server 3 if the embed stalls or fails to start playback
   useEffect(() => {
     if (
       !target?.id ||
       playbackMode !== 'stream' ||
       activeEmbedProvider?.id !== 'vidsrc' ||
-      embedProviders.length < 2
+      !vidlinkServer
     ) {
       serverWatchdogRef.current?.dispose();
       serverWatchdogRef.current = null;
@@ -457,6 +468,7 @@ export default function TrailerPlayer({
     }
 
     const watchdog = createServerFailoverWatchdog({
+      serverLabel: vidsrcServerLabel,
       onFailover: (reasonText) => {
         fallbackToNextProvider(reasonText);
       },
@@ -485,7 +497,8 @@ export default function TrailerPlayer({
     playbackMode,
     activeEmbedProvider?.id,
     activeEmbedProvider?.url,
-    embedProviders.length,
+    vidsrcServerLabel,
+    vidlinkServer,
     fallbackToNextProvider,
   ]);
 
@@ -549,7 +562,7 @@ export default function TrailerPlayer({
 
     const handleMessage = (event) => {
       if (event.origin === 'https://vidsrc.sh') {
-        const verdict = classifyVidsrcMessage(event.data);
+        const verdict = classifyVidsrcMessage(event.data, vidsrcServerLabel);
         if (verdict.kind === 'fail') {
           if (!serverWatchdogRef.current?.failNow(verdict.reason)) {
             fallbackToNextProvider(verdict.reason);
@@ -632,6 +645,7 @@ export default function TrailerPlayer({
     playbackMode,
     activeItemMeta,
     episodeContext,
+    vidsrcServerLabel,
     onSaveProgress,
     fallbackToNextProvider,
     triggerUpNextProgression,
@@ -674,13 +688,36 @@ export default function TrailerPlayer({
 
   const activeVideo =
     youtubeVideos.find((v) => v.key === selectedVideoKey) || youtubeVideos[0] || null;
-  const playerTarget = {
-    ...activeItemMeta,
-    season: target.mediaType === 'tv' ? activeSeason : undefined,
-    episode: target.mediaType === 'tv' ? activeEpisode : undefined,
-    episodeTitle: currentEpisodeObj?.name || target?.episodeTitle || '',
-    stillPath: currentEpisodeObj?.still_path || target?.stillPath || null,
-  };
+  const playerTarget = useMemo(
+    () => ({
+      ...activeItemMeta,
+      season: target?.mediaType === 'tv' ? activeSeason : undefined,
+      episode: target?.mediaType === 'tv' ? activeEpisode : undefined,
+      episodeTitle: currentEpisodeObj?.name || target?.episodeTitle || '',
+      stillPath: currentEpisodeObj?.still_path || target?.stillPath || null,
+    }),
+    [
+      activeItemMeta,
+      target?.mediaType,
+      target?.episodeTitle,
+      target?.stillPath,
+      activeSeason,
+      activeEpisode,
+      currentEpisodeObj?.name,
+      currentEpisodeObj?.still_path,
+    ]
+  );
+
+  const handleVideoSaveProgress = useCallback(
+    (progressData, force) =>
+      onSaveProgress?.(activeItemMeta, progressData, episodeContext, { force }),
+    [onSaveProgress, activeItemMeta, episodeContext]
+  );
+
+  const handleVideoWatchStart = useCallback(
+    () => onRecordWatchStart?.(activeItemMeta, episodeContext),
+    [onRecordWatchStart, activeItemMeta, episodeContext]
+  );
 
   const handleSelectProvider = (providerId) => {
     setProviderNotice('');
@@ -698,7 +735,7 @@ export default function TrailerPlayer({
     streamData?.authorized &&
     Array.isArray(streamData?.sources) &&
     streamData.sources.length > 0 &&
-    selectedEmbedProvider === 'stream';
+    activeEmbedProvider?.id === 'stream';
 
   return (
     <div
@@ -828,8 +865,7 @@ export default function TrailerPlayer({
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto">
           <div className="flex-1 min-w-0 flex flex-col">
             {/* Stage */}
-            {!usesHtml5Player &&
-            activeEmbedProvider?.url &&
+            {(usesHtml5Player || activeEmbedProvider?.url) &&
             streamData?.authorized &&
             playbackMode === 'stream' &&
             !isBusy &&
@@ -840,23 +876,14 @@ export default function TrailerPlayer({
                     <span className="shrink-0 text-[10px] sm:text-xs uppercase tracking-wider text-[#808080]">
                       Servers
                     </span>
-                    {streamData?.sources?.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectProvider('stream')}
-                        className="shrink-0 rounded-md px-3 py-1.5 min-h-9 text-xs font-semibold bg-white/10 text-[#B3B3B3] hover:text-white transition cursor-pointer"
-                      >
-                        Licensed Stream
-                      </button>
-                    )}
                     {embedProviders.map((provider) => (
                       <button
                         key={provider.id}
                         type="button"
                         onClick={() => handleSelectProvider(provider.id)}
-                        aria-pressed={activeEmbedProvider.id === provider.id}
+                        aria-pressed={activeEmbedProvider?.id === provider.id}
                         className={`shrink-0 rounded-md px-3 py-1.5 min-h-9 text-xs font-semibold transition cursor-pointer ${
-                          activeEmbedProvider.id === provider.id
+                          activeEmbedProvider?.id === provider.id
                             ? 'bg-[#E50914] text-white'
                             : 'bg-white/10 text-[#B3B3B3] hover:text-white'
                         }`}
@@ -869,7 +896,7 @@ export default function TrailerPlayer({
                         type="button"
                         onClick={() => {
                           const current = embedProviders.findIndex(
-                            (p) => p.id === activeEmbedProvider.id
+                            (p) => p.id === activeEmbedProvider?.id
                           );
                           const next = embedProviders[(current + 1) % embedProviders.length];
                           if (next) handleSelectProvider(next.id);
@@ -894,16 +921,15 @@ export default function TrailerPlayer({
                       )}
                     </span>
                     <div className="flex items-center gap-2.5 ml-auto">
-                      {activeEmbedProvider.id !== 'vidlink' &&
-                        embedProviders.some((p) => p.id === 'vidlink') && (
-                          <button
-                            type="button"
-                            onClick={() => handleSelectProvider('vidlink')}
-                            className="px-2 py-1 rounded bg-[#E50914] hover:bg-[#F40612] text-white text-[11px] font-semibold cursor-pointer"
-                          >
-                            Switch to Server 2
-                          </button>
-                        )}
+                      {activeEmbedProvider?.id !== vidlinkServer?.id && vidlinkServer && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectProvider(vidlinkServer.id)}
+                          className="px-2 py-1 rounded bg-[#E50914] hover:bg-[#F40612] text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          Switch to {vidlinkServer.name}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setProviderNotice('')}
@@ -915,78 +941,59 @@ export default function TrailerPlayer({
                   </div>
                 )}
 
-                <div
-                  ref={embedStageRef}
-                  onMouseMove={scheduleHideEmbedFsBtn}
-                  onTouchStart={scheduleHideEmbedFsBtn}
-                  onMouseLeave={() => {
-                    clearTimeout(embedFsTimerRef.current);
-                    setEmbedFsBtnVisible(false);
-                  }}
-                  className={`cinova-embed-stage relative w-full aspect-video bg-black ${
-                    isEmbedFullscreen ? 'is-fullscreen' : ''
-                  }`}
-                >
-                  <iframe
-                    ref={embedIframeRef}
-                    key={activeEmbedProvider.url}
-                    src={activeEmbedProvider.url}
-                    title={`${details?.title || target.title} ${
-                      target.mediaType === 'tv'
-                        ? `Season ${activeSeason} Episode ${activeEpisode}`
-                        : ''
-                    } — ${activeEmbedProvider.name}`}
-                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-                    allowFullScreen
-                    referrerPolicy="strict-origin-when-cross-origin"
-                    loading="eager"
-                    onError={() => {
-                      const msg = `${activeEmbedProvider.name} failed to load.`;
-                      if (!serverWatchdogRef.current?.failNow(msg)) {
-                        fallbackToNextProvider(msg);
+                {usesHtml5Player ? (
+                  <div className="relative">
+                    <VideoPlayer
+                      target={playerTarget}
+                      sources={streamData.sources}
+                      subtitles={streamData.subtitles}
+                      initialPosition={initialResumeSeconds}
+                      posterUrl={getImageUrl(
+                        currentEpisodeObj?.still_path ||
+                          details?.backdropPath ||
+                          target.backdropPath ||
+                          details?.posterPath,
+                        IMAGE_SIZES.backdropLg
+                      )}
+                      hasNextEpisode={Boolean(nextEpisodeObj)}
+                      nextEpisodeLabel={
+                        nextEpisodeObj
+                          ? `S${activeSeason} E${nextEpisodeObj.episode_number}: ${nextEpisodeObj.name}`
+                          : ''
                       }
-                    }}
-                    className="absolute inset-0 w-full h-full bg-black border-0"
-                  />
-
-                  {/* Up Next Overlay on genuine episode completion */}
-                  {upNextState && (
-                    <div className="absolute inset-0 z-20 bg-black/88 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
-                      {upNextState.nextEpisode ? (
-                        <div className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-4 sm:p-5 shadow-2xl space-y-4">
-                          <div className="flex items-center justify-between gap-2">
+                      onNextEpisode={
+                        nextEpisodeObj
+                          ? () => playResolvedEpisode(activeSeason, nextEpisodeObj)
+                          : undefined
+                      }
+                      onSaveProgress={handleVideoSaveProgress}
+                      onWatchStart={handleVideoWatchStart}
+                      onPlaybackEnded={triggerUpNextProgression}
+                      onProviderError={(msg) => fallbackToNextProvider(msg)}
+                      onFallbackToTrailer={
+                        youtubeVideos.length > 0 ? () => setPlaybackMode('trailer') : undefined
+                      }
+                    />
+                    {upNextState?.nextEpisode && (
+                      <div className="absolute inset-0 z-20 bg-black/88 backdrop-blur-sm flex items-center justify-center p-4">
+                        <div className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-5 space-y-4">
+                          <div className="flex items-center justify-between">
                             <span className="text-xs font-bold uppercase tracking-widest text-[#E50914]">
                               {upNextState.isSeasonTransition
                                 ? `Next Season · S${upNextState.nextSeason}`
                                 : 'Up Next'}
                             </span>
                             {upNextCountdown !== null && (
-                              <span className="text-xs font-semibold text-[#B3B3B3]">
+                              <span className="text-xs text-[#B3B3B3]">
                                 Playing in {upNextCountdown}s
                               </span>
                             )}
                           </div>
-                          <div className="flex gap-3 items-center">
-                            {upNextState.nextEpisode.still_path && (
-                              <img
-                                src={getImageUrl(upNextState.nextEpisode.still_path, IMAGE_SIZES.still)}
-                                alt={upNextState.nextEpisode.name}
-                                className="w-28 aspect-video rounded-lg object-cover bg-[#101010] shrink-0"
-                              />
-                            )}
-                            <div className="min-w-0">
-                              <p className="text-sm font-bold text-white truncate">
-                                S{upNextState.nextSeason} · E{upNextState.nextEpisode.episode_number}:{' '}
-                                {upNextState.nextEpisode.name}
-                              </p>
-                              {upNextState.nextEpisode.overview && (
-                                <p className="text-xs text-[#B3B3B3] line-clamp-2 mt-1">
-                                  {upNextState.nextEpisode.overview}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2.5">
+                          <p className="text-sm font-bold text-white">
+                            S{upNextState.nextSeason} · E{upNextState.nextEpisode.episode_number}:{' '}
+                            {upNextState.nextEpisode.name}
+                          </p>
+                          <div className="flex gap-2.5">
                             <button
                               type="button"
                               onClick={() =>
@@ -1013,138 +1020,159 @@ export default function TrailerPlayer({
                             </button>
                           </div>
                         </div>
-                      ) : (
-                        <div className="text-center max-w-sm space-y-3">
-                          <p className="text-sm font-bold text-white">
-                            You have reached the latest available episode.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => setUpNextState(null)}
-                            className="px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
-                          >
-                            Dismiss
-                          </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      ref={embedStageRef}
+                      onMouseMove={scheduleHideEmbedFsBtn}
+                      onTouchStart={scheduleHideEmbedFsBtn}
+                      onMouseLeave={() => {
+                        clearTimeout(embedFsTimerRef.current);
+                        setEmbedFsBtnVisible(false);
+                      }}
+                      className={`cinova-embed-stage relative w-full aspect-video bg-black ${
+                        isEmbedFullscreen ? 'is-fullscreen' : ''
+                      }`}
+                    >
+                      <iframe
+                        ref={embedIframeRef}
+                        key={activeEmbedProvider.url}
+                        src={activeEmbedProvider.url}
+                        title={`${details?.title || target.title} ${
+                          target.mediaType === 'tv'
+                            ? `Season ${activeSeason} Episode ${activeEpisode}`
+                            : ''
+                        } — ${activeEmbedProvider.name}`}
+                        allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                        allowFullScreen
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        loading="eager"
+                        onError={() => {
+                          const msg = `${activeEmbedProvider.name} failed to load.`;
+                          if (!serverWatchdogRef.current?.failNow(msg)) {
+                            fallbackToNextProvider(msg);
+                          }
+                        }}
+                        className="absolute inset-0 w-full h-full bg-black border-0"
+                      />
+
+                      {/* Up Next Overlay on genuine episode completion */}
+                      {upNextState && (
+                        <div className="absolute inset-0 z-20 bg-black/88 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+                          {upNextState.nextEpisode ? (
+                            <div className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-4 sm:p-5 shadow-2xl space-y-4">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold uppercase tracking-widest text-[#E50914]">
+                                  {upNextState.isSeasonTransition
+                                    ? `Next Season · S${upNextState.nextSeason}`
+                                    : 'Up Next'}
+                                </span>
+                                {upNextCountdown !== null && (
+                                  <span className="text-xs font-semibold text-[#B3B3B3]">
+                                    Playing in {upNextCountdown}s
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex gap-3 items-center">
+                                {upNextState.nextEpisode.still_path && (
+                                  <img
+                                    src={getImageUrl(upNextState.nextEpisode.still_path, IMAGE_SIZES.still)}
+                                    alt={upNextState.nextEpisode.name}
+                                    className="w-28 aspect-video rounded-lg object-cover bg-[#101010] shrink-0"
+                                  />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-sm font-bold text-white truncate">
+                                    S{upNextState.nextSeason} · E{upNextState.nextEpisode.episode_number}:{' '}
+                                    {upNextState.nextEpisode.name}
+                                  </p>
+                                  {upNextState.nextEpisode.overview && (
+                                    <p className="text-xs text-[#B3B3B3] line-clamp-2 mt-1">
+                                      {upNextState.nextEpisode.overview}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    playResolvedEpisode(
+                                      upNextState.nextSeason,
+                                      upNextState.nextEpisode,
+                                      upNextState.seasonEpisodes
+                                    )
+                                  }
+                                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md bg-[#E50914] hover:bg-[#F40612] text-xs font-bold text-white cursor-pointer"
+                                >
+                                  <Play className="w-3.5 h-3.5 fill-current" />
+                                  Play Now
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setUpNextState(null);
+                                    setUpNextCountdown(null);
+                                  }}
+                                  className="px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="text-center max-w-sm space-y-3">
+                              <p className="text-sm font-bold text-white">
+                                You have reached the latest available episode.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setUpNextState(null)}
+                                className="px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
-                    </div>
-                  )}
 
-                  <button
-                    type="button"
-                    onClick={toggleEmbedFullscreen}
-                    aria-label={isEmbedFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-                    className={`absolute right-3 bottom-3 z-10 rounded-lg bg-black/75 hover:bg-[#E50914] text-white p-2.5 min-w-11 min-h-11 flex items-center justify-center border border-white/20 transition-opacity duration-300 ${
-                      embedFsBtnVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                    }`}
-                  >
-                    {isEmbedFullscreen ? (
-                      <Minimize2 className="w-5 h-5" />
-                    ) : (
-                      <Maximize2 className="w-5 h-5" />
-                    )}
-                  </button>
-                </div>
-
-                <div className="px-3 py-2 text-[10px] sm:text-xs text-[#808080] bg-[#080808] flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    {activeEmbedProvider.id === 'vidlink'
-                      ? 'Server 2 supports timestamp resume & progress sync.'
-                      : 'Server 1 is active; automatically switches to Server 2 if playback fails to load.'}
-                  </span>
-                  {initialResumeSeconds > 5 && activeEmbedProvider.id !== 'vidlink' && (
-                    <button
-                      type="button"
-                      onClick={() => handleSelectProvider('vidlink')}
-                      className="text-[#E50914] hover:underline font-semibold cursor-pointer"
-                    >
-                      Resume at {Math.floor(initialResumeSeconds / 60)}m on Server 2 →
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : streamData?.authorized && playbackMode === 'stream' && !isBusy && !error ? (
-              <div className="relative">
-                <VideoPlayer
-                  target={playerTarget}
-                  sources={streamData.sources}
-                  subtitles={streamData.subtitles}
-                  initialPosition={initialResumeSeconds}
-                  posterUrl={getImageUrl(
-                    currentEpisodeObj?.still_path ||
-                      details?.backdropPath ||
-                      target.backdropPath ||
-                      details?.posterPath,
-                    IMAGE_SIZES.backdropLg
-                  )}
-                  hasNextEpisode={Boolean(nextEpisodeObj)}
-                  nextEpisodeLabel={
-                    nextEpisodeObj
-                      ? `S${activeSeason} E${nextEpisodeObj.episode_number}: ${nextEpisodeObj.name}`
-                      : ''
-                  }
-                  onNextEpisode={
-                    nextEpisodeObj
-                      ? () => playResolvedEpisode(activeSeason, nextEpisodeObj)
-                      : undefined
-                  }
-                  onSaveProgress={(progressData, force) =>
-                    onSaveProgress?.(activeItemMeta, progressData, episodeContext, { force })
-                  }
-                  onWatchStart={() => onRecordWatchStart?.(activeItemMeta, episodeContext)}
-                  onPlaybackEnded={triggerUpNextProgression}
-                  onProviderError={(msg) => fallbackToNextProvider(msg)}
-                  onFallbackToTrailer={
-                    youtubeVideos.length > 0 ? () => setPlaybackMode('trailer') : undefined
-                  }
-                />
-                {upNextState?.nextEpisode && (
-                  <div className="absolute inset-0 z-20 bg-black/88 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-5 space-y-4">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold uppercase tracking-widest text-[#E50914]">
-                          {upNextState.isSeasonTransition
-                            ? `Next Season · S${upNextState.nextSeason}`
-                            : 'Up Next'}
-                        </span>
-                        {upNextCountdown !== null && (
-                          <span className="text-xs text-[#B3B3B3]">
-                            Playing in {upNextCountdown}s
-                          </span>
+                      <button
+                        type="button"
+                        onClick={toggleEmbedFullscreen}
+                        aria-label={isEmbedFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                        className={`absolute right-3 bottom-3 z-10 rounded-lg bg-black/75 hover:bg-[#E50914] text-white p-2.5 min-w-11 min-h-11 flex items-center justify-center border border-white/20 transition-opacity duration-300 ${
+                          embedFsBtnVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                        }`}
+                      >
+                        {isEmbedFullscreen ? (
+                          <Minimize2 className="w-5 h-5" />
+                        ) : (
+                          <Maximize2 className="w-5 h-5" />
                         )}
-                      </div>
-                      <p className="text-sm font-bold text-white">
-                        S{upNextState.nextSeason} · E{upNextState.nextEpisode.episode_number}:{' '}
-                        {upNextState.nextEpisode.name}
-                      </p>
-                      <div className="flex gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            playResolvedEpisode(
-                              upNextState.nextSeason,
-                              upNextState.nextEpisode,
-                              upNextState.seasonEpisodes
-                            )
-                          }
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md bg-[#E50914] hover:bg-[#F40612] text-xs font-bold text-white cursor-pointer"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-current" />
-                          Play Now
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUpNextState(null);
-                            setUpNextCountdown(null);
-                          }}
-                          className="px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
+                      </button>
                     </div>
-                  </div>
+
+                    <div className="px-3 py-2 text-[10px] sm:text-xs text-[#808080] bg-[#080808] flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {activeEmbedProvider.id === 'vidlink'
+                          ? `${activeEmbedProvider.name} supports timestamp resume & progress sync.`
+                          : `${activeEmbedProvider.name} is active; automatically switches to ${vidlinkServer?.name || 'Server 3'} if playback fails to load.`}
+                      </span>
+                      {initialResumeSeconds > 5 && activeEmbedProvider.id !== 'vidlink' && vidlinkServer && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectProvider(vidlinkServer.id)}
+                          className="text-[#E50914] hover:underline font-semibold cursor-pointer"
+                        >
+                          Resume at {Math.floor(initialResumeSeconds / 60)}m on {vidlinkServer.name} →
+                        </button>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
             ) : (

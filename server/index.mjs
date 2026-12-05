@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import { Readable } from 'node:stream';
 import { Resolver } from 'node:dns/promises';
 import net from 'node:net';
 import fs from 'node:fs';
@@ -366,6 +367,7 @@ async function readNodeRequestBody(req) {
 
 export function createServer({
   tmdbFetch = fetchTmdbWithDnsFallback,
+  fetchImpl = fetch,
   db = null,
   dbPath = ':memory:',
 } = {}) {
@@ -375,6 +377,7 @@ export function createServer({
     memoryCache: memoryCacheAdapter,
     secrets: { ENVIRONMENT: 'development', ...process.env },
     tmdbFetch,
+    fetchImpl,
   });
 
   const server = http.createServer(async (req, res) => {
@@ -415,8 +418,19 @@ export function createServer({
       }
 
       res.writeHead(webRes.status, outHeaders);
-      const resBuf = Buffer.from(await webRes.arrayBuffer());
-      res.end(resBuf);
+      if (webRes.body && typeof Readable.fromWeb === 'function') {
+        const nodeStream = Readable.fromWeb(webRes.body);
+        res.on('close', () => {
+          nodeStream.destroy();
+        });
+        nodeStream.on('error', () => {
+          if (!res.writableEnded) res.end();
+        });
+        nodeStream.pipe(res);
+      } else {
+        const resBuf = Buffer.from(await webRes.arrayBuffer());
+        res.end(resBuf);
+      }
       return;
     }
 

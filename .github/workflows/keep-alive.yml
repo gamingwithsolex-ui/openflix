@@ -1,0 +1,17 @@
+name: Keep Render Alive
+
+on:
+  schedule:
+    - cron: '*/14 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render Health Endpoint
+        env:
+          RENDER_RELAY_URL: ${{ vars.MOVIEBOX_API_URL }}
+        run: |
+          TARGET="${RENDER_RELAY_URL:-https://cinova-moviebox-relay.onrender.com}"
+          curl -f -s "${TARGET%/}/health" || exit 1

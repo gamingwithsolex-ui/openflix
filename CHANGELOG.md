@@ -51,3 +51,7 @@
 - Deleted unused legacy wrapper `src/services/nexstreamService.js`.
 - Added `README.md` and `docs/openflix-logo.jpg` for public `openflix` repository documentation with `gamingwithsolex-ui` attribution and secret-free setup instructions.
 - Replaced `docs/openflix-logo.jpg` with background-removed transparent `docs/openflix-logo.png` and updated `README.md`.
+
+## 2026-12-05
+- Added `shared/movieboxProvider.mjs`, updated `shared/apiHandlers.mjs`, `server/index.mjs`, `src/services/streamingService.js`, `src/components/VideoPlayer.jsx`, `src/components/TrailerPlayer.jsx`, `.env.example`, and `tests/cinova.test.mjs` to integrate MovieBox as native JS HTML5 `Server 1` (with `Server 2` VidSrc and `Server 3` VidLink automatic failover), Range media proxy (`/api/streams/media`), `.srt`-to-WebVTT subtitle proxy (`/api/streams/subtitle`), optional `MOVIEBOX_API_URL` override, and fixes for `VideoPlayer` unmount-progress loop and poster CORS loading.
+- Added minimal Render Node MovieBox relay (`relay/server.mjs`, `render.yaml`) exposing `/health`, `/probe`, and single-hop `/resolve`, added `startRenderKeepAlive()` (`RENDER_EXTERNAL_URL` 14-minute self-ping) and `.github/workflows/keep-alive.yml` (`*/14 * * * *`), updated `shared/movieboxProvider.mjs` with `apig`/`api5` gateway rotation and `/resolve` client support, added `*/12 * * * *` keep-alive `triggers.crons` & `scheduled()` handler in `wrangler.jsonc` and `worker/index.mjs`, and added unit tests in `tests/cinova.test.mjs`.

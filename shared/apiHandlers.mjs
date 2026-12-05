@@ -1,9 +1,15 @@
+import {
+  convertSrtToVtt,
+  isAllowedMovieBoxMediaUrl,
+  resolveMovieBoxForTmdb,
+} from './movieboxProvider.mjs';
+
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 const ALLOWED_TMDB_PATH = /^[a-zA-Z0-9_/-]+$/;
 const SESSION_COOKIE_NAME = 'cinova_session';
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const PBKDF2_ITERATIONS = 100000;
-const ALLOWED_PROVIDERS = new Set(['vidsrc', 'vidlink', 'stream']);
+const ALLOWED_PROVIDERS = new Set(['stream', 'vidsrc', 'vidlink']);
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -42,9 +48,19 @@ export function isSafeMediaUrl(rawUrl) {
  * Provider capability matrix reflecting verified behavior of each integration.
  */
 export const PROVIDER_CAPABILITIES = {
+  stream: {
+    id: 'stream',
+    name: 'Server 1',
+    mode: 'html5',
+    supportsSeek: true,
+    supportsStartTimeParam: false,
+    supportsPlaybackEvents: true,
+    supportsAutoErrorDetection: true,
+    supportsSubtitles: true,
+  },
   vidsrc: {
     id: 'vidsrc',
-    name: 'Server 1',
+    name: 'Server 2',
     mode: 'iframe',
     supportsSeek: false,
     supportsStartTimeParam: false,
@@ -54,23 +70,13 @@ export const PROVIDER_CAPABILITIES = {
   },
   vidlink: {
     id: 'vidlink',
-    name: 'Server 2',
+    name: 'Server 3',
     mode: 'iframe',
     supportsSeek: false,
     supportsStartTimeParam: true,
     supportsPlaybackEvents: true,
     supportsAutoErrorDetection: true,
     supportsSubtitles: false,
-  },
-  stream: {
-    id: 'stream',
-    name: 'Licensed Stream',
-    mode: 'html5',
-    supportsSeek: true,
-    supportsStartTimeParam: false,
-    supportsPlaybackEvents: true,
-    supportsAutoErrorDetection: true,
-    supportsSubtitles: true,
   },
 };
 
@@ -472,7 +478,7 @@ function progressEntryKey(row) {
 function mapPreferencesRow(row) {
   if (!row) {
     return {
-      preferredProvider: 'vidsrc',
+      preferredProvider: 'stream',
       autoplayNextEpisode: true,
       region: 'US',
       showWatchProviders: true,
@@ -481,7 +487,7 @@ function mapPreferencesRow(row) {
   return {
     preferredProvider: ALLOWED_PROVIDERS.has(row.preferred_provider)
       ? row.preferred_provider
-      : 'vidsrc',
+      : 'stream',
     autoplayNextEpisode: Boolean(row.autoplay_next_episode),
     region: row.region || 'US',
     showWatchProviders: Boolean(row.show_watch_providers),
@@ -515,6 +521,7 @@ export function createApiHandler({
   waitUntil = null,
   secrets = {},
   tmdbFetch,
+  fetchImpl = fetch,
 } = {}) {
   const inFlightTmdbRequests = new Map();
   const checkRateLimit = createRateLimiter();
@@ -874,6 +881,93 @@ export function createApiHandler({
     }
   }
 
+  async function handleMediaProxy(request, url, corsHeaders) {
+    const rawUrl = url.searchParams.get('u') || '';
+    if (!isAllowedMovieBoxMediaUrl(rawUrl)) {
+      return jsonResponse({ error: 'Media host is not allowed.' }, 403, {}, corsHeaders);
+    }
+
+    const upstreamHeaders = {
+      'User-Agent': 'ExoPlayerLib/2.18.7',
+    };
+    const rangeHeader = request.headers.get('Range');
+    if (rangeHeader) {
+      upstreamHeaders.Range = rangeHeader;
+    }
+    const rawCookie = (url.searchParams.get('ck') || '').replace(/[\r\n]/g, '').trim();
+    if (rawCookie) {
+      upstreamHeaders.Cookie = rawCookie;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const upstream = await fetchImpl(rawUrl, {
+        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: upstreamHeaders,
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+
+      const outHeaders = new Headers();
+      outHeaders.set('Access-Control-Allow-Origin', '*');
+      outHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      for (const hName of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+        const val = upstream.headers.get(hName);
+        if (val) outHeaders.set(hName, val);
+      }
+      if (!outHeaders.get('accept-ranges')) {
+        outHeaders.set('Accept-Ranges', 'bytes');
+      }
+      if (!outHeaders.get('content-type') || outHeaders.get('content-type') === 'application/octet-stream') {
+        outHeaders.set('Content-Type', rawUrl.toLowerCase().includes('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp4');
+      }
+      outHeaders.set('Cache-Control', 'private, max-age=300');
+
+      return new Response(request.method === 'HEAD' ? null : upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: outHeaders,
+      });
+    } catch {
+      return jsonResponse({ error: 'Unable to stream upstream media.' }, 502, {}, corsHeaders);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function handleSubtitleProxy(url, corsHeaders) {
+    const rawUrl = url.searchParams.get('u') || '';
+    if (!isAllowedMovieBoxMediaUrl(rawUrl)) {
+      return jsonResponse({ error: 'Subtitle host is not allowed.' }, 403, {}, corsHeaders);
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const upstream = await fetchImpl(rawUrl, {
+        method: 'GET',
+        headers: { 'User-Agent': 'ExoPlayerLib/2.18.7' },
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (!upstream.ok) {
+        return jsonResponse({ error: 'Subtitle unavailable.' }, 502, {}, corsHeaders);
+      }
+      const rawText = await upstream.text();
+      const vttBody = convertSrtToVtt(rawText);
+      const outHeaders = new Headers(corsHeaders);
+      outHeaders.set('Access-Control-Allow-Origin', '*');
+      outHeaders.set('Content-Type', 'text/vtt; charset=utf-8');
+      outHeaders.set('Cache-Control', 'public, max-age=1800');
+      return new Response(vttBody, { status: 200, headers: outHeaders });
+    } catch {
+      return jsonResponse({ error: 'Unable to fetch subtitle.' }, 502, {}, corsHeaders);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function handleStreams(url, corsHeaders) {
     const match = url.pathname.match(/^\/api\/streams\/(movie|tv)\/(\d+)$/);
     if (!match) {
@@ -889,16 +983,15 @@ export function createApiHandler({
       return jsonResponse({ error: 'Invalid season or episode parameter.' }, 400, {}, corsHeaders);
     }
 
-    const providerUrl = secrets.STREAM_PROVIDER_URL?.trim();
-    if (!providerUrl) {
-      const embedProviders = buildEmbedProviders({ mediaType, id, season, episode, startAt });
+    const resolvedSeason = mediaType === 'tv' ? Number(season ?? 1) : undefined;
+    const resolvedEpisode = mediaType === 'tv' ? Number(episode ?? 1) : undefined;
+    const embedProviders = buildEmbedProviders({ mediaType, id, season, episode, startAt });
+    const buildFallbackResponse = (reasonText) => {
       if (embedProviders.length > 0) {
-        const resolvedSeason = mediaType === 'tv' ? Number(season ?? 1) : undefined;
-        const resolvedEpisode = mediaType === 'tv' ? Number(episode ?? 1) : undefined;
         return jsonResponse(
           {
             authorized: true,
-            provider: 'Server 1',
+            provider: 'Server 2',
             mediaType,
             id: Number(id),
             season: resolvedSeason,
@@ -907,7 +1000,9 @@ export function createApiHandler({
             providers: embedProviders,
             sources: [],
             subtitles: [],
-            reason: 'Server 1 is active as the primary server. Switch to Server 2 if playback fails.',
+            reason:
+              reasonText ||
+              'Server 1 had no browser-playable stream for this title. Switched automatically to Server 2.',
           },
           200,
           {},
@@ -926,6 +1021,50 @@ export function createApiHandler({
         200,
         {},
         corsHeaders
+      );
+    };
+
+    const providerUrl = secrets.STREAM_PROVIDER_URL?.trim();
+    if (!providerUrl) {
+      if (secrets.MOVIEBOX_ENABLED !== 'false') {
+        const movieboxResult = await resolveMovieBoxForTmdb({
+          mediaType,
+          id,
+          season: resolvedSeason ?? 1,
+          episode: resolvedEpisode ?? 1,
+          tmdbFetch,
+          memoryCache,
+          kvCache: kv,
+          secrets,
+          fetchImpl,
+        }).catch(() => ({ sources: [], subtitles: [] }));
+
+        if (movieboxResult?.sources?.length > 0) {
+          return jsonResponse(
+            {
+              authorized: true,
+              provider: 'Server 1',
+              capabilities: PROVIDER_CAPABILITIES.stream,
+              mediaType,
+              id: Number(id),
+              season: resolvedSeason,
+              episode: resolvedEpisode,
+              subjectId: movieboxResult.subjectId || '',
+              sources: movieboxResult.sources,
+              subtitles: movieboxResult.subtitles || [],
+              embedUrl: embedProviders[0]?.url || '',
+              providers: [PROVIDER_CAPABILITIES.stream, ...embedProviders],
+              reason: 'Server 1 is active with direct HTML5 streaming, with Server 2 and Server 3 available as backups.',
+            },
+            200,
+            {},
+            corsHeaders
+          );
+        }
+      }
+
+      return buildFallbackResponse(
+        'Server 2 is active for this title; Server 3 is available if playback fails.'
       );
     }
 
@@ -946,7 +1085,7 @@ export function createApiHandler({
       if (secrets.STREAM_PROVIDER_TOKEN) {
         headers.Authorization = `Bearer ${secrets.STREAM_PROVIDER_TOKEN}`;
       }
-      const upstream = await fetch(target.toString(), {
+      const upstream = await fetchImpl(target.toString(), {
         method: 'GET',
         headers,
         signal: controller.signal,
@@ -984,17 +1123,26 @@ export function createApiHandler({
           src: t.src,
         }));
 
-      const embedProviders = buildEmbedProviders({ mediaType, id, season, episode, startAt });
+      if (sources.length === 0 && !data?.authorized) {
+        return buildFallbackResponse(data?.reason);
+      }
+
       return jsonResponse(
         {
           authorized: Boolean(data?.authorized) && sources.length > 0,
-          provider: 'Licensed Stream',
+          provider: 'Server 1',
           capabilities: PROVIDER_CAPABILITIES.stream,
           mediaType,
           id: Number(id),
+          season: resolvedSeason,
+          episode: resolvedEpisode,
           sources,
           subtitles,
-          providers: embedProviders,
+          embedUrl: embedProviders[0]?.url || '',
+          providers:
+            sources.length > 0
+              ? [PROVIDER_CAPABILITIES.stream, ...embedProviders]
+              : embedProviders,
           reason: data?.reason || '',
         },
         200,
@@ -1055,14 +1203,16 @@ export function createApiHandler({
         (url.pathname === '/api/nexstream/status' || url.pathname === '/api/streams/status')
       ) {
         const streamProviderConfigured = Boolean(secrets.STREAM_PROVIDER_URL?.trim());
+        const movieboxEnabled = secrets.MOVIEBOX_ENABLED !== 'false';
         return jsonResponse(
           {
-            provider: streamProviderConfigured ? 'Licensed Stream Provider' : 'Server 1',
+            provider: 'Server 1',
             configured: true,
             streamProviderConfigured,
+            movieboxEnabled,
             movieFallbacksAvailable: true,
             playbackAuthorized: true,
-            providers: ['Server 1', 'Server 2'],
+            providers: ['Server 1', 'Server 2', 'Server 3'],
             capabilities: PROVIDER_CAPABILITIES,
             documentedRoutes: [
               '/embed/movie/{tmdbId}',
@@ -1074,12 +1224,20 @@ export function createApiHandler({
             ],
             reason: streamProviderConfigured
               ? 'The configured stream provider is ready.'
-              : 'Server 1 is active as the primary server, with Server 2 available as the secondary server.',
+              : 'Server 1 (Direct HD) is active with automatic failover to Server 2 and Server 3.',
           },
           200,
           {},
           corsHeaders
         );
+      }
+
+      if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/api/streams/media') {
+        return handleMediaProxy(request, url, corsHeaders);
+      }
+
+      if (request.method === 'GET' && url.pathname === '/api/streams/subtitle') {
+        return handleSubtitleProxy(url, corsHeaders);
       }
 
       if (request.method === 'GET' && url.pathname.startsWith('/api/streams/')) {
@@ -1218,7 +1376,7 @@ export function createApiHandler({
               .prepare(
                 'INSERT INTO user_preferences (user_id, preferred_provider, autoplay_next_episode, region, show_watch_providers, updated_at) VALUES (?, ?, 1, ?, 1, ?)'
               )
-              .bind(uid, 'vidsrc', 'US', now),
+              .bind(uid, 'stream', 'US', now),
           ]);
 
           const token = await signSessionToken(

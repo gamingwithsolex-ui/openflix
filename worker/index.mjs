@@ -270,4 +270,19 @@ export default {
 
     return new Response('Not found', { status: 404 });
   },
+
+  async scheduled(_controller, env, ctx) {
+    const relayUrl = env?.MOVIEBOX_API_URL?.trim();
+    if (!relayUrl) return;
+    const pingTarget = `${relayUrl.replace(/\/+$/, '')}/health`;
+    const ping = fetch(pingTarget, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    }).catch(() => {});
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(ping);
+    } else {
+      await ping;
+    }
+  },
 };

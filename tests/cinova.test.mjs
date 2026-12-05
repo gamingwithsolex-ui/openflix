@@ -66,7 +66,20 @@ import {
   resolveStreamingSources,
 } from '../src/services/streamingService.js';
 import { resolveNextEpisodeTarget } from '../src/utils/episodeProgression.js';
+import {
+  convertSrtToVtt,
+  extractStreamsFromSubjectData,
+  generateMovieBoxClientToken,
+  generateMovieBoxSignature,
+  hmacMd5Base64,
+  isAllowedMovieBoxMediaUrl,
+  isPlayableDirectMediaUrl,
+  isTrapStreamUrl,
+  md5Hex,
+  pickBestMovieBoxSubject,
+} from '../shared/movieboxProvider.mjs';
 import { PROVIDER_CAPABILITIES } from '../shared/apiHandlers.mjs';
+import { createRelayServer, startRenderKeepAlive } from '../relay/server.mjs';
 import workerModule from '../worker/index.mjs';
 
 test('buildTmdbTarget validates paths and strips client api_key overrides', () => {
@@ -80,12 +93,14 @@ test('buildTmdbTarget validates paths and strips client api_key overrides', () =
   assert.equal(buildTmdbTarget('movie/123?bad=1', new URLSearchParams()), null);
 });
 
-test('proxy server uses Server 1 (VidSrc) as primary and Server 2 (VidLink) as secondary for movies and TV', async () => {
+test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink) when MovieBox is disabled/unavailable', async () => {
   const previousKey = process.env.NEXSTREAM_API_KEY;
   const previousBase = process.env.NEXSTREAM_BASE_URL;
   const previousProviderUrl = process.env.STREAM_PROVIDER_URL;
+  const previousMovieBox = process.env.MOVIEBOX_ENABLED;
   process.env.NEXSTREAM_API_KEY = 'ignored-legacy-key';
   process.env.NEXSTREAM_BASE_URL = 'https://api.codespecters.com';
+  process.env.MOVIEBOX_ENABLED = 'false';
   delete process.env.STREAM_PROVIDER_URL;
 
   const server = createServer();
@@ -105,7 +120,7 @@ test('proxy server uses Server 1 (VidSrc) as primary and Server 2 (VidLink) as s
     const statusJson = await statusRes.json();
     assert.equal(statusJson.provider, 'Server 1');
     assert.equal(statusJson.playbackAuthorized, true);
-    assert.deepEqual(statusJson.providers, ['Server 1', 'Server 2']);
+    assert.deepEqual(statusJson.providers, ['Server 1', 'Server 2', 'Server 3']);
 
     const badPath = await fetch(`${baseUrl}/api/tmdb/..%2Fetc`);
     assert.equal(badPath.status, 400);
@@ -114,7 +129,7 @@ test('proxy server uses Server 1 (VidSrc) as primary and Server 2 (VidLink) as s
     assert.equal(movieRes.status, 200);
     const movie = await movieRes.json();
     assert.equal(movie.authorized, true);
-    assert.equal(movie.provider, 'Server 1');
+    assert.equal(movie.provider, 'Server 2');
     assert.equal(movie.embedUrl, 'https://vidsrc.sh/embed/movie/447365');
     assert.deepEqual(movie.providers, [
       { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/movie/447365' },
@@ -125,7 +140,7 @@ test('proxy server uses Server 1 (VidSrc) as primary and Server 2 (VidLink) as s
     assert.equal(tvRes.status, 200);
     const tv = await tvRes.json();
     assert.equal(tv.authorized, true);
-    assert.equal(tv.provider, 'Server 1');
+    assert.equal(tv.provider, 'Server 2');
     assert.equal(tv.embedUrl, 'https://vidsrc.sh/embed/tv/114472/1/2');
     assert.deepEqual(tv.providers, [
       { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/tv/114472/1/2' },
@@ -141,6 +156,8 @@ test('proxy server uses Server 1 (VidSrc) as primary and Server 2 (VidLink) as s
     else process.env.NEXSTREAM_BASE_URL = previousBase;
     if (previousProviderUrl === undefined) delete process.env.STREAM_PROVIDER_URL;
     else process.env.STREAM_PROVIDER_URL = previousProviderUrl;
+    if (previousMovieBox === undefined) delete process.env.MOVIEBOX_ENABLED;
+    else process.env.MOVIEBOX_ENABLED = previousMovieBox;
     await new Promise((resolve) => server.close(resolve));
   }
 });
@@ -163,7 +180,7 @@ test('buildEmbedProviders builds Server 1 and Server 2 URLs with capabilities an
   assert.deepEqual(buildEmbedProviders({ mediaType: 'tv', id: 1399, season: 'bad', episode: 1 }), []);
 });
 
-test('streamingService preserves ordered Server 1/2 embed providers returned by the backend', async () => {
+test('streamingService preserves ordered Server 1/2/3 providers returned by the backend', async () => {
   const previousFetch = globalThis.fetch;
   clearStreamingCache();
   globalThis.fetch = async () => new Response(JSON.stringify({
@@ -171,11 +188,12 @@ test('streamingService preserves ordered Server 1/2 embed providers returned by 
     provider: 'Server 1',
     embedUrl: 'https://vidsrc.sh/embed/movie/447365',
     providers: [
-      { id: 'vidsrc', name: 'Server 1', url: 'https://vidsrc.sh/embed/movie/447365' },
-      { id: 'vidlink', name: 'Server 2', url: 'https://vidlink.pro/movie/447365' },
+      { id: 'stream', name: 'Server 1', mode: 'html5' },
+      { id: 'vidsrc', name: 'Server 2', url: 'https://vidsrc.sh/embed/movie/447365' },
+      { id: 'vidlink', name: 'Server 3', url: 'https://vidlink.pro/movie/447365' },
       { id: 'bad', name: 'Bad', url: 'javascript:alert(1)' },
     ],
-    sources: [],
+    sources: [{ label: '1080p', url: '/api/streams/media?u=https%3A%2F%2Fmacdn.hakunaymatata.com%2Fresource%2Fabc.mp4', type: 'video/mp4' }],
     subtitles: [],
   }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
@@ -183,8 +201,8 @@ test('streamingService preserves ordered Server 1/2 embed providers returned by 
     const result = await resolveStreamingSources({ mediaType: 'movie', id: 447365, forceRefresh: true });
     assert.equal(result.authorized, true);
     assert.equal(result.provider, 'Server 1');
-    assert.deepEqual(result.providers.map((provider) => provider.id), ['vidsrc', 'vidlink']);
-    assert.deepEqual(result.providers.map((provider) => provider.name), ['Server 1', 'Server 2']);
+    assert.deepEqual(result.providers.map((provider) => provider.id), ['stream', 'vidsrc', 'vidlink']);
+    assert.deepEqual(result.providers.map((provider) => provider.name), ['Server 1', 'Server 2', 'Server 3']);
   } finally {
     globalThis.fetch = previousFetch;
     clearStreamingCache();
@@ -271,7 +289,7 @@ test('classifyVidsrcMessage and createServerFailoverWatchdog automatically switc
   wd3.dispose();
 });
 
-test('TrailerPlayer embeds without sandbox so providers play and avoids clipboard-write or NexStream', () => {
+test('TrailerPlayer embeds without sandbox so providers play and avoids brand leaks or NexStream', () => {
   const trailerPlayerPath = path.resolve(process.cwd(), 'src', 'components', 'TrailerPlayer.jsx');
   const content = fs.readFileSync(trailerPlayerPath, 'utf8');
   assert.ok(!/\bsandbox\b/.test(content), 'TrailerPlayer must not set iframe sandbox');
@@ -280,13 +298,345 @@ test('TrailerPlayer embeds without sandbox so providers play and avoids clipboar
     /src=\{activeEmbedProvider\.url\}[\s\S]*?allow="autoplay; fullscreen; encrypted-media; picture-in-picture"/,
     'Stream embed iframe must use minimal allow permissions without clipboard-write'
   );
-  assert.ok(!/nexstream/i.test(content), 'TrailerPlayer must not reference NexStream');
-  assert.ok(content.includes('Server 1') && content.includes('Server 2'), 'TrailerPlayer must display Server 1 and Server 2 labels');
-  assert.ok(!/Server 3|multiembed/i.test(content), 'TrailerPlayer must not reference Server 3 or MultiEmbed');
+  assert.ok(!/nexstream|multiembed/i.test(content), 'TrailerPlayer must not reference NexStream or MultiEmbed');
   assert.ok(
-    !/\bVidSrc\b|\bVidLink\b/.test(content.replace(/\/\/.*$/gm, '')),
-    'TrailerPlayer UI must use Server 1 / Server 2 labels instead of VidSrc / VidLink'
+    content.includes('Server 1') && content.includes('Server 2') && content.includes('Server 3'),
+    'TrailerPlayer must display Server 1, Server 2, and Server 3 labels'
   );
+  assert.ok(
+    !/\bVidSrc\b|\bVidLink\b|\bMovieBox\b/.test(content.replace(/\/\/.*$/gm, '')),
+    'TrailerPlayer UI must use Server 1 / Server 2 / Server 3 labels without provider brand leaks'
+  );
+});
+
+test('pure-JS MovieBox MD5, HMAC-MD5, signing, subject scoring, and stream extraction match protocol', async () => {
+  const nodeCrypto = await import('node:crypto');
+  const expectedMd5 = nodeCrypto.createHash('md5').update('cinova-moviebox-test').digest('hex');
+  assert.equal(md5Hex('cinova-moviebox-test'), expectedMd5);
+
+  const keyBytes = Uint8Array.from([1, 2, 3, 4, 5, 6]);
+  const expectedHmac = nodeCrypto.createHmac('md5', Buffer.from(keyBytes)).update('GET\n/test').digest('base64');
+  assert.equal(hmacMd5Base64(keyBytes, 'GET\n/test'), expectedHmac);
+
+  const clientToken = generateMovieBoxClientToken(1700000000000);
+  assert.ok(clientToken.startsWith('1700000000000,'));
+  assert.equal(clientToken.split(',')[1].length, 32);
+
+  const sig = generateMovieBoxSignature(
+    'POST',
+    'https://apig.inmoviebox.com/wefeed-mobile-bff/subject-api/search?host=apig.inmoviebox.com',
+    '{"keyword":"Inception"}',
+    1700000000000
+  );
+  assert.match(sig, /^1700000000000\|2\|[A-Za-z0-9+/=]+$/);
+
+  assert.equal(isTrapStreamUrl('https://macdn.aoneroom.com/other/2026/10/10/80da52722ee7de7a4303290af6783424.mp4'), true);
+  assert.equal(isTrapStreamUrl('https://cdn.example.com/notice.mp4'), true);
+  assert.equal(isAllowedMovieBoxMediaUrl('https://macdn.hakunaymatata.com/resource/abc.mp4?Expires=123'), true);
+  assert.equal(isAllowedMovieBoxMediaUrl('https://evil.example.com/abc.mp4'), false);
+  assert.equal(isPlayableDirectMediaUrl('https://macdn.hakunaymatata.com/resource/abc.mp4?Expires=123'), true);
+
+  const best = pickBestMovieBoxSubject(
+    [
+      { subjectId: '1', title: 'Inception [Hindi]', subjectType: 1, releaseDate: '2010-09-01' },
+      { subjectId: '2', title: 'Inception', subjectType: 1, releaseDate: '2010-07-16', hasResource: true },
+    ],
+    { titles: ['Inception'], year: '2010', mediaType: 'movie' }
+  );
+  assert.equal(best?.subjectId, '2');
+
+  const extracted = extractStreamsFromSubjectData({
+    detectors: [
+      {
+        resourceId: 'res1',
+        resolutionList: [
+          { resolution: 1080, codecName: 'hevc', downloadUrl: 'https://macdn.hakunaymatata.com/resource/h265/v1080.mp4?Expires=9' },
+          { resolution: 720, codecName: 'h264', downloadUrl: 'https://macdn.hakunaymatata.com/resource/v720.mp4?Expires=9' },
+          { resolution: 480, codecName: 'hevc', downloadUrl: 'https://macdn.aoneroom.com/other/2026/10/10/80da52722ee7de7a4303290af6783424.mp4', duration: 23 },
+        ],
+      },
+    ],
+    r2List: [],
+    playStreams: [],
+  });
+  assert.equal(extracted.length, 1);
+  assert.equal(extracted[0].codec, 'h264');
+  assert.ok(extracted[0].url.startsWith('/api/streams/media?'));
+
+  const vtt = convertSrtToVtt('1\r\n00:00:01,500 --> 00:00:03,250\r\nHello MovieBox');
+  assert.ok(vtt.startsWith('WEBVTT\n\n'));
+  assert.ok(vtt.includes('00:00:01.500 --> 00:00:03.250'));
+});
+
+test('MovieBox end-to-end integration resolves HTML5 Server 1, proxies Range media & VTT subtitles, blocks SSRF, and auto-fails over on traps', async () => {
+  const prevTmdbToken = process.env.TMDB_ACCESS_TOKEN;
+  const prevProviderUrl = process.env.STREAM_PROVIDER_URL;
+  const prevMovieBox = process.env.MOVIEBOX_ENABLED;
+  process.env.TMDB_ACCESS_TOKEN = 'test-tmdb-token';
+  process.env.MOVIEBOX_ENABLED = 'true';
+  delete process.env.STREAM_PROVIDER_URL;
+
+  let mode = 'good';
+  const mockTmdbFetch = async (target) => {
+    if (target.pathname.endsWith('/movie/27205')) {
+      return {
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: JSON.stringify({ title: 'Inception', original_title: 'Inception', release_date: '2010-07-16' }),
+      };
+    }
+    return { status: 404, headers: new Headers(), text: '{}' };
+  };
+
+  const mockFetch = async (url, init = {}) => {
+    const parsed = new URL(String(url));
+    if (parsed.hostname === 'apig.inmoviebox.com') {
+      if (parsed.pathname.endsWith('/visitor-login')) {
+        return new Response(JSON.stringify({ code: 0, data: { token: 'guest-jwt-123' } }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/subject-api/search')) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: { items: [{ subjectId: 'mb-27205', title: 'Inception', subjectType: 1, releaseDate: '2010-07-16', hasResource: true }] },
+        }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/subject-api/get')) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: {
+            resourceDetectors: mode === 'good' ? [{
+              resourceId: 'rid-1',
+              signCookie: 'signCookie=abc123',
+              resolutionList: [
+                { resolution: 720, codecName: 'h264', downloadUrl: 'https://macdn.hakunaymatata.com/resource/inception-720.mp4?Expires=9999999999' },
+              ],
+            }] : [],
+          },
+        }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/subject-api/resource/v2')) {
+        return new Response(JSON.stringify({ code: 0, data: { list: [] } }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/subject-api/play-info/v2')) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: {
+            streams: [
+              { url: 'https://macdn.aoneroom.com/other/2026/10/10/80da52722ee7de7a4303290af6783424.mp4', duration: 23 },
+            ],
+          },
+        }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/subject-api/get-ext-captions')) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: { extCaptions: [{ lan: 'en', lanName: 'English', url: 'https://cacdn.hakunaymatata.com/subtitle/en.srt?Signature=xyz' }] },
+        }), { status: 200 });
+      }
+    }
+    if (parsed.hostname === 'macdn.hakunaymatata.com') {
+      assert.equal(init.headers?.['User-Agent'], 'ExoPlayerLib/2.18.7');
+      assert.equal(init.headers?.Cookie, 'signCookie=abc123');
+      assert.equal(init.headers?.Range, 'bytes=0-4');
+      return new Response('hello', {
+        status: 206,
+        headers: {
+          'Content-Type': 'video/mp4',
+          'Content-Range': 'bytes 0-4/100',
+          'Content-Length': '5',
+        },
+      });
+    }
+    if (parsed.hostname === 'cacdn.hakunaymatata.com') {
+      return new Response('1\n00:00:01,000 --> 00:00:02,000\nLine 1', { status: 200 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const server = createServer({ tmdbFetch: mockTmdbFetch, fetchImpl: mockFetch });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const res = await fetch(`${baseUrl}/api/streams/movie/27205`);
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.authorized, true);
+    assert.equal(json.provider, 'Server 1');
+    assert.equal(json.sources.length, 1);
+    assert.ok(json.sources[0].url.startsWith('/api/streams/media?'));
+    assert.equal(json.subtitles.length, 1);
+    assert.ok(json.subtitles[0].src.startsWith('/api/streams/subtitle?'));
+    assert.deepEqual(json.providers.map((p) => p.name), ['Server 1', 'Server 2', 'Server 3']);
+
+    // Verify Range + Cookie media proxy & CORS headers
+    const mediaRes = await fetch(`${baseUrl}${json.sources[0].url}`, { headers: { Range: 'bytes=0-4' } });
+    assert.equal(mediaRes.status, 206);
+    assert.equal(mediaRes.headers.get('access-control-allow-origin'), '*');
+    assert.equal(await mediaRes.text(), 'hello');
+
+    // Verify SRT -> WebVTT subtitle proxy
+    const subRes = await fetch(`${baseUrl}${json.subtitles[0].src}`);
+    assert.equal(subRes.status, 200);
+    assert.match(subRes.headers.get('content-type') || '', /^text\/vtt/);
+    const subText = await subRes.text();
+    assert.ok(subText.startsWith('WEBVTT\n\n') && subText.includes('00:00:01.000 --> 00:00:02.000'));
+
+    // Verify SSRF host allowlist rejects arbitrary origins
+    const ssrfMedia = await fetch(`${baseUrl}/api/streams/media?u=${encodeURIComponent('http://127.0.0.1:8000/secret')}`);
+    assert.equal(ssrfMedia.status, 403);
+    const ssrfSub = await fetch(`${baseUrl}/api/streams/subtitle?u=${encodeURIComponent('https://evil.example.com/a.srt')}`);
+    assert.equal(ssrfSub.status, 403);
+
+    // When MovieBox returns only trap clips, server automatically fails over to Server 2 (VidSrc)
+    mode = 'trap-only';
+    const fbRes = await fetch(`${baseUrl}/api/streams/movie/27205`);
+    const fbJson = await fbRes.json();
+    assert.equal(fbJson.authorized, true);
+    assert.equal(fbJson.provider, 'Server 2');
+    assert.equal(fbJson.embedUrl, 'https://vidsrc.sh/embed/movie/27205');
+    assert.deepEqual(fbJson.providers.map((p) => p.name), ['Server 2', 'Server 3']);
+  } finally {
+    if (prevTmdbToken === undefined) delete process.env.TMDB_ACCESS_TOKEN;
+    else process.env.TMDB_ACCESS_TOKEN = prevTmdbToken;
+    if (prevProviderUrl === undefined) delete process.env.STREAM_PROVIDER_URL;
+    else process.env.STREAM_PROVIDER_URL = prevProviderUrl;
+    if (prevMovieBox === undefined) delete process.env.MOVIEBOX_ENABLED;
+    else process.env.MOVIEBOX_ENABLED = prevMovieBox;
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('MovieBox Node relay exposes /health, /probe, /resolve and Worker cron pings MOVIEBOX_API_URL/health', async () => {
+  const relayMockFetch = async (url) => {
+    const parsed = new URL(String(url));
+    if (parsed.pathname.endsWith('/visitor-login')) {
+      return new Response(JSON.stringify({ code: 0, data: { token: 'relay-jwt' } }), { status: 200 });
+    }
+    if (parsed.pathname.endsWith('/subject-api/search')) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: { items: [{ subjectId: 'mb-27205', title: 'Inception', subjectType: 1, releaseDate: '2010-07-16', hasResource: true }] },
+      }), { status: 200 });
+    }
+    if (parsed.pathname.endsWith('/subject-api/get')) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          resourceDetectors: [{
+            resourceId: 'rid-1',
+            signCookie: 'signCookie=relay123',
+            resolutionList: [
+              { resolution: 1080, codecName: 'h264', downloadUrl: 'https://macdn.hakunaymatata.com/resource/inc-1080.mp4?Expires=9999999999' },
+            ],
+          }],
+        },
+      }), { status: 200 });
+    }
+    if (parsed.pathname.endsWith('/subject-api/resource/v2')) {
+      return new Response(JSON.stringify({ code: 0, data: { list: [] } }), { status: 200 });
+    }
+    if (parsed.pathname.endsWith('/subject-api/play-info/v2')) {
+      return new Response(JSON.stringify({ code: 0, data: { streams: [] } }), { status: 200 });
+    }
+    if (parsed.pathname.endsWith('/subject-api/get-ext-captions')) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: { extCaptions: [{ lan: 'en', lanName: 'English', url: 'https://cacdn.hakunaymatata.com/subtitle/en.srt?Signature=xyz' }] },
+      }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const relayServer = createRelayServer({ fetchImpl: relayMockFetch, region: 'singapore' });
+  await new Promise((resolve) => relayServer.listen(0, '127.0.0.1', resolve));
+  const relayPort = relayServer.address().port;
+  const relayBaseUrl = `http://127.0.0.1:${relayPort}`;
+
+  const prevTmdbToken = process.env.TMDB_ACCESS_TOKEN;
+  const prevRelayUrl = process.env.MOVIEBOX_API_URL;
+  const prevProviderUrl = process.env.STREAM_PROVIDER_URL;
+  const prevMovieBox = process.env.MOVIEBOX_ENABLED;
+  process.env.TMDB_ACCESS_TOKEN = 'test-tmdb-token';
+  process.env.MOVIEBOX_API_URL = relayBaseUrl;
+  process.env.MOVIEBOX_ENABLED = 'true';
+  delete process.env.STREAM_PROVIDER_URL;
+
+  const cinovaServer = createServer({
+    tmdbFetch: async () => ({
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: JSON.stringify({ title: 'Inception', release_date: '2010-07-16' }),
+    }),
+  });
+  await new Promise((resolve) => cinovaServer.listen(0, '127.0.0.1', resolve));
+  const cinovaPort = cinovaServer.address().port;
+
+  try {
+    const probeRes = await fetch(`${relayBaseUrl}/probe`);
+    assert.equal(probeRes.status, 200);
+    const probeJson = await probeRes.json();
+    assert.equal(probeJson.ok, true);
+    assert.equal(probeJson.region, 'singapore');
+    assert.equal(probeJson.results['apig.inmoviebox.com'].loginStatus, 200);
+
+    const streamRes = await fetch(`http://127.0.0.1:${cinovaPort}/api/streams/movie/27205`);
+    assert.equal(streamRes.status, 200);
+    const streamJson = await streamRes.json();
+    assert.equal(streamJson.authorized, true);
+    assert.equal(streamJson.provider, 'Server 1');
+    assert.equal(streamJson.sources.length, 1);
+    assert.ok(streamJson.sources[0].url.startsWith('/api/streams/media?'));
+    assert.equal(streamJson.subtitles.length, 1);
+    assert.ok(streamJson.subtitles[0].src.startsWith('/api/streams/subtitle?'));
+
+    // Verify startRenderKeepAlive pings RENDER_EXTERNAL_URL/health cleanly
+    const selfPings = [];
+    const stopKeepAlive = startRenderKeepAlive({
+      externalUrl: `${relayBaseUrl}/`,
+      intervalMs: 15,
+      fetchImpl: async (u) => {
+        selfPings.push(String(u));
+        return new Response('{"ok":true}', { status: 200 });
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 45));
+    stopKeepAlive();
+    assert.ok(selfPings.length >= 1);
+    assert.equal(selfPings[0], `${relayBaseUrl}/health`);
+
+    // Verify scheduled() handler pings MOVIEBOX_API_URL/health cleanly
+    let pingedUrl = '';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (targetUrl) => {
+      pingedUrl = String(targetUrl);
+      return new Response('{"ok":true}', { status: 200 });
+    };
+    try {
+      const waited = [];
+      await workerModule.scheduled(
+        {},
+        { MOVIEBOX_API_URL: `${relayBaseUrl}/` },
+        { waitUntil: (p) => waited.push(p) }
+      );
+      await Promise.all(waited);
+      assert.equal(pingedUrl, `${relayBaseUrl}/health`);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  } finally {
+    if (prevTmdbToken === undefined) delete process.env.TMDB_ACCESS_TOKEN;
+    else process.env.TMDB_ACCESS_TOKEN = prevTmdbToken;
+    if (prevRelayUrl === undefined) delete process.env.MOVIEBOX_API_URL;
+    else process.env.MOVIEBOX_API_URL = prevRelayUrl;
+    if (prevProviderUrl === undefined) delete process.env.STREAM_PROVIDER_URL;
+    else process.env.STREAM_PROVIDER_URL = prevProviderUrl;
+    if (prevMovieBox === undefined) delete process.env.MOVIEBOX_ENABLED;
+    else process.env.MOVIEBOX_ENABLED = prevMovieBox;
+    await new Promise((resolve) => cinovaServer.close(resolve));
+    await new Promise((resolve) => relayServer.close(resolve));
+  }
 });
 
 test('buildStreamProviderTarget supports query params and path templates', () => {
