@@ -6,7 +6,7 @@ let cachedStatus = null;
 
 function buildStreamCacheKey(mediaType, id, season, episode) {
   const type = mediaType === 'tv' ? 'tv' : 'movie';
-  return type === 'tv' && season && episode
+  return type === 'tv' && season !== undefined && episode !== undefined
     ? `${type}-${id}-s${season}e${episode}`
     : `${type}-${id}`;
 }
@@ -46,23 +46,25 @@ export async function getStreamingStatus(signal) {
     }
     const data = await response.json();
     cachedStatus = {
-      provider: data.provider || 'VidSrc',
+      provider: data.provider || 'Server 1',
       configured: Boolean(data.configured),
       streamProviderConfigured: Boolean(data.streamProviderConfigured),
       movieFallbacksAvailable: Boolean(data.movieFallbacksAvailable),
       playbackAuthorized: Boolean(data.playbackAuthorized),
+      capabilities: data.capabilities || {},
       reason:
         data.reason ||
-        'VidSrc is active as the primary server, with VidLink available as the secondary server.',
+        'Server 1 is active as the primary server, with Server 2 available as the secondary server.',
     };
     return cachedStatus;
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
     return {
-      provider: 'VidSrc',
+      provider: 'Server 1',
       configured: false,
       streamProviderConfigured: false,
       playbackAuthorized: false,
+      capabilities: {},
       reason:
         'Playback falls back to official TMDB trailers and licensed watch providers.',
     };
@@ -70,7 +72,7 @@ export async function getStreamingStatus(signal) {
 }
 
 /**
- * Dynamically retrieves playable sources and subtitle tracks for a TMDB movie or TV episode
+ * Dynamically retrieves playable sources and embed providers for a TMDB movie or TV episode
  * via the server-side /api/streams/:mediaType/:id proxy.
  */
 export async function resolveStreamingSources({
@@ -78,6 +80,7 @@ export async function resolveStreamingSources({
   id,
   season,
   episode,
+  startAt = 0,
   signal,
   forceRefresh = false,
 } = {}) {
@@ -86,22 +89,25 @@ export async function resolveStreamingSources({
       authorized: false,
       sources: [],
       subtitles: [],
+      providers: [],
       error: null,
       reason: 'Missing title identifier.',
     };
   }
 
   const type = mediaType === 'tv' ? 'tv' : 'movie';
+  const safeStart = Number.isFinite(Number(startAt)) && Number(startAt) > 5 ? Math.floor(Number(startAt)) : 0;
   const cacheKey = buildStreamCacheKey(type, id, season, episode);
 
-  if (!forceRefresh) {
+  if (!forceRefresh && safeStart === 0) {
     const cached = getCachedStream(cacheKey);
     if (cached) return cached;
   }
 
   const params = new URLSearchParams();
-  if (type === 'tv' && season) params.set('season', String(season));
-  if (type === 'tv' && episode) params.set('episode', String(episode));
+  if (type === 'tv' && season !== undefined && season !== null) params.set('season', String(season));
+  if (type === 'tv' && episode !== undefined && episode !== null) params.set('episode', String(episode));
+  if (safeStart > 0) params.set('startAt', String(safeStart));
   const qs = params.toString() ? `?${params.toString()}` : '';
 
   try {
@@ -117,6 +123,7 @@ export async function resolveStreamingSources({
         authorized: false,
         sources: [],
         subtitles: [],
+        providers: [],
         error: data?.error || `Stream lookup failed (${response.status})`,
         reason: data?.reason || '',
       };
@@ -127,15 +134,17 @@ export async function resolveStreamingSources({
         Boolean(data.authorized) &&
         (Boolean(data.embedUrl) ||
           (Array.isArray(data.sources) && data.sources.length > 0)),
-      provider: data.provider || 'VidSrc',
+      provider: data.provider || 'Server 1',
+      capabilities: data.capabilities || null,
       embedUrl: typeof data.embedUrl === 'string' ? data.embedUrl : '',
       providers: Array.isArray(data.providers)
-        ? data.providers.filter((provider) =>
-            provider &&
-            typeof provider.id === 'string' &&
-            typeof provider.name === 'string' &&
-            typeof provider.url === 'string' &&
-            /^https:\/\//i.test(provider.url)
+        ? data.providers.filter(
+            (provider) =>
+              provider &&
+              typeof provider.id === 'string' &&
+              typeof provider.name === 'string' &&
+              typeof provider.url === 'string' &&
+              /^https:\/\//i.test(provider.url)
           )
         : [],
       sources: Array.isArray(data.sources) ? data.sources : [],
@@ -144,7 +153,7 @@ export async function resolveStreamingSources({
       reason: data.reason || '',
     };
 
-    if (result.authorized) {
+    if (result.authorized && safeStart === 0) {
       setCachedStream(cacheKey, result);
     }
     return result;
@@ -154,10 +163,135 @@ export async function resolveStreamingSources({
       authorized: false,
       sources: [],
       subtitles: [],
+      providers: [],
       error: 'Unable to reach streaming source resolver.',
       reason: 'Network error while checking stream availability.',
     };
   }
+}
+
+export const SERVER1_BOOT_TIMEOUT_MS = 8500;
+export const SERVER1_PLAYBACK_TIMEOUT_MS = 11000;
+
+/**
+ * Classifies postMessage payloads emitted by Server 1 (vidsrc.sh and nested player frame).
+ */
+export function classifyVidsrcMessage(payload) {
+  if (!payload || typeof payload !== 'object') return { kind: 'ignore' };
+  const type = String(payload.type || '').toUpperCase();
+
+  if (type === 'MEDIA_NOT_FOUND') {
+    return { kind: 'fail', reason: 'Server 1 reported media unavailable.' };
+  }
+  if (type === 'VS_DEVTOOLS') {
+    return { kind: 'fail', reason: 'Server 1 paused playback.' };
+  }
+  if (type === 'PLAYER_EVENT') {
+    const status = String(payload.data?.player_status || payload.data?.event || '').toLowerCase();
+    const currentTime = Number(payload.data?.player_progress ?? payload.data?.currentTime ?? 0);
+    const duration = Number(payload.data?.player_duration ?? payload.data?.duration ?? 0);
+    if (status === 'error' || status === 'failed') {
+      return { kind: 'fail', reason: 'Server 1 encountered a playback error.' };
+    }
+    if (status === 'playing' || currentTime > 0 || duration > 0) {
+      return {
+        kind: 'playing',
+        currentTime: Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0,
+        duration: Number.isFinite(duration) && duration >= 0 ? duration : 0,
+      };
+    }
+    return { kind: 'booted', triggerPlaybackCheck: true };
+  }
+  if (
+    type === 'PLAYER_TITLE' ||
+    type === 'PLAYER_UI' ||
+    type === 'TV_INFO' ||
+    type === 'TV_STATE' ||
+    type === 'PLAYER_READY'
+  ) {
+    return {
+      kind: 'booted',
+      triggerPlaybackCheck: type === 'PLAYER_UI' || type === 'PLAYER_READY',
+    };
+  }
+  return { kind: 'ignore' };
+}
+
+/**
+ * Coordinates two-phase automatic failover from Server 1 when the embed never boots
+ * or when video playback fails to start after user interaction / inner player load.
+ */
+export function createServerFailoverWatchdog({
+  onFailover,
+  bootTimeoutMs = SERVER1_BOOT_TIMEOUT_MS,
+  playbackTimeoutMs = SERVER1_PLAYBACK_TIMEOUT_MS,
+  schedule = setTimeout,
+  cancel = clearTimeout,
+} = {}) {
+  let bootTimer = null;
+  let playbackTimer = null;
+  let booted = false;
+  let playing = false;
+  let failedOver = false;
+  let disposed = false;
+
+  const clearTimers = () => {
+    if (bootTimer !== null) {
+      cancel(bootTimer);
+      bootTimer = null;
+    }
+    if (playbackTimer !== null) {
+      cancel(playbackTimer);
+      playbackTimer = null;
+    }
+  };
+
+  const trigger = (reason) => {
+    if (disposed || playing || failedOver) return false;
+    failedOver = true;
+    clearTimers();
+    onFailover?.(reason);
+    return true;
+  };
+
+  bootTimer = schedule(() => {
+    if (!booted) trigger('Server 1 did not respond in time.');
+  }, bootTimeoutMs);
+
+  const armPlaybackCheck = () => {
+    if (disposed || playing || failedOver || playbackTimer !== null) return;
+    playbackTimer = schedule(() => {
+      if (!playing) trigger('Server 1 could not start video playback.');
+    }, playbackTimeoutMs);
+  };
+
+  return {
+    markBooted({ triggerPlaybackCheck = false } = {}) {
+      if (disposed || failedOver) return;
+      booted = true;
+      if (bootTimer !== null) {
+        cancel(bootTimer);
+        bootTimer = null;
+      }
+      if (triggerPlaybackCheck) armPlaybackCheck();
+    },
+    markInteraction() {
+      armPlaybackCheck();
+    },
+    markPlaying() {
+      if (disposed || failedOver) return;
+      booted = true;
+      playing = true;
+      clearTimers();
+    },
+    failNow(reason) {
+      return trigger(reason || 'Server 1 reported media unavailable.');
+    },
+    dispose() {
+      disposed = true;
+      clearTimers();
+    },
+  };
 }
 
 export function clearStreamingCache() {

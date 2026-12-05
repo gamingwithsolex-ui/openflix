@@ -5,6 +5,23 @@ import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  buildEmbedProviders,
+  buildMovieEmbedFallbacks,
+  buildStreamProviderTarget,
+  buildTmdbTarget,
+  createApiHandler,
+  isSafeMediaUrl,
+} from '../shared/apiHandlers.mjs';
+import { createLocalD1Database } from './sqliteD1.mjs';
+
+export {
+  buildEmbedProviders,
+  buildMovieEmbedFallbacks,
+  buildStreamProviderTarget,
+  buildTmdbTarget,
+  isSafeMediaUrl,
+};
 
 // Give IPv6 connections sufficient time before Happy Eyeballs falls back to IPv4
 if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === 'function') {
@@ -14,6 +31,8 @@ if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === 'function') {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
+const MIGRATIONS_DIR = path.join(ROOT_DIR, 'migrations');
+const DEFAULT_DB_PATH = path.join(ROOT_DIR, '.local', 'cinova.sqlite');
 
 /**
  * Load environment variables from .env without overriding existing process.env values.
@@ -43,7 +62,7 @@ export function loadEnvFile(envPath = path.join(ROOT_DIR, '.env')) {
 loadEnvFile();
 
 const PORT = Number(process.env.PORT || 3001);
-const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
+const HOST = process.env.HOST || '127.0.0.1';
 const CACHE_MAX_ENTRIES = 250;
 const responseCache = new Map();
 
@@ -54,8 +73,6 @@ const TMDB_REQUEST_TIMEOUT_MS = 15000;
 const dnsFallbackCache = new Map();
 const inFlightDnsLookups = new Map();
 let tmdbAgent = new https.Agent({ keepAlive: true, maxSockets: 32 });
-
-const ALLOWED_TMDB_PATH = /^[a-zA-Z0-9_/-]+$/;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -69,57 +86,24 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-function getCacheTtlMs(tmdbPath) {
-  if (tmdbPath.startsWith('genre/')) return 60 * 60 * 1000;
-  if (tmdbPath.startsWith('search/')) return 2 * 60 * 1000;
-  if (tmdbPath.startsWith('trending/') || tmdbPath.startsWith('discover/')) return 5 * 60 * 1000;
-  return 10 * 60 * 1000;
-}
-
-function getCached(key) {
-  const entry = responseCache.get(key);
-  if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    responseCache.delete(key);
-    return null;
-  }
-  return entry;
-}
-
-function setCached(key, data, ttlMs) {
-  if (responseCache.size >= CACHE_MAX_ENTRIES) {
-    const oldestKey = responseCache.keys().next().value;
-    if (oldestKey !== undefined) responseCache.delete(oldestKey);
-  }
-  responseCache.set(key, { data, expiresAt: Date.now() + ttlMs });
-}
-
-function sendJson(res, statusCode, payload, extraHeaders = {}) {
-  const body = JSON.stringify(payload);
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    ...extraHeaders,
-  });
-  res.end(body);
-}
-
-/**
- * Validates and builds an upstream TMDB URL without exposing credentials.
- */
-export function buildTmdbTarget(rawPath, searchParams) {
-  const cleanPath = rawPath.replace(/^\/+/, '');
-  if (!cleanPath || cleanPath.includes('..') || !ALLOWED_TMDB_PATH.test(cleanPath)) {
-    return null;
-  }
-  const target = new URL(`${TMDB_BASE_URL}/${cleanPath}`);
-  for (const [k, v] of searchParams.entries()) {
-    if (k.toLowerCase() === 'api_key') continue;
-    target.searchParams.append(k, v);
-  }
-  return target;
-}
+const memoryCacheAdapter = {
+  get(key) {
+    const entry = responseCache.get(key);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+      responseCache.delete(key);
+      return null;
+    }
+    return entry.data;
+  },
+  set(key, data, ttlMs) {
+    if (responseCache.size >= CACHE_MAX_ENTRIES) {
+      const oldestKey = responseCache.keys().next().value;
+      if (oldestKey !== undefined) responseCache.delete(oldestKey);
+    }
+    responseCache.set(key, { data, expiresAt: Date.now() + ttlMs });
+  },
+};
 
 function getCachedDnsAddresses(hostname) {
   const entry = dnsFallbackCache.get(hostname);
@@ -138,7 +122,7 @@ export function clearDnsFallbackCache(hostname) {
     dnsFallbackCache.clear();
   }
   tmdbAgent.destroy();
-  tmdbAgent = new https.Agent({ keepAlive: true, maxSockets: 20 });
+  tmdbAgent = new https.Agent({ keepAlive: true, maxSockets: 32 });
 }
 
 async function resolveViaDoH(hostname) {
@@ -332,7 +316,6 @@ export async function fetchTmdbWithDnsFallback(
     try {
       return await requester(target, headers, {});
     } catch (err) {
-      // Fall through to public DNS / DoH resolution on network or connect failures
       if (!err) throw err;
     }
   }
@@ -357,362 +340,11 @@ export async function fetchTmdbWithDnsFallback(
   return requester(target, headers, {});
 }
 
-async function resolveTmdbUpstreamPayload(
-  subPath,
-  target,
-  headers,
-  cacheKey,
-  { tmdbFetch, inFlightTmdbRequests }
-) {
-  if (inFlightTmdbRequests?.has(cacheKey)) {
-    return inFlightTmdbRequests.get(cacheKey);
-  }
-
-  const run = (async () => {
-    const upstream = await tmdbFetch(target, headers);
-
-    if (upstream.status === 429) {
-      const retryAfterHeader =
-        typeof upstream.headers?.get === 'function'
-          ? upstream.headers.get('retry-after')
-          : upstream.headers?.['retry-after'];
-      return {
-        status: 429,
-        payload: { error: 'TMDB rate limit reached. Please try again shortly.' },
-        extraHeaders: { 'Retry-After': String(retryAfterHeader || '5') },
-      };
-    }
-
-    let parsed;
-    try {
-      parsed = JSON.parse(upstream.text);
-    } catch {
-      return {
-        status: 502,
-        payload: { error: 'Invalid JSON response from TMDB.' },
-        extraHeaders: {},
-      };
-    }
-
-    if (upstream.status < 200 || upstream.status >= 300) {
-      return {
-        status: upstream.status,
-        payload: { error: parsed?.status_message || `TMDB request failed (${upstream.status})` },
-        extraHeaders: {},
-      };
-    }
-
-    setCached(cacheKey, parsed, getCacheTtlMs(subPath));
-    return { status: 200, payload: parsed, extraHeaders: { 'X-Cache': 'MISS' } };
-  })().finally(() => {
-    inFlightTmdbRequests?.delete(cacheKey);
-  });
-
-  inFlightTmdbRequests?.set(cacheKey, run);
-  return run;
-}
-
-async function handleTmdbProxy(
-  req,
-  res,
-  url,
-  { tmdbFetch = fetchTmdbWithDnsFallback, inFlightTmdbRequests } = {}
-) {
-  const subPath = url.pathname.replace(/^\/api\/tmdb\/?/, '');
-  const target = buildTmdbTarget(subPath, url.searchParams);
-  if (!target) {
-    return sendJson(res, 400, { error: 'Invalid TMDB endpoint path' });
-  }
-
-  const accessToken = process.env.TMDB_ACCESS_TOKEN?.trim();
-  const fallbackApiKey = process.env.VITE_TMDB_API_KEY?.trim();
-  if (!accessToken && !fallbackApiKey) {
-    return sendJson(res, 503, { error: 'TMDB credentials are not configured on the server.' });
-  }
-
-  const cacheKey = target.toString();
-  const cached = getCached(cacheKey);
-  if (cached) {
-    return sendJson(res, 200, cached.data, { 'X-Cache': 'HIT' });
-  }
-
-  const headers = { Accept: 'application/json' };
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
-  } else {
-    target.searchParams.set('api_key', fallbackApiKey);
-  }
-
-  try {
-    const result = await resolveTmdbUpstreamPayload(subPath, target, headers, cacheKey, {
-      tmdbFetch,
-      inFlightTmdbRequests,
-    });
-    return sendJson(res, result.status, result.payload, result.extraHeaders);
-  } catch (err) {
-    const isTimeout = err?.name === 'AbortError' || err?.name === 'ConnectTimeoutError';
-    return sendJson(res, isTimeout ? 504 : 502, {
-      error: isTimeout ? 'TMDB request timed out.' : 'Unable to reach TMDB service.',
-    });
-  }
-}
-
-/**
- * Validates stream/subtitle URLs to prevent unsafe schemes like javascript:.
- */
-export function isSafeMediaUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
-  if (rawUrl.startsWith('/')) return !rawUrl.startsWith('//');
-  try {
-    const parsed = new URL(rawUrl);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Embed capability endpoint.
- * VidSrc is the primary server and VidLink is the secondary server for both
- * movies and TV episodes.
- */
-function handleNexstreamCapability(res) {
-  const streamProviderConfigured = Boolean(process.env.STREAM_PROVIDER_URL?.trim());
-
-  return sendJson(res, 200, {
-    provider: streamProviderConfigured ? 'Licensed Stream Provider' : 'VidSrc',
-    configured: true,
-    streamProviderConfigured,
-    movieFallbacksAvailable: true,
-    playbackAuthorized: true,
-    providers: ['VidSrc', 'VidLink'],
-    documentedRoutes: [
-      '/embed/movie/{tmdbId}',
-      '/embed/tv/{tmdbId}/{season}/{episode}',
-    ],
-    movieFallbacks: ['https://vidsrc.sh/embed/movie/{tmdbId}', 'https://vidlink.pro/movie/{tmdbId}'],
-    reason: streamProviderConfigured
-      ? 'The configured stream provider is ready.'
-      : 'VidSrc is active as the primary server, with VidLink available as the secondary server.',
-  });
-}
-
-/**
- * Builds the primary (VidSrc) and secondary (VidLink) embed provider list
- * for movies and TV episodes. Uses vidsrc.sh directly to bypass the
- * vidsrc.mov outer ad-wrapper scripts.
- */
-export function buildEmbedProviders({ mediaType, id, season, episode }) {
-  if (!/^\d+$/.test(String(id))) return [];
-  const safeId = encodeURIComponent(String(id));
-
-  if (mediaType === 'movie') {
-    return [
-      {
-        id: 'vidsrc',
-        name: 'VidSrc',
-        url: `https://vidsrc.sh/embed/movie/${safeId}`,
-      },
-      {
-        id: 'vidlink',
-        name: 'VidLink',
-        url: `https://vidlink.pro/movie/${safeId}`,
-      },
-    ];
-  }
-
-  if (mediaType === 'tv') {
-    const resolvedSeason = season === undefined || season === null || season === '' ? '1' : String(season);
-    const resolvedEpisode = episode === undefined || episode === null || episode === '' ? '1' : String(episode);
-    if (!/^\d+$/.test(resolvedSeason) || !/^\d+$/.test(resolvedEpisode)) return [];
-    const safeSeason = encodeURIComponent(resolvedSeason);
-    const safeEpisode = encodeURIComponent(resolvedEpisode);
-    return [
-      {
-        id: 'vidsrc',
-        name: 'VidSrc',
-        url: `https://vidsrc.sh/embed/tv/${safeId}/${safeSeason}/${safeEpisode}`,
-      },
-      {
-        id: 'vidlink',
-        name: 'VidLink',
-        url: `https://vidlink.pro/tv/${safeId}/${safeSeason}/${safeEpisode}`,
-      },
-    ];
-  }
-
-  return [];
-}
-
-/**
- * Builds the movie embed provider list (VidSrc primary, VidLink secondary).
- */
-export function buildMovieEmbedFallbacks({ mediaType, id }) {
-  if (mediaType !== 'movie') return [];
-  return buildEmbedProviders({ mediaType, id });
-}
-
-export function buildStreamProviderTarget(providerUrl, { mediaType, id, season, episode }) {
-  if (!isSafeMediaUrl(providerUrl) || providerUrl.startsWith('/')) {
-    return null;
-  }
-
-  const hasTemplate =
-    providerUrl.includes('{id}') || providerUrl.includes('{mediaType}');
-
-  if (hasTemplate) {
-    const filled = providerUrl
-      .replace(/\{mediaType\}/g, encodeURIComponent(mediaType))
-      .replace(/\{id\}/g, encodeURIComponent(String(id)))
-      .replace(/\{season\}/g, encodeURIComponent(String(season || '')))
-      .replace(/\{episode\}/g, encodeURIComponent(String(episode || '')));
-    try {
-      return new URL(filled);
-    } catch {
-      return null;
-    }
-  }
-
-  try {
-    const target = new URL(providerUrl);
-    target.searchParams.set('mediaType', mediaType);
-    target.searchParams.set('id', String(id));
-    if (mediaType === 'tv' && season) target.searchParams.set('season', String(season));
-    if (mediaType === 'tv' && episode) target.searchParams.set('episode', String(episode));
-    return target;
-  } catch {
-    return null;
-  }
-}
-
-async function handleAuthorizedStreams(req, res, url) {
-  const match = url.pathname.match(/^\/api\/streams\/(movie|tv)\/(\d+)$/);
-  if (!match) {
-    return sendJson(res, 400, { error: 'Invalid stream media type or ID.' });
-  }
-
-  const [, mediaType, id] = match;
-  const season = url.searchParams.get('season');
-  const episode = url.searchParams.get('episode');
-
-  if ((season && !/^\d+$/.test(season)) || (episode && !/^\d+$/.test(episode))) {
-    return sendJson(res, 400, { error: 'Invalid season or episode parameter.' });
-  }
-
-  const providerUrl = process.env.STREAM_PROVIDER_URL?.trim();
-  if (!providerUrl) {
-    const embedProviders = buildEmbedProviders({ mediaType, id, season, episode });
-    if (embedProviders.length > 0) {
-      const resolvedSeason = mediaType === 'tv' ? Number(season || 1) : undefined;
-      const resolvedEpisode = mediaType === 'tv' ? Number(episode || 1) : undefined;
-      return sendJson(res, 200, {
-        authorized: true,
-        provider: 'VidSrc',
-        mediaType,
-        id: Number(id),
-        season: resolvedSeason,
-        episode: resolvedEpisode,
-        embedUrl: embedProviders[0].url,
-        providers: embedProviders,
-        sources: [],
-        subtitles: [],
-        reason: 'VidSrc is active as the primary server. Switch to VidLink if playback fails.',
-      });
-    }
-
-    return sendJson(res, 200, {
-      authorized: false,
-      mediaType,
-      id: Number(id),
-      sources: [],
-      subtitles: [],
-      reason: 'No stream provider is available for this title.',
-    });
-  }
-
-  const target = buildStreamProviderTarget(providerUrl, {
-    mediaType,
-    id,
-    season,
-    episode,
-  });
-  if (!target) {
-    return sendJson(res, 500, {
-      authorized: false,
-      sources: [],
-      subtitles: [],
-      error: 'Configured STREAM_PROVIDER_URL is invalid.',
-    });
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
-
-  try {
-
-    const headers = { Accept: 'application/json' };
-    if (process.env.STREAM_PROVIDER_TOKEN) {
-      headers.Authorization = `Bearer ${process.env.STREAM_PROVIDER_TOKEN}`;
-    }
-
-    const upstream = await fetch(target, {
-      method: 'GET',
-      headers,
-      signal: controller.signal,
-    });
-
-    if (!upstream.ok) {
-      return sendJson(res, upstream.status === 404 ? 200 : 502, {
-        authorized: false,
-        mediaType,
-        id: Number(id),
-        sources: [],
-        subtitles: [],
-        reason: `Stream provider returned status ${upstream.status}.`,
-      });
-    }
-
-    const data = await upstream.json().catch(() => null);
-    const sources = (Array.isArray(data?.sources) ? data.sources : [])
-      .filter((s) => s && isSafeMediaUrl(s.url))
-      .map((s) => ({
-        label: String(s.label || 'Auto'),
-        url: s.url,
-        type: String(s.type || ''),
-      }));
-
-    const subtitles = (Array.isArray(data?.subtitles) ? data.subtitles : [])
-      .filter((t) => t && isSafeMediaUrl(t.src))
-      .map((t) => ({
-        lang: String(t.lang || 'en'),
-        label: String(t.label || t.lang || 'Subtitles'),
-        src: t.src,
-      }));
-
-    return sendJson(res, 200, {
-      authorized: Boolean(data?.authorized) && sources.length > 0,
-      mediaType,
-      id: Number(id),
-      sources,
-      subtitles,
-      reason: data?.reason || '',
-    });
-  } catch (err) {
-    const isTimeout = err?.name === 'AbortError';
-    return sendJson(res, isTimeout ? 504 : 502, {
-      authorized: false,
-      sources: [],
-      subtitles: [],
-      error: isTimeout ? 'Stream provider request timed out.' : 'Unable to reach stream provider.',
-    });
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 function serveStatic(req, res, url) {
   if (!fs.existsSync(DIST_DIR)) {
-    return sendJson(res, 404, { error: 'Not found' });
+    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Not found' }));
+    return;
   }
   const safePath = path.normalize(url.pathname).replace(/^(\.\.[/\\])+/, '');
   let filePath = path.join(DIST_DIR, safePath === '/' ? 'index.html' : safePath);
@@ -724,44 +356,95 @@ function serveStatic(req, res, url) {
   fs.createReadStream(filePath).pipe(res);
 }
 
-export function createServer({ tmdbFetch = fetchTmdbWithDnsFallback } = {}) {
-  const inFlightTmdbRequests = new Map();
-  return http.createServer(async (req, res) => {
+async function readNodeRequestBody(req) {
+  const chunks = [];
+  for await (const chunk of req) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+export function createServer({
+  tmdbFetch = fetchTmdbWithDnsFallback,
+  db = null,
+  dbPath = ':memory:',
+} = {}) {
+  const database = db || createLocalD1Database(dbPath, MIGRATIONS_DIR);
+  const apiHandler = createApiHandler({
+    db: database,
+    memoryCache: memoryCacheAdapter,
+    secrets: { ENVIRONMENT: 'development', ...process.env },
+    tmdbFetch,
+  });
+
+  const server = http.createServer(async (req, res) => {
     const host = req.headers.host || 'localhost';
     const url = new URL(req.url || '/', `http://${host}`);
 
-    if (req.method === 'GET' && url.pathname === '/api/health') {
-      return sendJson(res, 200, {
-        status: 'ok',
-        tmdbConfigured: Boolean(process.env.TMDB_ACCESS_TOKEN?.trim() || process.env.VITE_TMDB_API_KEY?.trim()),
-        playbackAuthorized: true,
+    if (url.pathname.startsWith('/api/')) {
+      const headers = new Headers();
+      for (const [key, val] of Object.entries(req.headers)) {
+        if (Array.isArray(val)) {
+          val.forEach((v) => headers.append(key, v));
+        } else if (val !== undefined) {
+          headers.set(key, String(val));
+        }
+      }
+
+      const hasBody = !['GET', 'HEAD'].includes(req.method || 'GET');
+      const body = hasBody ? await readNodeRequestBody(req) : undefined;
+      const webReq = new Request(url.toString(), {
+        method: req.method,
+        headers,
+        body: hasBody && body.length > 0 ? body : undefined,
       });
-    }
 
-    if (req.method === 'GET' && (url.pathname === '/api/nexstream/status' || url.pathname === '/api/streams/status')) {
-      return handleNexstreamCapability(res);
-    }
+      const webRes = await apiHandler(webReq);
+      const outHeaders = {};
+      webRes.headers.forEach((value, key) => {
+        if (key.toLowerCase() !== 'set-cookie') {
+          outHeaders[key] = value;
+        }
+      });
+      const setCookies =
+        typeof webRes.headers.getSetCookie === 'function'
+          ? webRes.headers.getSetCookie()
+          : [];
+      if (setCookies.length > 0) {
+        outHeaders['Set-Cookie'] = setCookies;
+      }
 
-    if (req.method === 'GET' && url.pathname.startsWith('/api/streams/')) {
-      return handleAuthorizedStreams(req, res, url);
-    }
-
-    if (req.method === 'GET' && url.pathname.startsWith('/api/tmdb/')) {
-      return handleTmdbProxy(req, res, url, { tmdbFetch, inFlightTmdbRequests });
+      res.writeHead(webRes.status, outHeaders);
+      const resBuf = Buffer.from(await webRes.arrayBuffer());
+      res.end(resBuf);
+      return;
     }
 
     if (req.method === 'GET' || req.method === 'HEAD') {
       return serveStatic(req, res, url);
     }
 
-    return sendJson(res, 405, { error: 'Method not allowed' });
+    res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Method not allowed' }));
   });
+
+  if (!db) {
+    server.on('close', () => {
+      try {
+        database.close();
+      } catch {
+        // Ignore close errors
+      }
+    });
+  }
+
+  return server;
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const server = createServer();
-  server.listen(PORT, '127.0.0.1', () => {
-    console.log(`[cinova-proxy] listening on http://127.0.0.1:${PORT}`);
+  const server = createServer({ dbPath: process.env.CINOVA_DB_PATH || DEFAULT_DB_PATH });
+  server.listen(PORT, HOST, () => {
+    console.log(`[cinova-proxy] listening on http://${HOST}:${PORT}`);
   });
 }

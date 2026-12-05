@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Clock, Search, Sparkles, X } from 'lucide-react';
+import { Clock, Search, Sparkles, Tag, User, X } from 'lucide-react';
 import { useDebounce } from '../hooks/useDebounce';
-import { findClosestMatches, searchMulti } from '../services/tmdbService';
+import {
+  discoverByGenre,
+  findClosestMatches,
+  getImageUrl,
+  IMAGE_SIZES,
+  searchSmart,
+} from '../services/tmdbService';
 import {
   addRecentSearch,
   clearRecentSearches,
@@ -18,16 +24,22 @@ export default function SearchPage({
   trendingSuggestions = [],
   catalogPool = [],
   genreMap = {},
+  genres = { movie: [], tv: [] },
   isSaved,
   isLiked,
   onPlayTrailer,
   onToggleSave,
   onToggleLike,
   onOpenDetails,
+  onOpenPerson,
 }) {
   const debouncedQuery = useDebounce(query, 350);
   const [filterType, setFilterType] = useState('all');
   const [results, setResults] = useState([]);
+  const [people, setPeople] = useState([]);
+  const [matchedGenres, setMatchedGenres] = useState([]);
+  const [activeGenre, setActiveGenre] = useState(null);
+  const [genreTitles, setGenreTitles] = useState([]);
   const [totalResults, setTotalResults] = useState(0);
   const [closestMatches, setClosestMatches] = useState([]);
   const [suggestedTitle, setSuggestedTitle] = useState('');
@@ -36,10 +48,20 @@ export default function SearchPage({
   const [recentSearches, setRecentSearches] = useState(() => getRecentSearches());
   const [retryTick, setRetryTick] = useState(0);
 
+  // Reset active genre chip when user edits search query
   useEffect(() => {
+    setActiveGenre(null);
+    setGenreTitles([]);
+  }, [debouncedQuery]);
+
+  // Smart search across movies, TV shows, people (actors/directors), and genres
+  useEffect(() => {
+    if (activeGenre) return undefined;
     const trimmed = debouncedQuery.trim();
     if (!trimmed) {
       setResults([]);
+      setPeople([]);
+      setMatchedGenres([]);
       setTotalResults(0);
       setClosestMatches([]);
       setSuggestedTitle('');
@@ -54,21 +76,30 @@ export default function SearchPage({
     setClosestMatches([]);
     setSuggestedTitle('');
 
-    searchMulti(trimmed, 1, { signal: controller.signal })
+    const apiFilter = filterType === 'person' || filterType === 'movie' || filterType === 'tv' ? filterType : 'all';
+
+    searchSmart(trimmed, { genres, filter: apiFilter, signal: controller.signal })
       .then(async (res) => {
         setResults(res.results);
+        setPeople(res.people);
+        setMatchedGenres(res.matchedGenres);
         setTotalResults(res.totalResults);
-        if (res.results.length > 0) {
+
+        const hasAny =
+          res.results.length > 0 || res.people.length > 0 || res.matchedGenres.length > 0;
+        if (hasAny) {
           setRecentSearches(addRecentSearch(trimmed));
           return;
         }
 
-        const fallback = await findClosestMatches(trimmed, {
-          localPool: catalogPool.length > 0 ? catalogPool : trendingSuggestions,
-          signal: controller.signal,
-        });
-        setClosestMatches(fallback.matches);
-        setSuggestedTitle(fallback.suggestedTitle);
+        if (apiFilter === 'all' || apiFilter === 'movie' || apiFilter === 'tv') {
+          const fallback = await findClosestMatches(trimmed, {
+            localPool: catalogPool.length > 0 ? catalogPool : trendingSuggestions,
+            signal: controller.signal,
+          });
+          setClosestMatches(fallback.matches);
+          setSuggestedTitle(fallback.suggestedTitle);
+        }
       })
       .catch((err) => {
         if (err?.name !== 'AbortError') {
@@ -80,23 +111,66 @@ export default function SearchPage({
       });
 
     return () => controller.abort();
-  }, [debouncedQuery, retryTick]);
+  }, [debouncedQuery, filterType, activeGenre, retryTick]);
 
-  const filteredResults = useMemo(() => {
-    const source = results.length > 0 ? results : closestMatches;
-    if (filterType === 'all') return source;
-    return source.filter((r) => r.mediaType === filterType);
-  }, [results, closestMatches, filterType]);
+  // Discover titles when a genre pill is selected
+  useEffect(() => {
+    if (!activeGenre) return undefined;
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
 
-  const activeSource = results.length > 0 ? results : closestMatches;
-  const isShowingClosest = results.length === 0 && closestMatches.length > 0;
+    discoverByGenre(activeGenre, { signal: controller.signal })
+      .then((items) => setGenreTitles(items))
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          setError(err?.message || 'Unable to load titles for this genre.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [activeGenre]);
+
+  const activeTitleSource = activeGenre
+    ? genreTitles
+    : results.length > 0
+    ? results
+    : closestMatches;
+
+  const filteredTitles = useMemo(() => {
+    if (filterType === 'person' || filterType === 'genre') return [];
+    if (filterType === 'all') return activeTitleSource;
+    return activeTitleSource.filter((r) => r.mediaType === filterType);
+  }, [activeTitleSource, filterType]);
+
+  const visiblePeople = useMemo(() => {
+    if (filterType === 'movie' || filterType === 'tv' || filterType === 'genre') return [];
+    return people;
+  }, [people, filterType]);
+
+  const isShowingClosest =
+    !activeGenre && results.length === 0 && people.length === 0 && closestMatches.length > 0;
+
+  const popularGenres = useMemo(() => {
+    const merged = [...(genres.movie || []), ...(genres.tv || [])];
+    const seen = new Set();
+    return merged
+      .filter((g) => {
+        if (seen.has(g.id)) return false;
+        seen.add(g.id);
+        return true;
+      })
+      .slice(0, 10);
+  }, [genres]);
 
   return (
     <main className="min-h-screen pt-24 pb-16 max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14">
-      {/* Search Header & Input */}
       <div className="max-w-3xl mb-8">
         <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight mb-4">
-          Discover Movies & Series
+          Discover Movies, Series, People & Genres
         </h1>
         <div className="relative flex items-center rounded-xl bg-[#181818] border border-white/15 focus-within:border-[#E50914] transition px-4 py-3 shadow-lg">
           <Search className="w-5 h-5 text-[#808080] shrink-0" />
@@ -104,15 +178,19 @@ export default function SearchPage({
             type="text"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Search by title, franchise, or keyword..."
-            aria-label="Search movies and TV shows"
+            placeholder="Search titles, actors, directors, or genres..."
+            aria-label="Search movies, TV shows, actors, directors, and genres"
             autoFocus
             className="ml-3 w-full bg-transparent text-base text-white placeholder-[#808080] focus:outline-none"
           />
-          {query && (
+          {(query || activeGenre) && (
             <button
               type="button"
-              onClick={() => onQueryChange('')}
+              onClick={() => {
+                setActiveGenre(null);
+                setGenreTitles([]);
+                onQueryChange('');
+              }}
               aria-label="Clear search query"
               className="p-1 rounded-full text-[#808080] hover:text-white hover:bg-white/10 transition cursor-pointer"
             >
@@ -122,8 +200,8 @@ export default function SearchPage({
         </div>
       </div>
 
-      {/* Empty Query: Recent Searches & Suggestions */}
-      {!debouncedQuery.trim() ? (
+      {/* Empty Query (unless a genre chip was clicked): Recent Searches, Genres & Trending */}
+      {!debouncedQuery.trim() && !activeGenre ? (
         <div className="space-y-10">
           {recentSearches.length > 0 && (
             <section>
@@ -167,6 +245,30 @@ export default function SearchPage({
             </section>
           )}
 
+          {popularGenres.length > 0 && (
+            <section>
+              <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[#B3B3B3] mb-3">
+                <Tag className="w-4 h-4 text-[#E50914]" />
+                Browse by Genre
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                {popularGenres.map((genre) => (
+                  <button
+                    key={genre.id}
+                    type="button"
+                    onClick={() => {
+                      setFilterType('all');
+                      setActiveGenre({ id: genre.id, name: genre.name, mediaTypes: ['movie', 'tv'] });
+                    }}
+                    className="px-3.5 py-1.5 rounded-full bg-[#181818] hover:bg-[#E50914] border border-white/15 hover:border-[#E50914] text-xs sm:text-sm font-semibold text-white transition cursor-pointer"
+                  >
+                    {genre.name}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
           {trendingSuggestions.length > 0 && (
             <section>
               <h2 className="flex items-center gap-2 text-base sm:text-lg font-bold text-white mb-4">
@@ -194,13 +296,36 @@ export default function SearchPage({
         </div>
       ) : (
         <div>
-          {/* Filter Tabs & Count */}
+          {activeGenre && (
+            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl bg-[#181818] border border-white/10 px-4 py-3">
+              <div className="flex items-center gap-2 text-sm text-white font-semibold">
+                <Tag className="w-4 h-4 text-[#E50914]" />
+                Genre: {activeGenre.name}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveGenre(null);
+                  setGenreTitles([]);
+                }}
+                className="text-xs font-semibold text-[#B3B3B3] hover:text-white cursor-pointer"
+              >
+                Clear Genre Filter
+              </button>
+            </div>
+          )}
+
+          {/* Filter Tabs & Result Summary */}
           <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {[
-                { id: 'all', label: `All (${activeSource.length})` },
-                { id: 'movie', label: `Movies (${activeSource.filter((r) => r.mediaType === 'movie').length})` },
-                { id: 'tv', label: `TV Shows (${activeSource.filter((r) => r.mediaType === 'tv').length})` },
+                { id: 'all', label: 'All' },
+                { id: 'movie', label: 'Movies' },
+                { id: 'tv', label: 'TV Shows' },
+                { id: 'person', label: `People (${people.length})` },
+                ...(matchedGenres.length > 0
+                  ? [{ id: 'genre', label: `Genres (${matchedGenres.length})` }]
+                  : []),
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -216,11 +341,11 @@ export default function SearchPage({
                 </button>
               ))}
             </div>
-            {!loading && !error && (
+            {!loading && !error && !activeGenre && (
               <p className="text-xs text-[#808080]">
                 {isShowingClosest
-                  ? `Showing ${filteredResults.length} closest match${filteredResults.length === 1 ? '' : 'es'} for "${debouncedQuery}"`
-                  : `Showing ${filteredResults.length} of ${totalResults.toLocaleString()} results for "${debouncedQuery}"`}
+                  ? `Showing ${filteredTitles.length} closest match${filteredTitles.length === 1 ? '' : 'es'} for "${debouncedQuery}"`
+                  : `Showing ${filteredTitles.length + visiblePeople.length} results${totalResults > 0 ? ` (${totalResults.toLocaleString()} total)` : ''} for "${debouncedQuery}"`}
               </p>
             )}
           </div>
@@ -250,40 +375,129 @@ export default function SearchPage({
               message={error}
               onRetry={() => setRetryTick((t) => t + 1)}
             />
-          ) : filteredResults.length === 0 ? (
-            <div className="rounded-2xl bg-[#181818] border border-white/10 p-10 text-center">
-              <Search className="w-10 h-10 text-[#808080] mx-auto mb-3" />
-              <h3 className="text-lg font-bold text-white mb-1">No matching titles found</h3>
-              <p className="text-sm text-[#B3B3B3] max-w-md mx-auto mb-5">
-                We couldn't find any {filterType === 'all' ? 'movies or TV shows' : filterType === 'movie' ? 'movies' : 'TV shows'} matching "{debouncedQuery}".
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setFilterType('all');
-                  onQueryChange('');
-                }}
-                className="px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-sm font-semibold text-white transition cursor-pointer"
-              >
-                Reset Search
-              </button>
-            </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-5">
-              {filteredResults.map((item) => (
-                <MovieCard
-                  key={`${item.mediaType}-${item.id}`}
-                  layout="grid"
-                  item={item}
-                  genreMap={genreMap}
-                  saved={isSaved?.(item)}
-                  liked={isLiked?.(item)}
-                  onPlayTrailer={onPlayTrailer}
-                  onToggleSave={onToggleSave}
-                  onToggleLike={onToggleLike}
-                  onOpenDetails={onOpenDetails}
-                />
-              ))}
+            <div className="space-y-8">
+              {/* Matched Genres */}
+              {matchedGenres.length > 0 && (filterType === 'all' || filterType === 'genre') && !activeGenre && (
+                <section>
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-[#B3B3B3] mb-3">
+                    Matching Genres
+                  </h2>
+                  <div className="flex flex-wrap gap-2">
+                    {matchedGenres.map((genre) => (
+                      <button
+                        key={genre.id}
+                        type="button"
+                        onClick={() => {
+                          setFilterType('all');
+                          setActiveGenre(genre);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#181818] hover:bg-[#E50914] border border-white/15 hover:border-[#E50914] text-xs sm:text-sm font-semibold text-white transition cursor-pointer"
+                      >
+                        <Tag className="w-3.5 h-3.5" />
+                        Explore {genre.name}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Matched People (Actors, Directors, Crew) */}
+              {visiblePeople.length > 0 && (
+                <section>
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-[#B3B3B3] mb-3">
+                    Actors, Directors & People
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                    {visiblePeople.map((person) => {
+                      const avatar = getImageUrl(person.profilePath, IMAGE_SIZES.profile);
+                      return (
+                        <button
+                          key={`person-${person.id}`}
+                          type="button"
+                          onClick={() => onOpenPerson?.(person)}
+                          className="group text-left rounded-xl bg-[#181818] border border-white/10 hover:border-[#E50914]/60 overflow-hidden transition cursor-pointer"
+                        >
+                          <div className="aspect-[3/4] bg-[#222222] overflow-hidden flex items-center justify-center">
+                            {avatar ? (
+                              <img
+                                src={avatar}
+                                alt={person.name}
+                                loading="lazy"
+                                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                              />
+                            ) : (
+                              <User className="w-10 h-10 text-[#808080]" />
+                            )}
+                          </div>
+                          <div className="p-2.5">
+                            <p className="text-xs sm:text-sm font-bold text-white truncate">
+                              {person.name}
+                            </p>
+                            <p className="text-[11px] text-[#E50914] font-semibold truncate">
+                              {person.knownForDepartment}
+                            </p>
+                            {person.knownFor?.length > 0 && (
+                              <p className="text-[11px] text-[#808080] truncate mt-0.5">
+                                {person.knownFor.slice(0, 2).map((k) => k.title).join(', ')}
+                              </p>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Matched Movies & TV Shows */}
+              {filteredTitles.length > 0 ? (
+                <section>
+                  {(visiblePeople.length > 0 || matchedGenres.length > 0) && (
+                    <h2 className="text-sm font-bold uppercase tracking-wider text-[#B3B3B3] mb-3">
+                      Movies & Series
+                    </h2>
+                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-5">
+                    {filteredTitles.map((item) => (
+                      <MovieCard
+                        key={`${item.mediaType}-${item.id}`}
+                        layout="grid"
+                        item={item}
+                        genreMap={genreMap}
+                        saved={isSaved?.(item)}
+                        liked={isLiked?.(item)}
+                        onPlayTrailer={onPlayTrailer}
+                        onToggleSave={onToggleSave}
+                        onToggleLike={onToggleLike}
+                        onOpenDetails={onOpenDetails}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ) : (
+                visiblePeople.length === 0 &&
+                (filterType !== 'genre' || matchedGenres.length === 0) && (
+                  <div className="rounded-2xl bg-[#181818] border border-white/10 p-10 text-center">
+                    <Search className="w-10 h-10 text-[#808080] mx-auto mb-3" />
+                    <h3 className="text-lg font-bold text-white mb-1">No matching results found</h3>
+                    <p className="text-sm text-[#B3B3B3] max-w-md mx-auto mb-5">
+                      We couldn't find any matching movies, TV shows, people, or genres for "{debouncedQuery}".
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterType('all');
+                        setActiveGenre(null);
+                        onQueryChange('');
+                      }}
+                      className="px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-sm font-semibold text-white transition cursor-pointer"
+                    >
+                      Reset Search
+                    </button>
+                  </div>
+                )
+              )}
             </div>
           )}
         </div>

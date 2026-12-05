@@ -1,0 +1,1644 @@
+const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
+const ALLOWED_TMDB_PATH = /^[a-zA-Z0-9_/-]+$/;
+const SESSION_COOKIE_NAME = 'cinova_session';
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+const PBKDF2_ITERATIONS = 100000;
+const ALLOWED_PROVIDERS = new Set(['vidsrc', 'vidlink', 'stream']);
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/**
+ * Validates and builds an upstream TMDB URL without exposing credentials.
+ */
+export function buildTmdbTarget(rawPath, searchParams) {
+  const cleanPath = String(rawPath || '').replace(/^\/+/, '');
+  if (!cleanPath || cleanPath.includes('..') || !ALLOWED_TMDB_PATH.test(cleanPath)) {
+    return null;
+  }
+  const target = new URL(`${TMDB_BASE_URL}/${cleanPath}`);
+  for (const [k, v] of searchParams.entries()) {
+    if (k.toLowerCase() === 'api_key') continue;
+    target.searchParams.append(k, v);
+  }
+  return target;
+}
+
+/**
+ * Validates stream/subtitle URLs to prevent unsafe schemes like javascript:.
+ */
+export function isSafeMediaUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  if (rawUrl.startsWith('/')) return !rawUrl.startsWith('//');
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Provider capability matrix reflecting verified behavior of each integration.
+ */
+export const PROVIDER_CAPABILITIES = {
+  vidsrc: {
+    id: 'vidsrc',
+    name: 'Server 1',
+    mode: 'iframe',
+    supportsSeek: false,
+    supportsStartTimeParam: false,
+    supportsPlaybackEvents: false,
+    supportsAutoErrorDetection: true,
+    supportsSubtitles: false,
+  },
+  vidlink: {
+    id: 'vidlink',
+    name: 'Server 2',
+    mode: 'iframe',
+    supportsSeek: false,
+    supportsStartTimeParam: true,
+    supportsPlaybackEvents: true,
+    supportsAutoErrorDetection: true,
+    supportsSubtitles: false,
+  },
+  stream: {
+    id: 'stream',
+    name: 'Licensed Stream',
+    mode: 'html5',
+    supportsSeek: true,
+    supportsStartTimeParam: false,
+    supportsPlaybackEvents: true,
+    supportsAutoErrorDetection: true,
+    supportsSubtitles: true,
+  },
+};
+
+/**
+ * Builds the primary (VidSrc) and secondary (VidLink) embed provider list
+ * for movies and TV episodes.
+ */
+export function buildEmbedProviders({ mediaType, id, season, episode, startAt = 0 }) {
+  if (!/^\d+$/.test(String(id))) return [];
+  const safeId = encodeURIComponent(String(id));
+  const startSeconds =
+    Number.isFinite(Number(startAt)) && Number(startAt) > 5 ? Math.floor(Number(startAt)) : 0;
+
+  if (mediaType === 'movie') {
+    const vidlinkUrl = startSeconds > 0
+      ? `https://vidlink.pro/movie/${safeId}?starttime=${startSeconds}`
+      : `https://vidlink.pro/movie/${safeId}`;
+    return [
+      {
+        ...PROVIDER_CAPABILITIES.vidsrc,
+        url: `https://vidsrc.sh/embed/movie/${safeId}`,
+      },
+      {
+        ...PROVIDER_CAPABILITIES.vidlink,
+        url: vidlinkUrl,
+      },
+    ];
+  }
+
+  if (mediaType === 'tv') {
+    const resolvedSeason = season === undefined || season === null || season === '' ? '1' : String(season);
+    const resolvedEpisode = episode === undefined || episode === null || episode === '' ? '1' : String(episode);
+    if (!/^\d+$/.test(resolvedSeason) || !/^\d+$/.test(resolvedEpisode)) return [];
+    const safeSeason = encodeURIComponent(resolvedSeason);
+    const safeEpisode = encodeURIComponent(resolvedEpisode);
+    const vidlinkUrl = startSeconds > 0
+      ? `https://vidlink.pro/tv/${safeId}/${safeSeason}/${safeEpisode}?starttime=${startSeconds}`
+      : `https://vidlink.pro/tv/${safeId}/${safeSeason}/${safeEpisode}`;
+    return [
+      {
+        ...PROVIDER_CAPABILITIES.vidsrc,
+        url: `https://vidsrc.sh/embed/tv/${safeId}/${safeSeason}/${safeEpisode}`,
+      },
+      {
+        ...PROVIDER_CAPABILITIES.vidlink,
+        url: vidlinkUrl,
+      },
+    ];
+  }
+
+  return [];
+}
+
+export function buildMovieEmbedFallbacks({ mediaType, id, startAt = 0 }) {
+  if (mediaType !== 'movie') return [];
+  return buildEmbedProviders({ mediaType, id, startAt });
+}
+
+export function buildStreamProviderTarget(providerUrl, { mediaType, id, season, episode }) {
+  if (!isSafeMediaUrl(providerUrl) || providerUrl.startsWith('/')) {
+    return null;
+  }
+
+  const hasTemplate = providerUrl.includes('{id}') || providerUrl.includes('{mediaType}');
+  if (hasTemplate) {
+    const filled = providerUrl
+      .replace(/\{mediaType\}/g, encodeURIComponent(mediaType))
+      .replace(/\{id\}/g, encodeURIComponent(String(id)))
+      .replace(/\{season\}/g, encodeURIComponent(String(season ?? '')))
+      .replace(/\{episode\}/g, encodeURIComponent(String(episode ?? '')));
+    try {
+      return new URL(filled);
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    const target = new URL(providerUrl);
+    target.searchParams.set('mediaType', mediaType);
+    target.searchParams.set('id', String(id));
+    if (mediaType === 'tv' && season !== undefined && season !== null) {
+      target.searchParams.set('season', String(season));
+    }
+    if (mediaType === 'tv' && episode !== undefined && episode !== null) {
+      target.searchParams.set('episode', String(episode));
+    }
+    return target;
+  } catch {
+    return null;
+  }
+}
+
+export function getCacheTtlSeconds(tmdbPath) {
+  if (tmdbPath.startsWith('genre/')) return 3600;
+  if (tmdbPath.startsWith('search/')) return 120;
+  if (tmdbPath.startsWith('trending/') || tmdbPath.startsWith('discover/')) return 300;
+  if (/^(movie|tv|person)\/\d+/.test(tmdbPath)) return 1800;
+  return 600;
+}
+
+function shouldPersistInKv(tmdbPath) {
+  // Stay well under Cloudflare Free KV's 1,000 writes/day limit by caching only high-reuse metadata.
+  return (
+    tmdbPath.startsWith('genre/') ||
+    /^(movie|tv)\/\d+(\/season\/\d+)?$/.test(tmdbPath)
+  );
+}
+
+function toBase64Url(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(str) {
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function toHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function fromHex(hex) {
+  if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2 !== 0) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function constantTimeEqual(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const derived = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+      keyMaterial,
+      256
+    )
+  );
+  return `pbkdf2_sha256$${PBKDF2_ITERATIONS}$${toHex(salt)}$${toHex(derived)}`;
+}
+
+async function verifyPassword(password, storedHash) {
+  const parts = String(storedHash || '').split('$');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2_sha256') return false;
+  const iterations = Number(parts[1]);
+  const salt = fromHex(parts[2]);
+  const expected = fromHex(parts[3]);
+  if (!Number.isFinite(iterations) || iterations < 10000 || !salt || !expected) return false;
+
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const derived = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      keyMaterial,
+      expected.length * 8
+    )
+  );
+  return constantTimeEqual(derived, expected);
+}
+
+function resolveAuthSecret(secrets = {}) {
+  const configured = secrets.AUTH_SECRET?.trim();
+  if (configured) return configured;
+  if (secrets.ENVIRONMENT === 'production') return null;
+  // Local/dev deterministic secret derived from server env so local sessions survive restarts.
+  const seed = secrets.TMDB_ACCESS_TOKEN?.trim() || 'cinova-local-development-session-seed';
+  return `dev-only:${seed}`;
+}
+
+async function importHmacKey(secret) {
+  return crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify']
+  );
+}
+
+async function signSessionToken(payload, secret) {
+  const body = toBase64Url(encoder.encode(JSON.stringify(payload)));
+  const key = await importHmacKey(secret);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(body)));
+  return `${body}.${toBase64Url(sig)}`;
+}
+
+async function verifySessionToken(token, secret) {
+  if (!token || !secret || !token.includes('.')) return null;
+  const [body, sigPart] = token.split('.');
+  if (!body || !sigPart) return null;
+
+  try {
+    const key = await importHmacKey(secret);
+    const sig = fromBase64Url(sigPart);
+    const valid = await crypto.subtle.verify('HMAC', key, sig, encoder.encode(body));
+    if (!valid) return null;
+    const parsed = JSON.parse(decoder.decode(fromBase64Url(body)));
+    if (!parsed?.uid || !parsed?.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(headerValue) {
+  const cookies = {};
+  if (!headerValue) return cookies;
+  for (const part of String(headerValue).split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      cookies[key] = decodeURIComponent(val);
+    } catch {
+      cookies[key] = val;
+    }
+  }
+  return cookies;
+}
+
+function buildSessionCookie(token, isHttps, maxAge = SESSION_TTL_SECONDS) {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    `Path=/`,
+    `HttpOnly`,
+    `SameSite=Lax`,
+    `Max-Age=${maxAge}`,
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function jsonResponse(payload, status = 200, extraHeaders = {}, corsHeaders = {}) {
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    Pragma: 'no-cache',
+    Vary: 'Cookie, Origin',
+    'X-Content-Type-Options': 'nosniff',
+    ...corsHeaders,
+    ...extraHeaders,
+  });
+  return new Response(JSON.stringify(payload), { status, headers });
+}
+
+function resolveCorsHeaders(request, secrets = {}) {
+  const origin = request.headers.get('Origin');
+  if (!origin) return {};
+  const allowedOrigin = secrets.ALLOWED_ORIGIN?.trim();
+  const reqOrigin = new URL(request.url).origin;
+  if (origin === reqOrigin || (allowedOrigin && origin === allowedOrigin)) {
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      Vary: 'Origin',
+    };
+  }
+  return {};
+}
+
+async function readJsonBody(request, maxBytes = 65536) {
+  const text = await request.text();
+  if (text.length > maxBytes) {
+    const err = new Error('Payload too large');
+    err.status = 413;
+    throw err;
+  }
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    const err = new Error('Invalid JSON body');
+    err.status = 400;
+    throw err;
+  }
+}
+
+function validatePositiveInt(value) {
+  const num = Number(value);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function validateNonNegativeInt(value, fallback = 0) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const num = Number(value);
+  return Number.isInteger(num) && num >= 0 ? num : null;
+}
+
+function normalizeMediaType(raw) {
+  return raw === 'tv' ? 'tv' : raw === 'movie' ? 'movie' : null;
+}
+
+function mapWatchlistRow(row) {
+  let genreIds = [];
+  try {
+    genreIds = JSON.parse(row.genre_ids || '[]');
+  } catch {
+    genreIds = [];
+  }
+  return {
+    id: row.tmdb_id,
+    mediaType: row.media_type,
+    title: row.title,
+    overview: row.overview || '',
+    posterPath: row.poster_path || null,
+    backdropPath: row.backdrop_path || null,
+    releaseDate: row.release_date || '',
+    year: row.release_date ? String(row.release_date).slice(0, 4) : '',
+    voteAverage: Number(row.vote_average || 0),
+    genreIds: Array.isArray(genreIds) ? genreIds : [],
+    addedAt: row.added_at,
+  };
+}
+
+function mapHistoryRow(row) {
+  return {
+    historyId: row.id,
+    id: row.tmdb_id,
+    mediaType: row.media_type,
+    season: row.media_type === 'tv' ? row.season_number : undefined,
+    episode: row.media_type === 'tv' ? row.episode_number : undefined,
+    title: row.title,
+    episodeTitle: row.episode_title || '',
+    posterPath: row.poster_path || null,
+    backdropPath: row.backdrop_path || null,
+    stillPath: row.still_path || null,
+    releaseDate: row.release_date || '',
+    year: row.release_date ? String(row.release_date).slice(0, 4) : '',
+    voteAverage: Number(row.vote_average || 0),
+    lastWatchedAt: row.last_watched_at,
+  };
+}
+
+function mapProgressRow(row) {
+  return {
+    id: row.tmdb_id,
+    mediaType: row.media_type,
+    season: row.media_type === 'tv' ? row.season_number : undefined,
+    episode: row.media_type === 'tv' ? row.episode_number : undefined,
+    currentTime: Number(row.position_seconds || 0),
+    duration: Number(row.duration_seconds || 0),
+    completed: Boolean(row.completed),
+    dismissedFromContinue: Boolean(row.dismissed_from_continue),
+    title: row.title || '',
+    episodeTitle: row.episode_title || '',
+    posterPath: row.poster_path || null,
+    backdropPath: row.backdrop_path || null,
+    stillPath: row.still_path || null,
+    releaseDate: row.release_date || '',
+    year: row.release_date ? String(row.release_date).slice(0, 4) : '',
+    voteAverage: Number(row.vote_average || 0),
+    updatedAt: row.updated_at,
+  };
+}
+
+function progressEntryKey(row) {
+  const base = `${row.mediaType}-${row.id}`;
+  return row.mediaType === 'tv' && row.season !== undefined && row.episode !== undefined
+    ? `${base}-s${row.season}e${row.episode}`
+    : base;
+}
+
+function mapPreferencesRow(row) {
+  if (!row) {
+    return {
+      preferredProvider: 'vidsrc',
+      autoplayNextEpisode: true,
+      region: 'US',
+      showWatchProviders: true,
+    };
+  }
+  return {
+    preferredProvider: ALLOWED_PROVIDERS.has(row.preferred_provider)
+      ? row.preferred_provider
+      : 'vidsrc',
+    autoplayNextEpisode: Boolean(row.autoplay_next_episode),
+    region: row.region || 'US',
+    showWatchProviders: Boolean(row.show_watch_providers),
+  };
+}
+
+function createRateLimiter() {
+  const buckets = new Map();
+  return function checkLimit(key, limit, windowMs) {
+    const now = Date.now();
+    if (buckets.size > 1000) buckets.clear();
+    const entry = buckets.get(key);
+    if (!entry || now > entry.resetAt) {
+      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (entry.count >= limit) return false;
+    entry.count += 1;
+    return true;
+  };
+}
+
+/**
+ * Creates a runtime-agnostic Web Fetch API handler for CINOVA's backend.
+ */
+export function createApiHandler({
+  db = null,
+  kv = null,
+  edgeCache = null,
+  memoryCache = null,
+  waitUntil = null,
+  secrets = {},
+  tmdbFetch,
+} = {}) {
+  const inFlightTmdbRequests = new Map();
+  const checkRateLimit = createRateLimiter();
+
+  function bg(promise) {
+    if (!promise) return;
+    if (typeof waitUntil === 'function') {
+      waitUntil(promise.catch(() => {}));
+    } else {
+      promise.catch(() => {});
+    }
+  }
+
+  async function requireSession(request, corsHeaders) {
+    const secret = resolveAuthSecret(secrets);
+    if (!secret) {
+      return {
+        errorResponse: jsonResponse(
+          { error: 'Authentication service is not configured.' },
+          503,
+          {},
+          corsHeaders
+        ),
+      };
+    }
+    const cookies = parseCookies(request.headers.get('Cookie'));
+    const token = cookies[SESSION_COOKIE_NAME];
+    const session = await verifySessionToken(token, secret);
+    if (!session) {
+      return {
+        errorResponse: jsonResponse(
+          { error: 'Authentication required.' },
+          401,
+          {},
+          corsHeaders
+        ),
+      };
+    }
+    return { session, secret };
+  }
+
+  async function getOptionalSession(request) {
+    const secret = resolveAuthSecret(secrets);
+    if (!secret) return null;
+    const cookies = parseCookies(request.headers.get('Cookie'));
+    return verifySessionToken(cookies[SESSION_COOKIE_NAME], secret);
+  }
+
+  async function loadUserState(userId) {
+    const [wlRes, progRes, histRes, prefRes] = await db.batch([
+      db
+        .prepare('SELECT * FROM watchlist WHERE user_id = ? ORDER BY added_at DESC LIMIT 200')
+        .bind(userId),
+      db
+        .prepare('SELECT * FROM playback_progress WHERE user_id = ? ORDER BY updated_at DESC LIMIT 250')
+        .bind(userId),
+      db
+        .prepare('SELECT * FROM watch_history WHERE user_id = ? ORDER BY last_watched_at DESC LIMIT 30')
+        .bind(userId),
+      db.prepare('SELECT * FROM user_preferences WHERE user_id = ?').bind(userId),
+    ]);
+
+    const watchlist = (wlRes.results || []).map(mapWatchlistRow);
+    const allProgress = (progRes.results || []).map(mapProgressRow);
+    const progressMap = {};
+    for (const p of allProgress) {
+      progressMap[progressEntryKey(p)] = p;
+    }
+
+    // Continue Watching: partially watched (>= 5s), not completed, not dismissed.
+    // For TV shows, keep the most recently updated in-progress episode per series.
+    const continueWatching = [];
+    const seenTvShow = new Set();
+    for (const p of allProgress) {
+      if (p.completed || p.dismissedFromContinue || p.currentTime < 5) continue;
+      if (p.mediaType === 'tv') {
+        if (seenTvShow.has(p.id)) continue;
+        seenTvShow.add(p.id);
+      }
+      continueWatching.push(p);
+      if (continueWatching.length >= 24) break;
+    }
+
+    const recentlyWatched = (histRes.results || []).map(mapHistoryRow);
+    const preferences = mapPreferencesRow((prefRes.results || [])[0] || null);
+
+    return {
+      watchlist,
+      continueWatching,
+      recentlyWatched,
+      progressMap,
+      preferences,
+    };
+  }
+
+  function buildProgressUpsertStatement(userId, entry, now) {
+    const mediaType = normalizeMediaType(entry?.mediaType);
+    const tmdbId = validatePositiveInt(entry?.id ?? entry?.tmdbId);
+    if (!mediaType || !tmdbId) return null;
+
+    const seasonNumber =
+      mediaType === 'tv' ? validateNonNegativeInt(entry?.season ?? entry?.seasonNumber, 1) : 0;
+    const episodeNumber =
+      mediaType === 'tv' ? validateNonNegativeInt(entry?.episode ?? entry?.episodeNumber, 1) : 0;
+    if (seasonNumber === null || episodeNumber === null) return null;
+
+    const position = Math.max(0, Number(entry?.currentTime ?? entry?.positionSeconds ?? 0) || 0);
+    const duration = Math.max(0, Number(entry?.duration ?? entry?.durationSeconds ?? 0) || 0);
+    const autoCompleted = duration > 60 && position / duration >= 0.92;
+    const completed = entry?.completed || autoCompleted ? 1 : 0;
+    const updatedAt = validatePositiveInt(entry?.updatedAt) || now;
+
+    return db
+      .prepare(
+        `INSERT INTO playback_progress (
+          user_id, tmdb_id, media_type, season_number, episode_number,
+          position_seconds, duration_seconds, completed, dismissed_from_continue,
+          title, episode_title, poster_path, backdrop_path, still_path,
+          release_date, vote_average, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (user_id, tmdb_id, media_type, season_number, episode_number)
+        DO UPDATE SET
+          position_seconds = CASE
+            WHEN excluded.updated_at >= playback_progress.updated_at THEN excluded.position_seconds
+            ELSE playback_progress.position_seconds
+          END,
+          duration_seconds = CASE
+            WHEN excluded.duration_seconds > 0 THEN excluded.duration_seconds
+            ELSE playback_progress.duration_seconds
+          END,
+          completed = CASE
+            WHEN excluded.completed = 1 THEN 1
+            WHEN excluded.position_seconds > 5 AND excluded.updated_at >= playback_progress.updated_at THEN 0
+            ELSE playback_progress.completed
+          END,
+          dismissed_from_continue = CASE
+            WHEN excluded.updated_at >= playback_progress.updated_at THEN 0
+            ELSE playback_progress.dismissed_from_continue
+          END,
+          title = COALESCE(NULLIF(excluded.title, ''), playback_progress.title),
+          episode_title = COALESCE(NULLIF(excluded.episode_title, ''), playback_progress.episode_title),
+          poster_path = COALESCE(excluded.poster_path, playback_progress.poster_path),
+          backdrop_path = COALESCE(excluded.backdrop_path, playback_progress.backdrop_path),
+          still_path = COALESCE(excluded.still_path, playback_progress.still_path),
+          release_date = COALESCE(NULLIF(excluded.release_date, ''), playback_progress.release_date),
+          vote_average = CASE WHEN excluded.vote_average > 0 THEN excluded.vote_average ELSE playback_progress.vote_average END,
+          updated_at = MAX(playback_progress.updated_at, excluded.updated_at)`
+      )
+      .bind(
+        userId,
+        tmdbId,
+        mediaType,
+        seasonNumber,
+        episodeNumber,
+        position,
+        duration,
+        completed,
+        String(entry?.title || 'Untitled').slice(0, 240),
+        String(entry?.episodeTitle || '').slice(0, 240),
+        entry?.posterPath || null,
+        entry?.backdropPath || null,
+        entry?.stillPath || null,
+        String(entry?.releaseDate || '').slice(0, 32),
+        Number(entry?.voteAverage || 0),
+        updatedAt
+      );
+  }
+
+  function buildHistoryUpsertStatement(userId, entry, now) {
+    const mediaType = normalizeMediaType(entry?.mediaType);
+    const tmdbId = validatePositiveInt(entry?.id ?? entry?.tmdbId);
+    if (!mediaType || !tmdbId) return null;
+
+    const seasonNumber =
+      mediaType === 'tv' ? validateNonNegativeInt(entry?.season ?? entry?.seasonNumber, 1) : 0;
+    const episodeNumber =
+      mediaType === 'tv' ? validateNonNegativeInt(entry?.episode ?? entry?.episodeNumber, 1) : 0;
+    if (seasonNumber === null || episodeNumber === null) return null;
+
+    const lastWatchedAt = validatePositiveInt(entry?.lastWatchedAt) || now;
+
+    return db
+      .prepare(
+        `INSERT INTO watch_history (
+          user_id, tmdb_id, media_type, season_number, episode_number,
+          title, episode_title, poster_path, backdrop_path, still_path,
+          release_date, vote_average, last_watched_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (user_id, tmdb_id, media_type, season_number, episode_number)
+        DO UPDATE SET
+          title = COALESCE(NULLIF(excluded.title, ''), watch_history.title),
+          episode_title = COALESCE(NULLIF(excluded.episode_title, ''), watch_history.episode_title),
+          poster_path = COALESCE(excluded.poster_path, watch_history.poster_path),
+          backdrop_path = COALESCE(excluded.backdrop_path, watch_history.backdrop_path),
+          still_path = COALESCE(excluded.still_path, watch_history.still_path),
+          release_date = COALESCE(NULLIF(excluded.release_date, ''), watch_history.release_date),
+          vote_average = CASE WHEN excluded.vote_average > 0 THEN excluded.vote_average ELSE watch_history.vote_average END,
+          last_watched_at = MAX(watch_history.last_watched_at, excluded.last_watched_at)`
+      )
+      .bind(
+        userId,
+        tmdbId,
+        mediaType,
+        seasonNumber,
+        episodeNumber,
+        String(entry?.title || 'Untitled').slice(0, 240),
+        String(entry?.episodeTitle || '').slice(0, 240),
+        entry?.posterPath || null,
+        entry?.backdropPath || null,
+        entry?.stillPath || null,
+        String(entry?.releaseDate || '').slice(0, 32),
+        Number(entry?.voteAverage || 0),
+        lastWatchedAt
+      );
+  }
+
+  async function handleTmdbProxy(request, url, corsHeaders) {
+    const subPath = url.pathname.replace(/^\/api\/tmdb\/?/, '');
+    const target = buildTmdbTarget(subPath, url.searchParams);
+    if (!target) {
+      return jsonResponse({ error: 'Invalid TMDB endpoint path' }, 400, {}, corsHeaders);
+    }
+
+    const accessToken = secrets.TMDB_ACCESS_TOKEN?.trim();
+    const fallbackApiKey = secrets.VITE_TMDB_API_KEY?.trim();
+    if (!accessToken && !fallbackApiKey) {
+      return jsonResponse(
+        { error: 'TMDB credentials are not configured on the server.' },
+        503,
+        {},
+        corsHeaders
+      );
+    }
+
+    const cacheKey = target.toString();
+    const ttlSec = getCacheTtlSeconds(subPath);
+
+    // 1. Check in-memory cache (Node) or Edge Cache (Workers)
+    if (memoryCache) {
+      const hit = memoryCache.get(cacheKey);
+      if (hit) {
+        return jsonResponse(
+          hit,
+          200,
+          { 'X-Cache': 'HIT', 'Cache-Control': `public, max-age=${ttlSec}, stale-while-revalidate=300` },
+          corsHeaders
+        );
+      }
+    }
+
+    const edgeCacheReq = edgeCache ? new Request(cacheKey, { method: 'GET' }) : null;
+    if (edgeCache && edgeCacheReq) {
+      const edgeHit = await edgeCache.match(edgeCacheReq).catch(() => null);
+      if (edgeHit) {
+        const res = new Response(edgeHit.body, edgeHit);
+        res.headers.set('X-Cache', 'EDGE-HIT');
+        Object.entries(corsHeaders).forEach(([k, v]) => res.headers.set(k, v));
+        return res;
+      }
+    }
+
+    // 2. Check optional KV cache for high-reuse metadata
+    if (kv && shouldPersistInKv(subPath)) {
+      const kvVal = await kv.get(`tmdb:${cacheKey}`, 'json').catch(() => null);
+      if (kvVal) {
+        const res = jsonResponse(
+          kvVal,
+          200,
+          { 'X-Cache': 'KV-HIT', 'Cache-Control': `public, max-age=${ttlSec}, stale-while-revalidate=300` },
+          corsHeaders
+        );
+        if (edgeCache && edgeCacheReq) bg(edgeCache.put(edgeCacheReq, res.clone()));
+        return res;
+      }
+    }
+
+    const headers = { Accept: 'application/json' };
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    } else {
+      target.searchParams.set('api_key', fallbackApiKey);
+    }
+
+    if (inFlightTmdbRequests.has(cacheKey)) {
+      const shared = await inFlightTmdbRequests.get(cacheKey);
+      return jsonResponse(shared.payload, shared.status, shared.extraHeaders, corsHeaders);
+    }
+
+    const run = (async () => {
+      const upstream = await tmdbFetch(target, headers);
+
+      if (upstream.status === 429) {
+        const retryAfterHeader =
+          typeof upstream.headers?.get === 'function'
+            ? upstream.headers.get('retry-after')
+            : upstream.headers?.['retry-after'];
+        return {
+          status: 429,
+          payload: { error: 'TMDB rate limit reached. Please try again shortly.' },
+          extraHeaders: { 'Retry-After': String(retryAfterHeader || '5') },
+        };
+      }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(upstream.text);
+      } catch {
+        return {
+          status: 502,
+          payload: { error: 'Invalid JSON response from TMDB.' },
+          extraHeaders: {},
+        };
+      }
+
+      if (upstream.status < 200 || upstream.status >= 300) {
+        return {
+          status: upstream.status,
+          payload: { error: parsed?.status_message || `TMDB request failed (${upstream.status})` },
+          extraHeaders: {},
+        };
+      }
+
+      const cacheControl = `public, max-age=${ttlSec}, stale-while-revalidate=300`;
+      if (memoryCache) {
+        memoryCache.set(cacheKey, parsed, ttlSec * 1000);
+      }
+      if (kv && shouldPersistInKv(subPath)) {
+        bg(kv.put(`tmdb:${cacheKey}`, JSON.stringify(parsed), { expirationTtl: Math.max(ttlSec, 3600) }));
+      }
+
+      return {
+        status: 200,
+        payload: parsed,
+        extraHeaders: { 'X-Cache': 'MISS', 'Cache-Control': cacheControl },
+      };
+    })().finally(() => {
+      inFlightTmdbRequests.delete(cacheKey);
+    });
+
+    inFlightTmdbRequests.set(cacheKey, run);
+
+    try {
+      const result = await run;
+      const response = jsonResponse(result.payload, result.status, result.extraHeaders, corsHeaders);
+      if (result.status === 200 && edgeCache && edgeCacheReq) {
+        bg(edgeCache.put(edgeCacheReq, response.clone()));
+      }
+      return response;
+    } catch (err) {
+      const isTimeout = err?.name === 'AbortError' || err?.name === 'ConnectTimeoutError';
+      return jsonResponse(
+        { error: isTimeout ? 'TMDB request timed out.' : 'Unable to reach TMDB service.' },
+        isTimeout ? 504 : 502,
+        {},
+        corsHeaders
+      );
+    }
+  }
+
+  async function handleStreams(url, corsHeaders) {
+    const match = url.pathname.match(/^\/api\/streams\/(movie|tv)\/(\d+)$/);
+    if (!match) {
+      return jsonResponse({ error: 'Invalid stream media type or ID.' }, 400, {}, corsHeaders);
+    }
+
+    const [, mediaType, id] = match;
+    const season = url.searchParams.get('season');
+    const episode = url.searchParams.get('episode');
+    const startAt = url.searchParams.get('startAt');
+
+    if ((season && !/^\d+$/.test(season)) || (episode && !/^\d+$/.test(episode))) {
+      return jsonResponse({ error: 'Invalid season or episode parameter.' }, 400, {}, corsHeaders);
+    }
+
+    const providerUrl = secrets.STREAM_PROVIDER_URL?.trim();
+    if (!providerUrl) {
+      const embedProviders = buildEmbedProviders({ mediaType, id, season, episode, startAt });
+      if (embedProviders.length > 0) {
+        const resolvedSeason = mediaType === 'tv' ? Number(season ?? 1) : undefined;
+        const resolvedEpisode = mediaType === 'tv' ? Number(episode ?? 1) : undefined;
+        return jsonResponse(
+          {
+            authorized: true,
+            provider: 'Server 1',
+            mediaType,
+            id: Number(id),
+            season: resolvedSeason,
+            episode: resolvedEpisode,
+            embedUrl: embedProviders[0].url,
+            providers: embedProviders,
+            sources: [],
+            subtitles: [],
+            reason: 'Server 1 is active as the primary server. Switch to Server 2 if playback fails.',
+          },
+          200,
+          {},
+          corsHeaders
+        );
+      }
+      return jsonResponse(
+        {
+          authorized: false,
+          mediaType,
+          id: Number(id),
+          sources: [],
+          subtitles: [],
+          reason: 'No stream provider is available for this title.',
+        },
+        200,
+        {},
+        corsHeaders
+      );
+    }
+
+    const target = buildStreamProviderTarget(providerUrl, { mediaType, id, season, episode });
+    if (!target) {
+      return jsonResponse(
+        { authorized: false, sources: [], subtitles: [], error: 'Configured STREAM_PROVIDER_URL is invalid.' },
+        500,
+        {},
+        corsHeaders
+      );
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    try {
+      const headers = { Accept: 'application/json' };
+      if (secrets.STREAM_PROVIDER_TOKEN) {
+        headers.Authorization = `Bearer ${secrets.STREAM_PROVIDER_TOKEN}`;
+      }
+      const upstream = await fetch(target.toString(), {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok) {
+        return jsonResponse(
+          {
+            authorized: false,
+            mediaType,
+            id: Number(id),
+            sources: [],
+            subtitles: [],
+            reason: `Stream provider returned status ${upstream.status}.`,
+          },
+          upstream.status === 404 ? 200 : 502,
+          {},
+          corsHeaders
+        );
+      }
+
+      const data = await upstream.json().catch(() => null);
+      const sources = (Array.isArray(data?.sources) ? data.sources : [])
+        .filter((s) => s && isSafeMediaUrl(s.url))
+        .map((s) => ({
+          label: String(s.label || 'Auto'),
+          url: s.url,
+          type: String(s.type || ''),
+        }));
+      const subtitles = (Array.isArray(data?.subtitles) ? data.subtitles : [])
+        .filter((t) => t && isSafeMediaUrl(t.src))
+        .map((t) => ({
+          lang: String(t.lang || 'en'),
+          label: String(t.label || t.lang || 'Subtitles'),
+          src: t.src,
+        }));
+
+      const embedProviders = buildEmbedProviders({ mediaType, id, season, episode, startAt });
+      return jsonResponse(
+        {
+          authorized: Boolean(data?.authorized) && sources.length > 0,
+          provider: 'Licensed Stream',
+          capabilities: PROVIDER_CAPABILITIES.stream,
+          mediaType,
+          id: Number(id),
+          sources,
+          subtitles,
+          providers: embedProviders,
+          reason: data?.reason || '',
+        },
+        200,
+        {},
+        corsHeaders
+      );
+    } catch (err) {
+      const isTimeout = err?.name === 'AbortError';
+      return jsonResponse(
+        {
+          authorized: false,
+          sources: [],
+          subtitles: [],
+          error: isTimeout ? 'Stream provider request timed out.' : 'Unable to reach stream provider.',
+        },
+        isTimeout ? 504 : 502,
+        {},
+        corsHeaders
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  return async function handleApiRequest(request) {
+    const url = new URL(request.url);
+    const corsHeaders = resolveCorsHeaders(request, secrets);
+    const isHttps = url.protocol === 'https:';
+    const clientIp =
+      request.headers.get('CF-Connecting-IP') ||
+      request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+      'local';
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
+
+    try {
+      // Health & Stream capability
+      if (request.method === 'GET' && url.pathname === '/api/health') {
+        return jsonResponse(
+          {
+            status: 'ok',
+            tmdbConfigured: Boolean(
+              secrets.TMDB_ACCESS_TOKEN?.trim() || secrets.VITE_TMDB_API_KEY?.trim()
+            ),
+            playbackAuthorized: true,
+            databaseReady: Boolean(db),
+          },
+          200,
+          {},
+          corsHeaders
+        );
+      }
+
+      if (
+        request.method === 'GET' &&
+        (url.pathname === '/api/nexstream/status' || url.pathname === '/api/streams/status')
+      ) {
+        const streamProviderConfigured = Boolean(secrets.STREAM_PROVIDER_URL?.trim());
+        return jsonResponse(
+          {
+            provider: streamProviderConfigured ? 'Licensed Stream Provider' : 'Server 1',
+            configured: true,
+            streamProviderConfigured,
+            movieFallbacksAvailable: true,
+            playbackAuthorized: true,
+            providers: ['Server 1', 'Server 2'],
+            capabilities: PROVIDER_CAPABILITIES,
+            documentedRoutes: [
+              '/embed/movie/{tmdbId}',
+              '/embed/tv/{tmdbId}/{season}/{episode}',
+            ],
+            movieFallbacks: [
+              'https://vidsrc.sh/embed/movie/{tmdbId}',
+              'https://vidlink.pro/movie/{tmdbId}',
+            ],
+            reason: streamProviderConfigured
+              ? 'The configured stream provider is ready.'
+              : 'Server 1 is active as the primary server, with Server 2 available as the secondary server.',
+          },
+          200,
+          {},
+          corsHeaders
+        );
+      }
+
+      if (request.method === 'GET' && url.pathname.startsWith('/api/streams/')) {
+        return handleStreams(url, corsHeaders);
+      }
+
+      if (request.method === 'GET' && url.pathname.startsWith('/api/tmdb/')) {
+        return handleTmdbProxy(request, url, corsHeaders);
+      }
+
+      // Auth Routes
+      if (url.pathname.startsWith('/api/auth/')) {
+        if (!checkRateLimit(`auth:${clientIp}`, 30, 60_000)) {
+          return jsonResponse(
+            { error: 'Too many authentication requests. Please wait a minute.' },
+            429,
+            { 'Retry-After': '60' },
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'GET' && url.pathname === '/api/auth/me') {
+          const session = await getOptionalSession(request);
+          if (!session) {
+            return jsonResponse({ authenticated: false, user: null }, 200, {}, corsHeaders);
+          }
+          if (db) {
+            const userRow = await db
+              .prepare('SELECT id, auth_identifier, display_name FROM users WHERE id = ?')
+              .bind(session.uid)
+              .first();
+            if (!userRow) {
+              return jsonResponse(
+                { authenticated: false, user: null },
+                200,
+                { 'Set-Cookie': buildSessionCookie('', isHttps, 0) },
+                corsHeaders
+              );
+            }
+            return jsonResponse(
+              {
+                authenticated: true,
+                user: {
+                  id: userRow.id,
+                  identifier: userRow.auth_identifier,
+                  displayName: userRow.display_name,
+                },
+              },
+              200,
+              {},
+              corsHeaders
+            );
+          }
+          return jsonResponse(
+            {
+              authenticated: true,
+              user: {
+                id: session.uid,
+                identifier: session.ident,
+                displayName: session.name,
+              },
+            },
+            200,
+            {},
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
+          return jsonResponse(
+            { ok: true },
+            200,
+            { 'Set-Cookie': buildSessionCookie('', isHttps, 0) },
+            corsHeaders
+          );
+        }
+
+        if (!db) {
+          return jsonResponse({ error: 'Database binding is unavailable.' }, 503, {}, corsHeaders);
+        }
+
+        const secret = resolveAuthSecret(secrets);
+        if (!secret) {
+          return jsonResponse({ error: 'Authentication secret is not configured.' }, 503, {}, corsHeaders);
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/register') {
+          const body = await readJsonBody(request);
+          const identifier = String(body.identifier || '').trim().toLowerCase();
+          const password = String(body.password || '');
+          const displayName =
+            String(body.displayName || '').trim().slice(0, 60) ||
+            identifier.split('@')[0].slice(0, 40);
+
+          if (!/^[a-z0-9._@+-]{3,80}$/.test(identifier)) {
+            return jsonResponse(
+              { error: 'Enter a valid email or username (at least 3 characters).' },
+              400,
+              {},
+              corsHeaders
+            );
+          }
+          if (password.length < 8 || password.length > 128) {
+            return jsonResponse(
+              { error: 'Password must be between 8 and 128 characters.' },
+              400,
+              {},
+              corsHeaders
+            );
+          }
+
+          const existing = await db
+            .prepare('SELECT id FROM users WHERE auth_identifier = ?')
+            .bind(identifier)
+            .first();
+          if (existing) {
+            return jsonResponse(
+              { error: 'An account with this identifier already exists.' },
+              409,
+              {},
+              corsHeaders
+            );
+          }
+
+          const uid = crypto.randomUUID();
+          const now = Date.now();
+          const passwordHash = await hashPassword(password);
+
+          await db.batch([
+            db
+              .prepare(
+                'INSERT INTO users (id, auth_identifier, display_name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)'
+              )
+              .bind(uid, identifier, displayName, passwordHash, now),
+            db
+              .prepare(
+                'INSERT INTO user_preferences (user_id, preferred_provider, autoplay_next_episode, region, show_watch_providers, updated_at) VALUES (?, ?, 1, ?, 1, ?)'
+              )
+              .bind(uid, 'vidsrc', 'US', now),
+          ]);
+
+          const token = await signSessionToken(
+            { uid, ident: identifier, name: displayName, exp: now + SESSION_TTL_SECONDS * 1000 },
+            secret
+          );
+
+          return jsonResponse(
+            {
+              authenticated: true,
+              user: { id: uid, identifier, displayName },
+            },
+            201,
+            { 'Set-Cookie': buildSessionCookie(token, isHttps) },
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/login') {
+          const body = await readJsonBody(request);
+          const identifier = String(body.identifier || '').trim().toLowerCase();
+          const password = String(body.password || '');
+
+          if (!identifier || !password) {
+            return jsonResponse({ error: 'Identifier and password are required.' }, 400, {}, corsHeaders);
+          }
+
+          const userRow = await db
+            .prepare('SELECT id, auth_identifier, display_name, password_hash FROM users WHERE auth_identifier = ?')
+            .bind(identifier)
+            .first();
+
+          if (!userRow || !(await verifyPassword(password, userRow.password_hash))) {
+            return jsonResponse({ error: 'Invalid credentials.' }, 401, {}, corsHeaders);
+          }
+
+          const now = Date.now();
+          const token = await signSessionToken(
+            {
+              uid: userRow.id,
+              ident: userRow.auth_identifier,
+              name: userRow.display_name,
+              exp: now + SESSION_TTL_SECONDS * 1000,
+            },
+            secret
+          );
+
+          return jsonResponse(
+            {
+              authenticated: true,
+              user: {
+                id: userRow.id,
+                identifier: userRow.auth_identifier,
+                displayName: userRow.display_name,
+              },
+            },
+            200,
+            { 'Set-Cookie': buildSessionCookie(token, isHttps) },
+            corsHeaders
+          );
+        }
+
+        return jsonResponse({ error: 'Not found' }, 404, {}, corsHeaders);
+      }
+
+      // Authenticated User Data Routes
+      if (url.pathname.startsWith('/api/user/')) {
+        if (!db) {
+          return jsonResponse({ error: 'Database binding is unavailable.' }, 503, {}, corsHeaders);
+        }
+        if (!checkRateLimit(`user:${clientIp}`, 180, 60_000)) {
+          return jsonResponse(
+            { error: 'Rate limit exceeded. Please try again shortly.' },
+            429,
+            { 'Retry-After': '60' },
+            corsHeaders
+          );
+        }
+
+        const auth = await requireSession(request, corsHeaders);
+        if (auth.errorResponse) return auth.errorResponse;
+        const userId = auth.session.uid;
+        const now = Date.now();
+
+        if (request.method === 'GET' && url.pathname === '/api/user/state') {
+          const state = await loadUserState(userId);
+          return jsonResponse(
+            {
+              user: {
+                id: auth.session.uid,
+                identifier: auth.session.ident,
+                displayName: auth.session.name,
+              },
+              ...state,
+            },
+            200,
+            {},
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/user/sync') {
+          const body = await readJsonBody(request, 262144);
+          const stmts = [];
+
+          for (const item of Array.isArray(body.watchlist) ? body.watchlist.slice(0, 100) : []) {
+            const mediaType = normalizeMediaType(item?.mediaType);
+            const tmdbId = validatePositiveInt(item?.id ?? item?.tmdbId);
+            if (!mediaType || !tmdbId) continue;
+            stmts.push(
+              db
+                .prepare(
+                  `INSERT INTO watchlist (
+                    user_id, tmdb_id, media_type, title, overview, poster_path,
+                    backdrop_path, release_date, vote_average, genre_ids, added_at
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT (user_id, tmdb_id, media_type) DO NOTHING`
+                )
+                .bind(
+                  userId,
+                  tmdbId,
+                  mediaType,
+                  String(item?.title || 'Untitled').slice(0, 240),
+                  String(item?.overview || '').slice(0, 2000),
+                  item?.posterPath || null,
+                  item?.backdropPath || null,
+                  String(item?.releaseDate || '').slice(0, 32),
+                  Number(item?.voteAverage || 0),
+                  JSON.stringify(Array.isArray(item?.genreIds) ? item.genreIds.slice(0, 12) : []),
+                  validatePositiveInt(item?.addedAt) || now
+                )
+            );
+          }
+
+          for (const entry of Array.isArray(body.progress) ? body.progress.slice(0, 100) : []) {
+            const stmt = buildProgressUpsertStatement(userId, entry, now);
+            if (stmt) stmts.push(stmt);
+          }
+
+          for (const entry of Array.isArray(body.history) ? body.history.slice(0, 100) : []) {
+            const stmt = buildHistoryUpsertStatement(userId, entry, now);
+            if (stmt) stmts.push(stmt);
+          }
+
+          if (body.preferences && typeof body.preferences === 'object') {
+            const provider = ALLOWED_PROVIDERS.has(body.preferences.preferredProvider)
+              ? body.preferences.preferredProvider
+              : 'vidsrc';
+            const autoplay = body.preferences.autoplayNextEpisode === false ? 0 : 1;
+            const region = /^[A-Z]{2}$/.test(String(body.preferences.region || ''))
+              ? body.preferences.region
+              : 'US';
+            const showWatchProviders = body.preferences.showWatchProviders === false ? 0 : 1;
+            stmts.push(
+              db
+                .prepare(
+                  `INSERT INTO user_preferences (
+                    user_id, preferred_provider, autoplay_next_episode, region, show_watch_providers, updated_at
+                  ) VALUES (?, ?, ?, ?, ?, ?)
+                  ON CONFLICT (user_id) DO UPDATE SET
+                    preferred_provider = excluded.preferred_provider,
+                    autoplay_next_episode = excluded.autoplay_next_episode,
+                    region = excluded.region,
+                    show_watch_providers = excluded.show_watch_providers,
+                    updated_at = excluded.updated_at`
+                )
+                .bind(userId, provider, autoplay, region, showWatchProviders, now)
+            );
+          }
+
+          if (stmts.length > 0) {
+            await db.batch(stmts);
+          }
+          const state = await loadUserState(userId);
+          return jsonResponse(state, 200, {}, corsHeaders);
+        }
+
+        // Watchlist
+        if (request.method === 'GET' && url.pathname === '/api/user/watchlist') {
+          const { results } = await db
+            .prepare('SELECT * FROM watchlist WHERE user_id = ? ORDER BY added_at DESC LIMIT 200')
+            .bind(userId)
+            .all();
+          return jsonResponse({ items: (results || []).map(mapWatchlistRow) }, 200, {}, corsHeaders);
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/user/watchlist') {
+          const item = await readJsonBody(request);
+          const mediaType = normalizeMediaType(item?.mediaType);
+          const tmdbId = validatePositiveInt(item?.id ?? item?.tmdbId);
+          if (!mediaType || !tmdbId) {
+            return jsonResponse({ error: 'Valid id and mediaType are required.' }, 400, {}, corsHeaders);
+          }
+          await db
+            .prepare(
+              `INSERT INTO watchlist (
+                user_id, tmdb_id, media_type, title, overview, poster_path,
+                backdrop_path, release_date, vote_average, genre_ids, added_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT (user_id, tmdb_id, media_type) DO UPDATE SET
+                title = excluded.title,
+                poster_path = COALESCE(excluded.poster_path, watchlist.poster_path),
+                backdrop_path = COALESCE(excluded.backdrop_path, watchlist.backdrop_path),
+                vote_average = CASE WHEN excluded.vote_average > 0 THEN excluded.vote_average ELSE watchlist.vote_average END`
+            )
+            .bind(
+              userId,
+              tmdbId,
+              mediaType,
+              String(item?.title || 'Untitled').slice(0, 240),
+              String(item?.overview || '').slice(0, 2000),
+              item?.posterPath || null,
+              item?.backdropPath || null,
+              String(item?.releaseDate || '').slice(0, 32),
+              Number(item?.voteAverage || 0),
+              JSON.stringify(Array.isArray(item?.genreIds) ? item.genreIds.slice(0, 12) : []),
+              now
+            )
+            .run();
+
+          const { results } = await db
+            .prepare('SELECT * FROM watchlist WHERE user_id = ? ORDER BY added_at DESC LIMIT 200')
+            .bind(userId)
+            .all();
+          return jsonResponse({ items: (results || []).map(mapWatchlistRow) }, 200, {}, corsHeaders);
+        }
+
+        const wlDelMatch = url.pathname.match(/^\/api\/user\/watchlist\/(movie|tv)\/(\d+)$/);
+        if (request.method === 'DELETE' && wlDelMatch) {
+          const [, mediaType, idStr] = wlDelMatch;
+          await db
+            .prepare('DELETE FROM watchlist WHERE user_id = ? AND tmdb_id = ? AND media_type = ?')
+            .bind(userId, Number(idStr), mediaType)
+            .run();
+          const { results } = await db
+            .prepare('SELECT * FROM watchlist WHERE user_id = ? ORDER BY added_at DESC LIMIT 200')
+            .bind(userId)
+            .all();
+          return jsonResponse({ items: (results || []).map(mapWatchlistRow) }, 200, {}, corsHeaders);
+        }
+
+        // Watch History (Recently Watched — independent of Continue Watching)
+        if (request.method === 'GET' && url.pathname === '/api/user/history') {
+          const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 20)));
+          const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+          const [rowsRes, countRes] = await db.batch([
+            db
+              .prepare(
+                'SELECT * FROM watch_history WHERE user_id = ? ORDER BY last_watched_at DESC LIMIT ? OFFSET ?'
+              )
+              .bind(userId, limit, offset),
+            db.prepare('SELECT COUNT(*) AS total FROM watch_history WHERE user_id = ?').bind(userId),
+          ]);
+          const total = Number((countRes.results || [])[0]?.total || 0);
+          return jsonResponse(
+            {
+              items: (rowsRes.results || []).map(mapHistoryRow),
+              total,
+              limit,
+              offset,
+              hasMore: offset + limit < total,
+            },
+            200,
+            {},
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/user/history') {
+          const body = await readJsonBody(request);
+          const stmt = buildHistoryUpsertStatement(userId, body, now);
+          if (!stmt) {
+            return jsonResponse({ error: 'Valid id and mediaType are required.' }, 400, {}, corsHeaders);
+          }
+          await stmt.run();
+          const { results } = await db
+            .prepare('SELECT * FROM watch_history WHERE user_id = ? ORDER BY last_watched_at DESC LIMIT 30')
+            .bind(userId)
+            .all();
+          return jsonResponse({ items: (results || []).map(mapHistoryRow) }, 200, {}, corsHeaders);
+        }
+
+        const histDelById = url.pathname.match(/^\/api\/user\/history\/(\d+)$/);
+        if (request.method === 'DELETE' && histDelById) {
+          await db
+            .prepare('DELETE FROM watch_history WHERE id = ? AND user_id = ?')
+            .bind(Number(histDelById[1]), userId)
+            .run();
+          return jsonResponse({ ok: true }, 200, {}, corsHeaders);
+        }
+
+        const histDelByMedia = url.pathname.match(/^\/api\/user\/history\/(movie|tv)\/(\d+)$/);
+        if (request.method === 'DELETE' && histDelByMedia) {
+          const [, mediaType, idStr] = histDelByMedia;
+          const season = url.searchParams.get('season');
+          const episode = url.searchParams.get('episode');
+          if (mediaType === 'tv' && season !== null && episode !== null) {
+            await db
+              .prepare(
+                'DELETE FROM watch_history WHERE user_id = ? AND tmdb_id = ? AND media_type = ? AND season_number = ? AND episode_number = ?'
+              )
+              .bind(userId, Number(idStr), mediaType, Number(season), Number(episode))
+              .run();
+          } else {
+            await db
+              .prepare('DELETE FROM watch_history WHERE user_id = ? AND tmdb_id = ? AND media_type = ?')
+              .bind(userId, Number(idStr), mediaType)
+              .run();
+          }
+          return jsonResponse({ ok: true }, 200, {}, corsHeaders);
+        }
+
+        // Playback Progress & Continue Watching
+        if (request.method === 'PUT' && url.pathname === '/api/user/progress') {
+          const body = await readJsonBody(request);
+          const stmt = buildProgressUpsertStatement(userId, body, now);
+          if (!stmt) {
+            return jsonResponse({ error: 'Valid playback progress payload required.' }, 400, {}, corsHeaders);
+          }
+          await stmt.run();
+          return jsonResponse({ ok: true }, 200, {}, corsHeaders);
+        }
+
+        const cwDelMatch = url.pathname.match(/^\/api\/user\/progress\/continue\/(movie|tv)\/(\d+)$/);
+        if (request.method === 'DELETE' && cwDelMatch) {
+          const [, mediaType, idStr] = cwDelMatch;
+          const season = url.searchParams.get('season');
+          const episode = url.searchParams.get('episode');
+          if (mediaType === 'tv' && season !== null && episode !== null) {
+            await db
+              .prepare(
+                'UPDATE playback_progress SET dismissed_from_continue = 1 WHERE user_id = ? AND tmdb_id = ? AND media_type = ? AND season_number = ? AND episode_number = ?'
+              )
+              .bind(userId, Number(idStr), mediaType, Number(season), Number(episode))
+              .run();
+          } else {
+            await db
+              .prepare(
+                'UPDATE playback_progress SET dismissed_from_continue = 1 WHERE user_id = ? AND tmdb_id = ? AND media_type = ?'
+              )
+              .bind(userId, Number(idStr), mediaType)
+              .run();
+          }
+          return jsonResponse({ ok: true }, 200, {}, corsHeaders);
+        }
+
+        // User Preferences
+        if (request.method === 'PUT' && url.pathname === '/api/user/preferences') {
+          const body = await readJsonBody(request);
+          const currentRow = await db
+            .prepare('SELECT * FROM user_preferences WHERE user_id = ?')
+            .bind(userId)
+            .first();
+          const current = mapPreferencesRow(currentRow);
+
+          const preferredProvider =
+            body.preferredProvider !== undefined
+              ? ALLOWED_PROVIDERS.has(body.preferredProvider)
+                ? body.preferredProvider
+                : current.preferredProvider
+              : current.preferredProvider;
+          const autoplayNextEpisode =
+            body.autoplayNextEpisode !== undefined
+              ? Boolean(body.autoplayNextEpisode)
+              : current.autoplayNextEpisode;
+          const region =
+            body.region !== undefined && /^[A-Z]{2}$/.test(String(body.region))
+              ? String(body.region)
+              : current.region;
+          const showWatchProviders =
+            body.showWatchProviders !== undefined
+              ? Boolean(body.showWatchProviders)
+              : current.showWatchProviders;
+
+          await db
+            .prepare(
+              `INSERT INTO user_preferences (
+                user_id, preferred_provider, autoplay_next_episode, region, show_watch_providers, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?)
+              ON CONFLICT (user_id) DO UPDATE SET
+                preferred_provider = excluded.preferred_provider,
+                autoplay_next_episode = excluded.autoplay_next_episode,
+                region = excluded.region,
+                show_watch_providers = excluded.show_watch_providers,
+                updated_at = excluded.updated_at`
+            )
+            .bind(
+              userId,
+              preferredProvider,
+              autoplayNextEpisode ? 1 : 0,
+              region,
+              showWatchProviders ? 1 : 0,
+              now
+            )
+            .run();
+
+          return jsonResponse(
+            {
+              preferences: {
+                preferredProvider,
+                autoplayNextEpisode,
+                region,
+                showWatchProviders,
+              },
+            },
+            200,
+            {},
+            corsHeaders
+          );
+        }
+
+        return jsonResponse({ error: 'Not found' }, 404, {}, corsHeaders);
+      }
+
+      return jsonResponse({ error: 'Not found' }, 404, {}, corsHeaders);
+    } catch (err) {
+      if (err?.status === 400 || err?.status === 413) {
+        return jsonResponse({ error: err.message }, err.status, {}, corsHeaders);
+      }
+      return jsonResponse({ error: 'Internal server error' }, 500, {}, corsHeaders);
+    }
+  };
+}

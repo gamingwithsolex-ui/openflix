@@ -12,25 +12,62 @@ import {
   fetchTmdbWithDnsFallback,
   isSafeMediaUrl,
 } from '../server/index.mjs';
+import { installPlayerAdGuard } from '../src/utils/adGuard.js';
 import {
-  addRecentSearch,
-  clearPlaybackProgress,
-  clearRecentSearches,
+  enterLandscapeFullscreen,
+  exitLandscapeFullscreen,
+} from '../src/utils/mobileFullscreen.js';
+import {
+  getPathForTab,
+  getSeoMetaForRoute,
+  parseInitialLocation,
+} from '../src/utils/seo.js';
+import {
+  buildDynamicSitemapXml,
+  buildSeoPayload,
+  injectSeoIntoHtml,
+} from '../shared/seoMetadata.mjs';
+import {
+  dismissFromContinueWatching,
+  enqueuePendingSync,
+  getContinueWatchingItems,
   getMyList,
+  getPendingSync,
   getPlaybackProgress,
   getPreferences,
+  getRecentlyWatched,
+  addRecentSearch,
+  clearPlaybackProgress,
+  clearPendingSync,
+  clearRecentSearches,
+  clearUserLibraryStorage,
+  getStorageOwner,
+  recordRecentlyWatched,
+  removeRecentlyWatchedItem,
   savePlaybackProgress,
   savePreferences,
+  setStorageOwner,
   toggleLikedId,
   toggleMyList,
 } from '../src/services/storageService.js';
 import {
   findClosestMatches,
+  getPersonDetails,
+  matchGenresFromQuery,
   normalizeMediaItem,
   pickOfficialTrailer,
   scoreTitleSimilarity,
+  searchSmart,
 } from '../src/services/tmdbService.js';
-import { clearStreamingCache, resolveStreamingSources } from '../src/services/streamingService.js';
+import {
+  classifyVidsrcMessage,
+  clearStreamingCache,
+  createServerFailoverWatchdog,
+  resolveStreamingSources,
+} from '../src/services/streamingService.js';
+import { resolveNextEpisodeTarget } from '../src/utils/episodeProgression.js';
+import { PROVIDER_CAPABILITIES } from '../shared/apiHandlers.mjs';
+import workerModule from '../worker/index.mjs';
 
 test('buildTmdbTarget validates paths and strips client api_key overrides', () => {
   const valid = buildTmdbTarget('movie/popular', new URLSearchParams('page=2&api_key=evil'));
@@ -43,7 +80,7 @@ test('buildTmdbTarget validates paths and strips client api_key overrides', () =
   assert.equal(buildTmdbTarget('movie/123?bad=1', new URLSearchParams()), null);
 });
 
-test('proxy server uses VidSrc as primary and VidLink as secondary for movies and TV', async () => {
+test('proxy server uses Server 1 (VidSrc) as primary and Server 2 (VidLink) as secondary for movies and TV', async () => {
   const previousKey = process.env.NEXSTREAM_API_KEY;
   const previousBase = process.env.NEXSTREAM_BASE_URL;
   const previousProviderUrl = process.env.STREAM_PROVIDER_URL;
@@ -66,33 +103,33 @@ test('proxy server uses VidSrc as primary and VidLink as secondary for movies an
     const statusRes = await fetch(`${baseUrl}/api/streams/status`);
     assert.equal(statusRes.status, 200);
     const statusJson = await statusRes.json();
-    assert.equal(statusJson.provider, 'VidSrc');
+    assert.equal(statusJson.provider, 'Server 1');
     assert.equal(statusJson.playbackAuthorized, true);
-    assert.deepEqual(statusJson.providers, ['VidSrc', 'VidLink']);
+    assert.deepEqual(statusJson.providers, ['Server 1', 'Server 2']);
 
     const badPath = await fetch(`${baseUrl}/api/tmdb/..%2Fetc`);
     assert.equal(badPath.status, 400);
 
-    const movieRes = await fetch(`${baseUrl}/api/streams/movie/597`);
+    const movieRes = await fetch(`${baseUrl}/api/streams/movie/447365`);
     assert.equal(movieRes.status, 200);
     const movie = await movieRes.json();
     assert.equal(movie.authorized, true);
-    assert.equal(movie.provider, 'VidSrc');
-    assert.equal(movie.embedUrl, 'https://vidsrc.sh/embed/movie/597');
+    assert.equal(movie.provider, 'Server 1');
+    assert.equal(movie.embedUrl, 'https://vidsrc.sh/embed/movie/447365');
     assert.deepEqual(movie.providers, [
-      { id: 'vidsrc', name: 'VidSrc', url: 'https://vidsrc.sh/embed/movie/597' },
-      { id: 'vidlink', name: 'VidLink', url: 'https://vidlink.pro/movie/597' },
+      { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/movie/447365' },
+      { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/movie/447365' },
     ]);
 
-    const tvRes = await fetch(`${baseUrl}/api/streams/tv/1399?season=1&episode=2`);
+    const tvRes = await fetch(`${baseUrl}/api/streams/tv/114472?season=1&episode=2`);
     assert.equal(tvRes.status, 200);
     const tv = await tvRes.json();
     assert.equal(tv.authorized, true);
-    assert.equal(tv.provider, 'VidSrc');
-    assert.equal(tv.embedUrl, 'https://vidsrc.sh/embed/tv/1399/1/2');
+    assert.equal(tv.provider, 'Server 1');
+    assert.equal(tv.embedUrl, 'https://vidsrc.sh/embed/tv/114472/1/2');
     assert.deepEqual(tv.providers, [
-      { id: 'vidsrc', name: 'VidSrc', url: 'https://vidsrc.sh/embed/tv/1399/1/2' },
-      { id: 'vidlink', name: 'VidLink', url: 'https://vidlink.pro/tv/1399/1/2' },
+      { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/tv/114472/1/2' },
+      { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/tv/114472/1/2' },
     ]);
 
     const badStream = await fetch(`${baseUrl}/api/streams/invalid/abc`);
@@ -108,34 +145,34 @@ test('proxy server uses VidSrc as primary and VidLink as secondary for movies an
   }
 });
 
-test('buildEmbedProviders builds VidSrc then VidLink URLs for valid movie and TV IDs', () => {
-  assert.deepEqual(buildEmbedProviders({ mediaType: 'movie', id: 927085 }), [
-    { id: 'vidsrc', name: 'VidSrc', url: 'https://vidsrc.sh/embed/movie/927085' },
-    { id: 'vidlink', name: 'VidLink', url: 'https://vidlink.pro/movie/927085' },
+test('buildEmbedProviders builds Server 1 and Server 2 URLs with capabilities and optional startAt', () => {
+  assert.deepEqual(buildEmbedProviders({ mediaType: 'movie', id: 447365 }), [
+    { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/movie/447365' },
+    { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/movie/447365' },
   ]);
-  assert.deepEqual(buildEmbedProviders({ mediaType: 'tv', id: 1399, season: 2, episode: 4 }), [
-    { id: 'vidsrc', name: 'VidSrc', url: 'https://vidsrc.sh/embed/tv/1399/2/4' },
-    { id: 'vidlink', name: 'VidLink', url: 'https://vidlink.pro/tv/1399/2/4' },
+  assert.deepEqual(buildEmbedProviders({ mediaType: 'tv', id: 114472, season: 1, episode: 2, startAt: 145 }), [
+    { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/tv/114472/1/2' },
+    { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/tv/114472/1/2?starttime=145' },
   ]);
   assert.deepEqual(buildMovieEmbedFallbacks({ mediaType: 'movie', id: 927085 }), [
-    { id: 'vidsrc', name: 'VidSrc', url: 'https://vidsrc.sh/embed/movie/927085' },
-    { id: 'vidlink', name: 'VidLink', url: 'https://vidlink.pro/movie/927085' },
+    { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/movie/927085' },
+    { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/movie/927085' },
   ]);
   assert.deepEqual(buildMovieEmbedFallbacks({ mediaType: 'tv', id: 1399 }), []);
   assert.deepEqual(buildEmbedProviders({ mediaType: 'movie', id: '../bad' }), []);
   assert.deepEqual(buildEmbedProviders({ mediaType: 'tv', id: 1399, season: 'bad', episode: 1 }), []);
 });
 
-test('streamingService preserves ordered VidSrc/VidLink embed providers returned by the backend', async () => {
+test('streamingService preserves ordered Server 1/2 embed providers returned by the backend', async () => {
   const previousFetch = globalThis.fetch;
   clearStreamingCache();
   globalThis.fetch = async () => new Response(JSON.stringify({
     authorized: true,
-    provider: 'VidSrc',
-    embedUrl: 'https://vidsrc.sh/embed/movie/597',
+    provider: 'Server 1',
+    embedUrl: 'https://vidsrc.sh/embed/movie/447365',
     providers: [
-      { id: 'vidsrc', name: 'VidSrc', url: 'https://vidsrc.sh/embed/movie/597' },
-      { id: 'vidlink', name: 'VidLink', url: 'https://vidlink.pro/movie/597' },
+      { id: 'vidsrc', name: 'Server 1', url: 'https://vidsrc.sh/embed/movie/447365' },
+      { id: 'vidlink', name: 'Server 2', url: 'https://vidlink.pro/movie/447365' },
       { id: 'bad', name: 'Bad', url: 'javascript:alert(1)' },
     ],
     sources: [],
@@ -143,25 +180,113 @@ test('streamingService preserves ordered VidSrc/VidLink embed providers returned
   }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
   try {
-    const result = await resolveStreamingSources({ mediaType: 'movie', id: 597, forceRefresh: true });
+    const result = await resolveStreamingSources({ mediaType: 'movie', id: 447365, forceRefresh: true });
     assert.equal(result.authorized, true);
+    assert.equal(result.provider, 'Server 1');
     assert.deepEqual(result.providers.map((provider) => provider.id), ['vidsrc', 'vidlink']);
+    assert.deepEqual(result.providers.map((provider) => provider.name), ['Server 1', 'Server 2']);
   } finally {
     globalThis.fetch = previousFetch;
     clearStreamingCache();
   }
 });
 
+test('classifyVidsrcMessage and createServerFailoverWatchdog automatically switch to Server 2 on stalls or failures', () => {
+  assert.equal(classifyVidsrcMessage({ type: 'MEDIA_NOT_FOUND' }).kind, 'fail');
+  assert.equal(classifyVidsrcMessage({ type: 'VS_DEVTOOLS' }).kind, 'fail');
+  assert.equal(classifyVidsrcMessage({ type: 'PLAYER_TITLE', title: 'Test' }).kind, 'booted');
+  assert.deepEqual(classifyVidsrcMessage({ type: 'PLAYER_UI', visible: true }), {
+    kind: 'booted',
+    triggerPlaybackCheck: true,
+  });
+  assert.deepEqual(
+    classifyVidsrcMessage({
+      type: 'PLAYER_EVENT',
+      data: { player_status: 'playing', player_progress: 12.5, player_duration: 5000 },
+    }),
+    { kind: 'playing', currentTime: 12.5, duration: 5000 }
+  );
+
+  // Case 1: Boot timeout triggers failover when Server 1 stays blank (no messages)
+  const makeScheduler = () => {
+    let nextId = 1;
+    const timers = new Map();
+    return {
+      timers,
+      schedule: (fn, ms) => {
+        const id = nextId++;
+        timers.set(id, { fn, ms });
+        return id;
+      },
+      cancel: (id) => timers.delete(id),
+      fireAll: () => {
+        for (const [id, entry] of [...timers.entries()]) {
+          timers.delete(id);
+          entry.fn();
+        }
+      },
+    };
+  };
+
+  const s1 = makeScheduler();
+  const reasons1 = [];
+  const wd1 = createServerFailoverWatchdog({
+    onFailover: (r) => reasons1.push(r),
+    schedule: s1.schedule,
+    cancel: s1.cancel,
+  });
+  assert.equal(s1.timers.size, 1);
+  s1.fireAll();
+  assert.deepEqual(reasons1, ['Server 1 did not respond in time.']);
+  wd1.dispose();
+
+  // Case 2: PLAYER_TITLE arrives, user clicks play, inner frame shows unavailable -> switches after playback check
+  const s2 = makeScheduler();
+  const reasons2 = [];
+  const wd2 = createServerFailoverWatchdog({
+    onFailover: (r) => reasons2.push(r),
+    schedule: s2.schedule,
+    cancel: s2.cancel,
+  });
+  wd2.markBooted({ triggerPlaybackCheck: false });
+  assert.equal(s2.timers.size, 0);
+  wd2.markInteraction();
+  assert.equal(s2.timers.size, 1);
+  s2.fireAll();
+  assert.deepEqual(reasons2, ['Server 1 could not start video playback.']);
+  wd2.dispose();
+
+  // Case 3: Genuine playback cancels timers cleanly and never switches away
+  const s3 = makeScheduler();
+  const reasons3 = [];
+  const wd3 = createServerFailoverWatchdog({
+    onFailover: (r) => reasons3.push(r),
+    schedule: s3.schedule,
+    cancel: s3.cancel,
+  });
+  wd3.markBooted({ triggerPlaybackCheck: true });
+  wd3.markPlaying();
+  s3.fireAll();
+  assert.deepEqual(reasons3, []);
+  wd3.dispose();
+});
+
 test('TrailerPlayer embeds without sandbox so providers play and avoids clipboard-write or NexStream', () => {
   const trailerPlayerPath = path.resolve(process.cwd(), 'src', 'components', 'TrailerPlayer.jsx');
   const content = fs.readFileSync(trailerPlayerPath, 'utf8');
-  assert.ok(!/\bsandbox=/.test(content), 'TrailerPlayer must not set iframe sandbox');
+  assert.ok(!/\bsandbox\b/.test(content), 'TrailerPlayer must not set iframe sandbox');
   assert.match(
     content,
     /src=\{activeEmbedProvider\.url\}[\s\S]*?allow="autoplay; fullscreen; encrypted-media; picture-in-picture"/,
     'Stream embed iframe must use minimal allow permissions without clipboard-write'
   );
   assert.ok(!/nexstream/i.test(content), 'TrailerPlayer must not reference NexStream');
+  assert.ok(content.includes('Server 1') && content.includes('Server 2'), 'TrailerPlayer must display Server 1 and Server 2 labels');
+  assert.ok(!/Server 3|multiembed/i.test(content), 'TrailerPlayer must not reference Server 3 or MultiEmbed');
+  assert.ok(
+    !/\bVidSrc\b|\bVidLink\b/.test(content.replace(/\/\/.*$/gm, '')),
+    'TrailerPlayer UI must use Server 1 / Server 2 labels instead of VidSrc / VidLink'
+  );
 });
 
 test('buildStreamProviderTarget supports query params and path templates', () => {
@@ -464,7 +589,641 @@ test('Navbar includes K-Drama, Anime tabs and uses uploaded cinova-logo.png with
   assert.ok(app.includes("activeTab === 'anime'"), 'App must render dedicated anime tab');
 });
 
-test('no private credentials appear in client src/ files', () => {
+test('D1 migrations, auth, user isolation, watchlist, history, progress, and sync work end-to-end', async () => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // Unauthenticated user endpoints must reject with 401
+    const unauthState = await fetch(`${baseUrl}/api/user/state`);
+    assert.equal(unauthState.status, 401);
+
+    // Register User A
+    const regA = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identifier: 'alice@cinova.test',
+        password: 'password123',
+        displayName: 'Alice',
+      }),
+    });
+    assert.equal(regA.status, 201);
+    const cookieA = regA.headers.get('set-cookie').split(';')[0];
+
+    // Register User B
+    const regB = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identifier: 'bob@cinova.test',
+        password: 'password456',
+        displayName: 'Bob',
+      }),
+    });
+    assert.equal(regB.status, 201);
+    const cookieB = regB.headers.get('set-cookie').split(';')[0];
+
+    // User A adds movie & TV show to watchlist (duplicates prevented by UNIQUE constraint)
+    await fetch(`${baseUrl}/api/user/watchlist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ id: 597, mediaType: 'movie', title: 'Titanic', voteAverage: 7.9 }),
+    });
+    await fetch(`${baseUrl}/api/user/watchlist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ id: 597, mediaType: 'movie', title: 'Titanic', voteAverage: 7.9 }),
+    });
+    await fetch(`${baseUrl}/api/user/watchlist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ id: 1399, mediaType: 'tv', title: 'Game of Thrones' }),
+    });
+
+    // User A records Recently Watched & Playback Progress (Continue Watching)
+    await fetch(`${baseUrl}/api/user/history`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({ id: 597, mediaType: 'movie', title: 'Titanic' }),
+    });
+    await fetch(`${baseUrl}/api/user/history`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({
+        id: 1399,
+        mediaType: 'tv',
+        season: 2,
+        episode: 4,
+        title: 'Game of Thrones',
+        episodeTitle: 'Garden of Bones',
+      }),
+    });
+    await fetch(`${baseUrl}/api/user/progress`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({
+        id: 1399,
+        mediaType: 'tv',
+        season: 2,
+        episode: 4,
+        currentTime: 420,
+        duration: 3000,
+        title: 'Game of Thrones',
+        episodeTitle: 'Garden of Bones',
+      }),
+    });
+
+    // User B cannot see User A's watchlist, history, or continue watching
+    const stateB = await fetch(`${baseUrl}/api/user/state`, {
+      headers: { Cookie: cookieB },
+    }).then((r) => r.json());
+    assert.equal(stateB.watchlist.length, 0);
+    assert.equal(stateB.continueWatching.length, 0);
+    assert.equal(stateB.recentlyWatched.length, 0);
+
+    // User A sees 2 watchlist items, 1 Continue Watching, 2 Recently Watched
+    const stateA = await fetch(`${baseUrl}/api/user/state`, {
+      headers: { Cookie: cookieA },
+    }).then((r) => r.json());
+    assert.equal(stateA.watchlist.length, 2);
+    assert.equal(stateA.continueWatching.length, 1);
+    assert.equal(stateA.continueWatching[0].episode, 4);
+    assert.equal(stateA.recentlyWatched.length, 2);
+
+    // Dismissing Continue Watching leaves Recently Watched intact
+    await fetch(`${baseUrl}/api/user/progress/continue/tv/1399?season=2&episode=4`, {
+      method: 'DELETE',
+      headers: { Cookie: cookieA },
+    });
+    const afterDismiss = await fetch(`${baseUrl}/api/user/state`, {
+      headers: { Cookie: cookieA },
+    }).then((r) => r.json());
+    assert.equal(afterDismiss.continueWatching.length, 0);
+    assert.equal(afterDismiss.recentlyWatched.length, 2);
+
+    // Removing Recently Watched leaves playback_progress intact (offline sync batch recovery test)
+    await fetch(`${baseUrl}/api/user/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieA },
+      body: JSON.stringify({
+        progress: [
+          {
+            id: 597,
+            mediaType: 'movie',
+            title: 'Titanic',
+            currentTime: 900,
+            duration: 6000,
+            updatedAt: Date.now(),
+          },
+        ],
+        preferences: {
+          preferredProvider: 'vidlink',
+          autoplayNextEpisode: false,
+          region: 'IN',
+        },
+      }),
+    });
+    await fetch(`${baseUrl}/api/user/history/movie/597`, {
+      method: 'DELETE',
+      headers: { Cookie: cookieA },
+    });
+
+    const finalA = await fetch(`${baseUrl}/api/user/state`, {
+      headers: { Cookie: cookieA },
+    }).then((r) => r.json());
+    assert.equal(finalA.continueWatching.length, 1);
+    assert.equal(finalA.continueWatching[0].id, 597);
+    assert.equal(finalA.recentlyWatched.length, 1);
+    assert.equal(finalA.preferences.preferredProvider, 'vidlink');
+    assert.equal(finalA.preferences.autoplayNextEpisode, false);
+    assert.equal(finalA.preferences.region, 'IN');
+
+    // Pagination check on history
+    const pageRes = await fetch(`${baseUrl}/api/user/history?limit=1&offset=0`, {
+      headers: { Cookie: cookieA },
+    }).then((r) => r.json());
+    assert.equal(pageRes.items.length, 1);
+    assert.equal(pageRes.total, 1);
+    assert.equal(pageRes.hasMore, false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('storageService tracks Continue Watching, Recently Watched independence, and offline queue', () => {
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+
+  const movie = { id: 27205, mediaType: 'movie', title: 'Inception' };
+  savePlaybackProgress(movie, { currentTime: 300, duration: 8800 });
+  recordRecentlyWatched(movie);
+  assert.equal(getContinueWatchingItems().length, 1);
+  assert.equal(getRecentlyWatched().length, 1);
+
+  // Removing from Continue Watching must not delete Recently Watched
+  dismissFromContinueWatching(movie);
+  assert.equal(getContinueWatchingItems().length, 0);
+  assert.equal(getRecentlyWatched().length, 1);
+
+  // Marking episode completed removes it from Continue Watching while keeping completed flag
+  const show = { id: 1399, mediaType: 'tv', title: 'Game of Thrones' };
+  savePlaybackProgress(show, { currentTime: 2900, duration: 3000 }, { season: 1, episode: 1 });
+  assert.equal(getPlaybackProgress(show, { season: 1, episode: 1 }).completed, true);
+  assert.equal(getContinueWatchingItems().length, 0);
+
+  // Removing Recently Watched entry does not affect playback progress
+  removeRecentlyWatchedItem(movie);
+  assert.equal(getRecentlyWatched().length, 0);
+  assert.ok(getPlaybackProgress(movie));
+
+  // Offline queue recovery buffer
+  clearPendingSync();
+  enqueuePendingSync({ progress: { id: 27205, mediaType: 'movie', currentTime: 500 } });
+  assert.equal(getPendingSync().progress.length, 1);
+  clearPendingSync();
+});
+
+test('resolveNextEpisodeTarget handles in-season, season transitions, specials, and finales', async () => {
+  const s1Episodes = [
+    { episode_number: 1, name: 'Pilot', air_date: '2020-01-01' },
+    { episode_number: 2, name: 'Finale', air_date: '2020-01-08' },
+  ];
+  const seasons = [
+    { season_number: 0, name: 'Specials', episode_count: 1 },
+    { season_number: 1, name: 'Season 1', episode_count: 2 },
+    { season_number: 2, name: 'Season 2', episode_count: 2 },
+  ];
+
+  // In-season next episode
+  const nextInSeason = await resolveNextEpisodeTarget({
+    tvId: 100,
+    currentSeason: 1,
+    currentEpisode: 1,
+    episodes: s1Episodes,
+    seasons,
+    fetchSeason: async () => ({ episodes: [] }),
+  });
+  assert.equal(nextInSeason.nextSeason, 1);
+  assert.equal(nextInSeason.nextEpisode.episode_number, 2);
+  assert.equal(nextInSeason.isSeasonTransition, false);
+
+  // Transition S1 final episode -> S2 E1
+  const nextSeason = await resolveNextEpisodeTarget({
+    tvId: 100,
+    currentSeason: 1,
+    currentEpisode: 2,
+    episodes: s1Episodes,
+    seasons,
+    fetchSeason: async (_id, s) => ({
+      episodes: s === 2 ? [{ episode_number: 1, name: 'S2 Premiere', air_date: '2021-01-01' }] : [],
+    }),
+  });
+  assert.equal(nextSeason.nextSeason, 2);
+  assert.equal(nextSeason.nextEpisode.episode_number, 1);
+  assert.equal(nextSeason.isSeasonTransition, true);
+
+  // Never advance into unaired future episodes or past final episode
+  const finale = await resolveNextEpisodeTarget({
+    tvId: 100,
+    currentSeason: 2,
+    currentEpisode: 1,
+    episodes: [
+      { episode_number: 1, name: 'S2 Premiere', air_date: '2021-01-01' },
+      { episode_number: 2, name: 'Future Ep', air_date: '2099-01-01' },
+    ],
+    seasons,
+    fetchSeason: async () => ({ episodes: [] }),
+  });
+  assert.equal(finale.nextEpisode, null);
+  assert.equal(finale.isSeriesFinale, true);
+});
+
+test('smart search supports movies, TV, actors, directors, genres, and person details', async () => {
+  const genres = {
+    movie: [{ id: 878, name: 'Science Fiction' }, { id: 28, name: 'Action' }],
+    tv: [{ id: 18, name: 'Drama' }],
+  };
+  const matched = matchGenresFromQuery('action', genres);
+  assert.equal(matched[0].id, 28);
+
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/api/tmdb/search/multi')) {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              id: 525,
+              media_type: 'person',
+              name: 'Christopher Nolan',
+              known_for_department: 'Directing',
+              known_for: [{ id: 27205, media_type: 'movie', title: 'Inception' }],
+            },
+            { id: 27205, media_type: 'movie', title: 'Inception' },
+          ],
+          total_pages: 1,
+          total_results: 2,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('/api/tmdb/person/525')) {
+      return new Response(
+        JSON.stringify({
+          id: 525,
+          name: 'Christopher Nolan',
+          known_for_department: 'Directing',
+          combined_credits: {
+            cast: [],
+            crew: [{ id: 27205, media_type: 'movie', title: 'Inception', job: 'Director', popularity: 100 }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ results: [] }), { status: 200 });
+  };
+
+  try {
+    const smart = await searchSmart('Christopher Nolan', { genres });
+    assert.equal(smart.people.length, 1);
+    assert.equal(smart.people[0].knownForDepartment, 'Directing');
+
+    const person = await getPersonDetails(525);
+    assert.equal(person.directingCredits[0].title, 'Inception');
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test('Cloudflare Worker entrypoint handles API routes and delegates static assets', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('api.themoviedb.org/3/trending')) {
+      return new Response(
+        JSON.stringify({ results: [{ id: 597, media_type: 'movie', title: 'Titanic' }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  let assetFetched = false;
+  const mockEnv = {
+    TMDB_ACCESS_TOKEN: 'worker-token',
+    ENVIRONMENT: 'production',
+    AUTH_SECRET: 'super-secure-32-character-secret-key',
+    ASSETS: {
+      fetch: async () => {
+        assetFetched = true;
+        return new Response('<html><head><title>x</title><meta name="robots" content="index, follow" /></head><body><noscript></noscript></body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      },
+    },
+  };
+
+  try {
+    const healthRes = await workerModule.fetch(
+      new Request('https://cinova.example/api/health'),
+      mockEnv,
+      { waitUntil: () => {} }
+    );
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.status, 'ok');
+    assert.equal(health.tmdbConfigured, true);
+
+    const pageRes = await workerModule.fetch(
+      new Request('https://cinova.example/'),
+      mockEnv,
+      { waitUntil: () => {} }
+    );
+    assert.equal(pageRes.status, 200);
+    assert.equal(assetFetched, true);
+    assert.equal(pageRes.headers.get('Cross-Origin-Opener-Policy'), 'same-origin');
+    assert.match(pageRes.headers.get('Permissions-Policy') || '', /browsing-topics=\(\)/);
+
+    const sitemapRes = await workerModule.fetch(
+      new Request('https://cinova.example/sitemap.xml'),
+      mockEnv,
+      { waitUntil: () => {} }
+    );
+    assert.equal(sitemapRes.status, 200);
+    assert.match(await sitemapRes.text(), /https:\/\/cinova\.coderxx\.workers\.dev\/movie\/597/);
+
+    const notFoundRes = await workerModule.fetch(
+      new Request('https://cinova.example/nonexistent-route-404'),
+      mockEnv,
+      { waitUntil: () => {} }
+    );
+    assert.equal(notFoundRes.status, 404);
+    const notFoundHtml = await notFoundRes.text();
+    assert.match(notFoundHtml, /content="noindex, nofollow"/);
+    assert.equal(notFoundRes.headers.get('Cache-Control'), 'no-store');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('mobileFullscreen enters native fullscreen in landscape on mobile and falls back to pseudo mode', async () => {
+  const calls = [];
+  const fakeWin = {
+    innerWidth: 390,
+    matchMedia: () => ({ matches: true }),
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)' },
+    screen: {
+      orientation: {
+        lock: async (mode) => {
+          calls.push(`lock:${mode}`);
+        },
+        unlock: () => {
+          calls.push('unlock');
+        },
+      },
+    },
+  };
+  const fakeDoc = {
+    fullscreenElement: null,
+    webkitFullscreenElement: null,
+    exitFullscreen: async () => {
+      calls.push('exitFullscreen');
+      fakeDoc.fullscreenElement = null;
+    },
+  };
+  const stage = {
+    requestFullscreen: async () => {
+      calls.push('requestFullscreen');
+      fakeDoc.fullscreenElement = stage;
+    },
+  };
+
+  const mode = await enterLandscapeFullscreen(stage, { doc: fakeDoc, win: fakeWin });
+  assert.equal(mode, 'native');
+  assert.deepEqual(calls, ['requestFullscreen', 'lock:landscape']);
+
+  await exitLandscapeFullscreen({ doc: fakeDoc, win: fakeWin });
+  assert.deepEqual(calls, ['requestFullscreen', 'lock:landscape', 'exitFullscreen', 'unlock']);
+
+  // Fallback when native requestFullscreen is unavailable (e.g., iPhone Safari div)
+  const pseudoMode = await enterLandscapeFullscreen({}, { doc: fakeDoc, win: fakeWin });
+  assert.equal(pseudoMode, 'pseudo');
+});
+
+test('installPlayerAdGuard blocks popups and cross-origin top redirects without iframe sandbox', () => {
+  const listeners = new Map();
+  const navListeners = new Map();
+  const docListeners = new Map();
+  const originalOpen = () => 'orig';
+  const blockedEvents = [];
+  const iframeObj = { id: 'stream-frame' };
+
+  const fakeWin = {
+    open: originalOpen,
+    location: { href: 'https://cinova.coderxx.workers.dev/', origin: 'https://cinova.coderxx.workers.dev' },
+    navigation: {
+      addEventListener: (type, fn) => navListeners.set(type, fn),
+      removeEventListener: (type) => navListeners.delete(type),
+    },
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: (type) => listeners.delete(type),
+  };
+  const fakeDoc = {
+    activeElement: iframeObj,
+    visibilityState: 'visible',
+    addEventListener: (type, fn) => docListeners.set(type, fn),
+    removeEventListener: (type) => docListeners.delete(type),
+  };
+
+  const cleanup = installPlayerAdGuard({
+    win: fakeWin,
+    doc: fakeDoc,
+    getIframeElement: () => iframeObj,
+    onBlocked: (reason, detail) => blockedEvents.push({ reason, detail }),
+  });
+
+  // 1) Host window.open is suppressed while active
+  assert.equal(fakeWin.open('https://ads.example/pop'), null);
+  assert.equal(blockedEvents[0].reason, 'popup');
+
+  // 2) Cross-origin top navigation is cancelled via Navigation API
+  let preventedExternal = false;
+  navListeners.get('navigate')({
+    cancelable: true,
+    navigationType: 'push',
+    destination: { url: 'https://ads.example/landing' },
+    preventDefault: () => {
+      preventedExternal = true;
+    },
+  });
+  assert.equal(preventedExternal, true);
+  assert.equal(blockedEvents[1].reason, 'top-redirect');
+  assert.equal(blockedEvents[1].detail, 'ads.example');
+
+  // 3) Same-origin navigation passes through untouched
+  let preventedSameOrigin = false;
+  navListeners.get('navigate')({
+    cancelable: true,
+    navigationType: 'push',
+    destination: { url: 'https://cinova.coderxx.workers.dev/search' },
+    preventDefault: () => {
+      preventedSameOrigin = true;
+    },
+  });
+  assert.equal(preventedSameOrigin, false);
+
+  // 4) Cleanup restores original window.open
+  cleanup();
+  assert.equal(fakeWin.open, originalOpen);
+});
+
+test('SEO metadata, route mapping, Schema JSON-LD, robots.txt, and sitemap.xml are configured', () => {
+  assert.deepEqual(parseInitialLocation({ pathname: '/kdrama', search: '' }), {
+    tab: 'kdrama',
+    query: '',
+    titleRoute: null,
+  });
+  assert.deepEqual(parseInitialLocation({ pathname: '/search', search: '?q=inception' }), {
+    tab: 'search',
+    query: 'inception',
+    titleRoute: null,
+  });
+  assert.deepEqual(parseInitialLocation({ pathname: '/movie/597', search: '' }), {
+    tab: 'movies',
+    query: '',
+    titleRoute: { mediaType: 'movie', id: 597 },
+  });
+  assert.equal(getPathForTab('anime'), '/anime');
+  assert.equal(getPathForTab('search', 'dune'), '/search?q=dune');
+
+  const kdramaMeta = getSeoMetaForRoute('kdrama');
+  assert.match(kdramaMeta.title, /K-Drama/);
+  assert.equal(kdramaMeta.canonicalUrl, 'https://cinova.coderxx.workers.dev/kdrama');
+
+  const watchlistMeta = getSeoMetaForRoute('mylist');
+  assert.equal(watchlistMeta.robots, 'noindex, nofollow');
+
+  const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  assert.match(html, /rel="canonical" href="https:\/\/cinova\.coderxx\.workers\.dev\/"/);
+  assert.match(html, /application\/ld\+json/);
+  assert.match(html, /"SearchAction"/);
+
+  const robots = fs.readFileSync(path.resolve(process.cwd(), 'public', 'robots.txt'), 'utf8');
+  assert.match(robots, /Sitemap: https:\/\/cinova\.coderxx\.workers\.dev\/sitemap\.xml/);
+  assert.match(robots, /Disallow: \/api\//);
+
+  const sitemap = fs.readFileSync(path.resolve(process.cwd(), 'public', 'sitemap.xml'), 'utf8');
+  assert.match(sitemap, /https:\/\/cinova\.coderxx\.workers\.dev\/kdrama/);
+  assert.match(sitemap, /https:\/\/cinova\.coderxx\.workers\.dev\/anime/);
+
+  // Edge HTML rewriting gives each route its own canonical, Schema.org graph, and crawlable links
+  const kdramaPayload = buildSeoPayload({
+    pathname: '/kdrama',
+    trendingItems: [{ id: 93405, mediaType: 'tv', title: 'Squid Game' }],
+  });
+  const rewrittenKdrama = injectSeoIntoHtml(html, kdramaPayload, [
+    { id: 93405, mediaType: 'tv', title: 'Squid Game' },
+  ]);
+  assert.match(rewrittenKdrama, /rel="canonical" href="https:\/\/cinova\.coderxx\.workers\.dev\/kdrama"/);
+  assert.match(rewrittenKdrama, /"BreadcrumbList"/);
+  assert.match(rewrittenKdrama, /"ItemList"/);
+  assert.match(rewrittenKdrama, /href="\/tv\/93405"/);
+
+  const moviePayload = buildSeoPayload({
+    pathname: '/movie/597',
+    titleData: {
+      id: 597,
+      mediaType: 'movie',
+      title: 'Titanic',
+      release_date: '1997-11-18',
+      overview: 'A timeless romantic epic.',
+      poster_path: '/9xjZS2rlVxm8SFx8kPC3aIGCOYQ.jpg',
+      vote_average: 7.9,
+      vote_count: 25000,
+    },
+  });
+  const rewrittenMovie = injectSeoIntoHtml(html, moviePayload);
+  assert.match(rewrittenMovie, /<title>Titanic \(1997\) — Trailers, Cast &amp; Watch Guide \| CINOVA<\/title>/);
+  assert.match(rewrittenMovie, /rel="canonical" href="https:\/\/cinova\.coderxx\.workers\.dev\/movie\/597"/);
+  assert.match(rewrittenMovie, /"Movie"/);
+  assert.match(rewrittenMovie, /image\.tmdb\.org\/t\/p\/w780\/9xjZS2rlVxm8SFx8kPC3aIGCOYQ\.jpg/);
+
+  const homePayload = buildSeoPayload({ pathname: '/' });
+  assert.ok(homePayload.jsonLdGraph.some((n) => n['@type'] === 'FAQPage'));
+
+  const dynamicXml = buildDynamicSitemapXml([
+    { id: 597, mediaType: 'movie' },
+    { id: 1399, mediaType: 'tv' },
+  ]);
+  assert.match(dynamicXml, /https:\/\/cinova\.coderxx\.workers\.dev\/movie\/597/);
+  assert.match(dynamicXml, /https:\/\/cinova\.coderxx\.workers\.dev\/tv\/1399/);
+});
+
+test('user library storage isolates owners, clears on switch/logout, and login never merges shared history', () => {
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+
+  setStorageOwner('user-a');
+  recordRecentlyWatched({ id: 597, mediaType: 'movie', title: 'Titanic' });
+  assert.equal(getStorageOwner(), 'user-a');
+  assert.equal(getRecentlyWatched().length, 1);
+
+  clearUserLibraryStorage();
+  assert.equal(getStorageOwner(), null);
+  assert.equal(getRecentlyWatched().length, 0);
+  assert.equal(getMyList().length, 0);
+
+  const hookCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'hooks', 'useUserLibrary.js'),
+    'utf8'
+  );
+  assert.match(hookCode, /const login = useCallback[\s\S]*?resetLocalAccountState\(\)/);
+  assert.match(hookCode, /const logout = useCallback[\s\S]*?resetLocalAccountState\(\)/);
+  const loginBlock = hookCode.slice(
+    hookCode.indexOf('const login = useCallback'),
+    hookCode.indexOf('const register = useCallback')
+  );
+  assert.ok(
+    !loginBlock.includes('mergeGuestStateIntoAccount'),
+    'login must not merge prior browser localStorage history into an existing account'
+  );
+});
+
+test('VideoPlayer and TrailerPlayer auto-hide controls cleanly without iframe sandbox', () => {
+  const videoPlayerCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'VideoPlayer.jsx'),
+    'utf8'
+  );
+  assert.match(videoPlayerCode, /lastPointerRef\.current\.x/);
+  assert.match(videoPlayerCode, /onMouseLeave=\{hideControlsNow\}/);
+  assert.match(videoPlayerCode, /onPlaying=\{/);
+  assert.match(videoPlayerCode, /pointerTypeRef\.current === 'touch'/);
+
+  const trailerPlayerCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'TrailerPlayer.jsx'),
+    'utf8'
+  );
+  assert.match(trailerPlayerCode, /embedFsBtnVisible \? 'opacity-100' : 'opacity-0 pointer-events-none'/);
+  assert.ok(!/\bsandbox\b/.test(trailerPlayerCode), 'TrailerPlayer must stay sandbox-free');
+});
+
+test('no private credentials or Skip Intro code appear in client src/ files', () => {
   const srcDir = path.resolve(process.cwd(), 'src');
   const files = [];
   function walk(dir) {
@@ -480,5 +1239,23 @@ test('no private credentials appear in client src/ files', () => {
     const content = fs.readFileSync(file, 'utf8');
     assert.ok(!content.includes('TMDB_ACCESS_TOKEN'), `${file} must not reference TMDB_ACCESS_TOKEN`);
     assert.ok(!content.includes('NEXSTREAM_API_KEY'), `${file} must not reference NEXSTREAM_API_KEY`);
+    assert.ok(!content.includes('AUTH_SECRET'), `${file} must not reference AUTH_SECRET`);
+    assert.ok(!/skip\s*intro/i.test(content), `${file} must not contain Skip Intro`);
   }
+});
+
+test('App closes active modals on navigation, syncs SearchPage ?q= URL, and checks active D1 user on /api/auth/me', () => {
+  const appCode = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.jsx'), 'utf8');
+  assert.match(appCode, /handleSearchPageQueryChange/);
+  assert.match(appCode, /syncPathToActiveTab/);
+  assert.match(appCode, /myListSeedKey/);
+  const navBlock = appCode.slice(
+    appCode.indexOf('const handleNavigate = useCallback'),
+    appCode.indexOf('const handleSearchChange = useCallback')
+  );
+  assert.match(navBlock, /setDetailsTarget\(null\)/);
+  assert.match(navBlock, /setTrailerTarget\(null\)/);
+
+  const apiCode = fs.readFileSync(path.resolve(process.cwd(), 'shared', 'apiHandlers.mjs'), 'utf8');
+  assert.match(apiCode, /SELECT id, auth_identifier, display_name FROM users WHERE id = \?/);
 });

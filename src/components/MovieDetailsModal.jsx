@@ -29,10 +29,13 @@ export default function MovieDetailsModal({
   region = 'US',
   isSaved,
   isLiked,
+  getEpisodeProgress,
+  isEpisodeWatched,
   onToggleSave,
   onToggleLike,
   onPlayTrailer,
   onSelectTitle,
+  onSelectPerson,
   onClose,
 }) {
   const [details, setDetails] = useState(null);
@@ -76,6 +79,8 @@ export default function MovieDetailsModal({
         const regularSeasons = (data.seasons || []).filter((s) => s.season_number > 0);
         if (regularSeasons.length > 0) {
           setSelectedSeason(regularSeasons[0].season_number);
+        } else if (data.seasons?.length > 0) {
+          setSelectedSeason(data.seasons[0].season_number);
         } else {
           setSelectedSeason(1);
         }
@@ -111,7 +116,12 @@ export default function MovieDetailsModal({
   }, [details?.id, details?.mediaType, selectedSeason]);
 
   const regularSeasons = useMemo(
-    () => (details?.seasons || []).filter((s) => s.season_number > 0),
+    () => (details?.seasons || []).filter((s) => s.season_number >= 0),
+    [details]
+  );
+
+  const directors = useMemo(
+    () => (details?.crew || []).filter((c) => c.job === 'Director').slice(0, 4),
     [details]
   );
 
@@ -358,6 +368,26 @@ export default function MovieDetailsModal({
                     </div>
                   )}
 
+                  {directors.length > 0 && (
+                    <div>
+                      <span className="block text-xs font-bold uppercase tracking-wider text-[#808080] mb-1.5">
+                        Director{directors.length > 1 ? 's' : ''}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {directors.map((dir) => (
+                          <button
+                            key={dir.id}
+                            type="button"
+                            onClick={() => onSelectPerson?.(dir)}
+                            className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-[#E50914] text-xs text-white border border-white/10 transition cursor-pointer"
+                          >
+                            {dir.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Lawful Watch Providers */}
                   {regionalProviders &&
                     (regionalProviders.flatrate?.length ||
@@ -426,17 +456,19 @@ export default function MovieDetailsModal({
                     {details.cast.slice(0, 12).map((person) => {
                       const avatar = getImageUrl(person.profile_path, IMAGE_SIZES.profile);
                       return (
-                        <div
+                        <button
                           key={`${person.id}-${person.character}`}
-                          className="shrink-0 w-24 sm:w-28 rounded-lg bg-[#141414] border border-white/10 overflow-hidden"
+                          type="button"
+                          onClick={() => onSelectPerson?.(person)}
+                          className="group/cast text-left shrink-0 w-24 sm:w-28 rounded-lg bg-[#141414] border border-white/10 hover:border-[#E50914]/60 overflow-hidden transition cursor-pointer"
                         >
-                          <div className="aspect-[3/4] bg-[#222222] flex items-center justify-center">
+                          <div className="aspect-[3/4] bg-[#222222] flex items-center justify-center overflow-hidden">
                             {avatar ? (
                               <img
                                 src={avatar}
                                 alt={person.name}
                                 loading="lazy"
-                                className="w-full h-full object-cover"
+                                className="w-full h-full object-cover transition-transform duration-300 group-hover/cast:scale-105"
                               />
                             ) : (
                               <span className="text-sm font-bold text-[#808080]">
@@ -449,7 +481,7 @@ export default function MovieDetailsModal({
                             )}
                           </div>
                           <div className="p-2">
-                            <p className="text-xs font-semibold text-white truncate">
+                            <p className="text-xs font-semibold text-white truncate group-hover/cast:text-[#E50914] transition-colors">
                               {person.name}
                             </p>
                             {person.character && (
@@ -458,7 +490,7 @@ export default function MovieDetailsModal({
                               </p>
                             )}
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -496,12 +528,25 @@ export default function MovieDetailsModal({
                     <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
                       {seasonData.episodes.map((ep) => {
                         const still = getImageUrl(ep.still_path, IMAGE_SIZES.still);
-                        const progress = getPlaybackProgress(details, {
-                          season: selectedSeason,
-                          episode: ep.episode_number,
-                        });
+                        const progress = getEpisodeProgress
+                          ? getEpisodeProgress(details, {
+                              season: selectedSeason,
+                              episode: ep.episode_number,
+                            })
+                          : getPlaybackProgress(details, {
+                              season: selectedSeason,
+                              episode: ep.episode_number,
+                            });
+                        const watched = isEpisodeWatched
+                          ? isEpisodeWatched(details, {
+                              season: selectedSeason,
+                              episode: ep.episode_number,
+                            })
+                          : Boolean(progress?.completed);
                         const progressPct =
-                          progress?.duration > 0
+                          watched
+                            ? 100
+                            : progress?.duration > 0
                             ? Math.min(100, Math.round((progress.currentTime / progress.duration) * 100))
                             : 0;
 
@@ -552,6 +597,12 @@ export default function MovieDetailsModal({
                                   {ep.episode_number}. {ep.name}
                                 </h4>
                                 <div className="flex items-center gap-2 shrink-0">
+                                  {watched && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#46D369]/15 border border-[#46D369]/30 text-[10px] font-bold text-[#46D369]">
+                                      <Check className="w-2.5 h-2.5" />
+                                      Watched
+                                    </span>
+                                  )}
                                   {ep.runtime && (
                                     <span className="text-xs text-[#808080]">
                                       {ep.runtime}m

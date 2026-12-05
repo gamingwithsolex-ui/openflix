@@ -1,0 +1,22 @@
+{
+  "name": "CINOVA",
+  "short_name": "CINOVA",
+  "description": "Discover trending movies, TV series, K-Dramas, anime, official trailers, cast profiles, and personalized watchlists.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#141414",
+  "theme_color": "#080808",
+  "icons": [
+    {
+      "src": "/cinova-logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

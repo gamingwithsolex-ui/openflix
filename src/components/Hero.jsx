@@ -114,6 +114,8 @@ export default function Hero({
           key={backdropUrl}
           src={backdropUrl}
           alt={display.title}
+          fetchPriority="high"
+          decoding="async"
           onLoad={() => setBackdropLoaded(true)}
           onError={() => setBackdropError(true)}
           className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-700 ${

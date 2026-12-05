@@ -262,7 +262,7 @@ export async function getAnimeSeries(options = {}) {
 
 export async function searchMulti(query, page = 1, options = {}) {
   const trimmed = (query || '').trim();
-  if (!trimmed) return { results: [], totalPages: 0, totalResults: 0 };
+  if (!trimmed) return { results: [], people: [], totalPages: 0, totalResults: 0 };
 
   const data = await fetchTmdb(
     'search/multi',
@@ -274,10 +274,204 @@ export async function searchMulti(query, page = 1, options = {}) {
     { ...options, ttlMs: 2 * 60 * 1000 }
   );
 
+  const rawResults = Array.isArray(data?.results) ? data.results : [];
+  const people = rawResults
+    .filter((item) => item && item.media_type === 'person')
+    .map(normalizePersonItem)
+    .filter(Boolean);
+
   return {
     results: normalizeList(data),
+    people,
     totalPages: data?.total_pages || 1,
     totalResults: data?.total_results || 0,
+  };
+}
+
+export function normalizePersonItem(raw) {
+  if (!raw || !raw.id) return null;
+  const knownFor = Array.isArray(raw.known_for)
+    ? raw.known_for
+        .filter((k) => k && k.media_type !== 'person')
+        .map((k) => normalizeMediaItem(k))
+        .filter(Boolean)
+    : [];
+
+  return {
+    id: raw.id,
+    mediaType: 'person',
+    name: raw.name || 'Unknown Person',
+    profilePath: raw.profile_path || null,
+    knownForDepartment: raw.known_for_department || 'Acting',
+    popularity: typeof raw.popularity === 'number' ? raw.popularity : 0,
+    knownFor,
+  };
+}
+
+export async function searchPeople(query, page = 1, options = {}) {
+  const trimmed = (query || '').trim();
+  if (!trimmed) return [];
+  const data = await fetchTmdb(
+    'search/person',
+    { query: trimmed, page, include_adult: false },
+    { ...options, ttlMs: 2 * 60 * 1000 }
+  );
+  return (Array.isArray(data?.results) ? data.results : [])
+    .map(normalizePersonItem)
+    .filter(Boolean);
+}
+
+export async function searchMoviesOnly(query, page = 1, options = {}) {
+  const trimmed = (query || '').trim();
+  if (!trimmed) return [];
+  const data = await fetchTmdb(
+    'search/movie',
+    { query: trimmed, page, include_adult: false },
+    { ...options, ttlMs: 2 * 60 * 1000 }
+  );
+  return normalizeList(data, 'movie');
+}
+
+export async function searchTvOnly(query, page = 1, options = {}) {
+  const trimmed = (query || '').trim();
+  if (!trimmed) return [];
+  const data = await fetchTmdb(
+    'search/tv',
+    { query: trimmed, page, include_adult: false },
+    { ...options, ttlMs: 2 * 60 * 1000 }
+  );
+  return normalizeList(data, 'tv');
+}
+
+export function matchGenresFromQuery(query, genreCollections = { movie: [], tv: [] }) {
+  const q = normalizeSearchText(query);
+  if (!q || q.length < 2) return [];
+  const byId = new Map();
+  const add = (g, mediaType) => {
+    if (!g?.id || !g?.name) return;
+    const normName = normalizeSearchText(g.name);
+    const isSubstring = normName.includes(q) || q.includes(normName);
+    const sim = scoreTitleSimilarity(q, g.name);
+    if (!isSubstring && sim < 0.78) {
+      return;
+    }
+    const score = normName === q ? 2 : isSubstring ? 1.5 + q.length / normName.length : sim;
+    const existing = byId.get(g.id);
+    if (existing) {
+      if (!existing.mediaTypes.includes(mediaType)) existing.mediaTypes.push(mediaType);
+      if (score > existing._score) existing._score = score;
+    } else {
+      byId.set(g.id, { id: g.id, name: g.name, mediaTypes: [mediaType], _score: score });
+    }
+  };
+  for (const g of genreCollections.movie || []) add(g, 'movie');
+  for (const g of genreCollections.tv || []) add(g, 'tv');
+  return Array.from(byId.values())
+    .sort((a, b) => b._score - a._score)
+    .map(({ _score, ...rest }) => rest);
+}
+
+export async function discoverByGenre(genre, options = {}) {
+  if (!genre?.id) return [];
+  const types = genre.mediaTypes?.length ? genre.mediaTypes : ['movie', 'tv'];
+  const calls = types.map((t) =>
+    discoverTitles(t, { with_genres: String(genre.id) }, options).catch(() => [])
+  );
+  const lists = await Promise.all(calls);
+  const seen = new Set();
+  const merged = [];
+  for (const list of lists) {
+    for (const item of list) {
+      const k = `${item.mediaType}-${item.id}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(item);
+      }
+    }
+  }
+  return merged.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+}
+
+export async function searchSmart(query, { genres = { movie: [], tv: [] }, filter = 'all', signal } = {}) {
+  const trimmed = (query || '').trim();
+  if (!trimmed) {
+    return { results: [], people: [], matchedGenres: [], totalResults: 0 };
+  }
+
+  const matchedGenres = matchGenresFromQuery(trimmed, genres);
+
+  if (filter === 'person') {
+    const people = await searchPeople(trimmed, 1, { signal });
+    return { results: [], people, matchedGenres, totalResults: people.length };
+  }
+  if (filter === 'movie') {
+    const results = await searchMoviesOnly(trimmed, 1, { signal });
+    return { results, people: [], matchedGenres, totalResults: results.length };
+  }
+  if (filter === 'tv') {
+    const results = await searchTvOnly(trimmed, 1, { signal });
+    return { results, people: [], matchedGenres, totalResults: results.length };
+  }
+
+  const multi = await searchMulti(trimmed, 1, { signal });
+  return {
+    results: multi.results,
+    people: multi.people,
+    matchedGenres,
+    totalResults: multi.totalResults,
+  };
+}
+
+export async function getPersonDetails(personId, options = {}) {
+  if (!personId) return null;
+  const data = await fetchTmdb(
+    `person/${personId}`,
+    { append_to_response: 'combined_credits' },
+    { ...options, ttlMs: 10 * 60 * 1000 }
+  );
+
+  const dedupeCredits = (arr) => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of Array.isArray(arr) ? arr : []) {
+      if (!raw || raw.media_type === 'person') continue;
+      const item = normalizeMediaItem(raw);
+      if (!item) continue;
+      const k = `${item.mediaType}-${item.id}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({
+        ...item,
+        character: raw.character || '',
+        job: raw.job || '',
+        department: raw.department || '',
+      });
+    }
+    return out.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+  };
+
+  const actingCredits = dedupeCredits(data?.combined_credits?.cast);
+  const directingCredits = dedupeCredits(
+    (data?.combined_credits?.crew || []).filter(
+      (c) => c.job === 'Director' || c.department === 'Directing'
+    )
+  );
+  const otherCrewCredits = dedupeCredits(
+    (data?.combined_credits?.crew || []).filter((c) => c.job !== 'Director')
+  );
+
+  return {
+    id: data?.id,
+    name: data?.name || 'Unknown Person',
+    biography: data?.biography || '',
+    birthday: data?.birthday || '',
+    deathday: data?.deathday || '',
+    placeOfBirth: data?.place_of_birth || '',
+    profilePath: data?.profile_path || null,
+    knownForDepartment: data?.known_for_department || 'Acting',
+    actingCredits,
+    directingCredits,
+    otherCrewCredits,
   };
 }
 

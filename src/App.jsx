@@ -1,15 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import TopTenRow from './components/TopTenRow';
 import MovieRow from './components/MovieRow';
-import MovieDetailsModal from './components/MovieDetailsModal';
-import TrailerPlayer from './components/TrailerPlayer';
-import SearchPage from './components/SearchPage';
-import MyListPage from './components/MyListPage';
+import ContinueWatchingRow from './components/ContinueWatchingRow';
+import RecentlyWatchedRow from './components/RecentlyWatchedRow';
 import Footer from './components/Footer';
 import ErrorState from './components/ErrorState';
+import { GridSkeleton } from './components/LoadingSkeleton';
 import { useUserLibrary } from './hooks/useUserLibrary';
+
+const MovieDetailsModal = lazy(() => import('./components/MovieDetailsModal'));
+const PersonDetailsModal = lazy(() => import('./components/PersonDetailsModal'));
+const TrailerPlayer = lazy(() => import('./components/TrailerPlayer'));
+const SearchPage = lazy(() => import('./components/SearchPage'));
+const MyListPage = lazy(() => import('./components/MyListPage'));
+const HistoryPage = lazy(() => import('./components/HistoryPage'));
+const AuthModal = lazy(() => import('./components/AuthModal'));
 import {
   discoverTitles,
   getAnimeSeries,
@@ -30,6 +38,13 @@ import {
   getReadNotifications,
   markNotificationsRead,
 } from './services/storageService';
+import {
+  applySeoMetadata,
+  getPathForTab,
+  getPathForTitle,
+  getSeoMetaForRoute,
+  parseInitialLocation,
+} from './utils/seo';
 
 const CATALOG_KEYS = [
   'trendingAll',
@@ -69,28 +84,49 @@ function createInitialState() {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('home');
+  const [activeTab, setActiveTab] = useState(() => parseInitialLocation().tab);
   const [previousTab, setPreviousTab] = useState('home');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => parseInitialLocation().query);
   const [genreMap, setGenreMap] = useState({});
+  const [genreLists, setGenreLists] = useState({ movie: [], tv: [] });
   const [catalog, setCatalog] = useState(createInitialState);
   const [recommended, setRecommended] = useState({ items: [], loading: true, error: null });
 
-  const [detailsTarget, setDetailsTarget] = useState(null);
+  const [detailsTarget, setDetailsTarget] = useState(() => {
+    const initial = parseInitialLocation();
+    return initial.titleRoute
+      ? { mediaType: initial.titleRoute.mediaType, id: initial.titleRoute.id }
+      : null;
+  });
+  const [personTarget, setPersonTarget] = useState(null);
   const [trailerTarget, setTrailerTarget] = useState(null);
+  const [authOpen, setAuthOpen] = useState(false);
   const [readNotifIds, setReadNotifIds] = useState(() => getReadNotifications());
   const requestedExtraKeysRef = useRef(new Set());
 
   const {
+    user,
+    syncStatus,
+    login,
+    register,
+    logout,
     myList,
     likedIds,
     preferences,
+    continueWatching,
+    recentlyWatched,
     isSaved,
     isLiked,
+    getEpisodeProgress,
+    isEpisodeWatched,
     toggleSave,
     removeSaved,
     toggleLike,
     updatePreferences,
+    saveProgress,
+    dismissContinue,
+    recordWatchStart,
+    removeHistoryItem,
   } = useUserLibrary();
 
   const loadSection = useCallback((key, fetcher, signal) => {
@@ -205,7 +241,10 @@ export default function App() {
     const controller = new AbortController();
 
     getGenreMaps({ signal: controller.signal })
-      .then(({ byId }) => setGenreMap(byId))
+      .then(({ byId, movie, tv }) => {
+        setGenreMap(byId);
+        setGenreLists({ movie: movie || [], tv: tv || [] });
+      })
       .catch(() => {});
 
     for (const key of CATALOG_KEYS) {
@@ -241,6 +280,15 @@ export default function App() {
     };
   }, [activeTab, loadSection, sectionFetchers]);
 
+  const myListSeedKey = useMemo(
+    () =>
+      myList
+        .slice(0, 5)
+        .map((item) => `${item.mediaType}-${item.id}`)
+        .join(','),
+    [myList]
+  );
+
   // Personalized recommendations updated from My List
   useEffect(() => {
     const controller = new AbortController();
@@ -259,17 +307,73 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [myList.length, likedIds.length]);
+  }, [myListSeedKey, likedIds.length]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseInitialLocation();
+      setActiveTab(next.tab);
+      setSearchQuery(next.query);
+      setTrailerTarget(null);
+      setPersonTarget(null);
+      setDetailsTarget(
+        next.titleRoute ? { mediaType: next.titleRoute.mediaType, id: next.titleRoute.id } : null
+      );
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const syncPathToActiveTab = useCallback(
+    (tab = activeTab, query = activeTab === 'search' ? searchQuery : '') => {
+      const backPath = getPathForTab(tab, tab === 'search' ? query : '');
+      if (`${window.location.pathname}${window.location.search}` !== backPath) {
+        window.history.pushState(null, '', backPath);
+      }
+    },
+    [activeTab, searchQuery]
+  );
+
+  const openTitleDetails = useCallback((item) => {
+    setDetailsTarget(item);
+    if (item?.id) {
+      const nextPath = getPathForTitle(item.mediaType, item.id);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState(null, '', nextPath);
+      }
+    }
+  }, []);
+
+  const closeTitleDetails = useCallback(() => {
+    setDetailsTarget(null);
+    syncPathToActiveTab();
+  }, [syncPathToActiveTab]);
+
+  useEffect(() => {
+    const meta = getSeoMetaForRoute(activeTab, {
+      searchQuery,
+      titleTarget: detailsTarget || trailerTarget,
+    });
+    applySeoMetadata(meta);
+  }, [activeTab, searchQuery, detailsTarget, trailerTarget]);
 
   const handleNavigate = useCallback(
     (tab) => {
+      setDetailsTarget(null);
+      setPersonTarget(null);
+      setTrailerTarget(null);
+      setAuthOpen(false);
       if (tab !== 'search') {
         setPreviousTab(tab);
       }
       setActiveTab(tab);
+      const nextPath = getPathForTab(tab, tab === 'search' ? searchQuery : '');
+      if (`${window.location.pathname}${window.location.search}` !== nextPath) {
+        window.history.pushState(null, '', nextPath);
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    []
+    [searchQuery]
   );
 
   const handleSearchChange = useCallback(
@@ -280,19 +384,31 @@ export default function App() {
           setPreviousTab(activeTab);
           setActiveTab('search');
         }
+        window.history.replaceState(null, '', getPathForTab('search', value));
       } else if (activeTab === 'search') {
-        setActiveTab(previousTab || 'home');
+        const fallbackTab = previousTab || 'home';
+        setActiveTab(fallbackTab);
+        window.history.replaceState(null, '', getPathForTab(fallbackTab));
       }
     },
     [activeTab, previousTab]
   );
 
+  const handleSearchPageQueryChange = useCallback((value) => {
+    setSearchQuery(value);
+    window.history.replaceState(null, '', getPathForTab('search', value));
+  }, []);
+
   const handleSearchSubmit = useCallback(() => {
+    setDetailsTarget(null);
+    setPersonTarget(null);
+    setTrailerTarget(null);
     if (activeTab !== 'search') {
       setPreviousTab(activeTab);
       setActiveTab('search');
+      window.history.pushState(null, '', getPathForTab('search', searchQuery));
     }
-  }, [activeTab]);
+  }, [activeTab, searchQuery]);
 
   const notifications = useMemo(() => {
     const combined = [
@@ -344,7 +460,10 @@ export default function App() {
   const retryAll = () => {
     if (Object.keys(genreMap).length === 0) {
       getGenreMaps()
-        .then(({ byId }) => setGenreMap(byId))
+        .then(({ byId, movie, tv }) => {
+          setGenreMap(byId);
+          setGenreLists({ movie: movie || [], tv: tv || [] });
+        })
         .catch(() => {});
     }
     for (const key of CATALOG_KEYS) {
@@ -362,7 +481,7 @@ export default function App() {
     onPlayTrailer: setTrailerTarget,
     onToggleSave: toggleSave,
     onToggleLike: toggleLike,
-    onOpenDetails: setDetailsTarget,
+    onOpenDetails: openTitleDetails,
   };
 
   const renderRow = (key, title, subtitle) => (
@@ -424,29 +543,75 @@ export default function App() {
         onSearchChange={handleSearchChange}
         onSearchSubmit={handleSearchSubmit}
         myListCount={myList.length}
+        recentlyWatchedCount={recentlyWatched.length}
         notifications={notifications}
         unreadCount={unreadCount}
         onMarkNotificationsRead={handleMarkNotificationsRead}
-        onSelectTitle={setDetailsTarget}
+        onSelectTitle={openTitleDetails}
         preferences={preferences}
         onUpdatePreferences={updatePreferences}
+        user={user}
+        syncStatus={syncStatus}
+        onOpenAuth={() => setAuthOpen(true)}
+        onLogout={logout}
       />
 
       {activeTab === 'search' ? (
-        <SearchPage
-          query={searchQuery}
-          onQueryChange={setSearchQuery}
-          trendingSuggestions={catalog.trendingAll.items}
-          catalogPool={catalogPool}
-          {...sharedCardProps}
-        />
+        <Suspense
+          fallback={
+            <main className="min-h-screen pt-24 pb-16 max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14">
+              <GridSkeleton />
+            </main>
+          }
+        >
+          <SearchPage
+            query={searchQuery}
+            onQueryChange={handleSearchPageQueryChange}
+            trendingSuggestions={catalog.trendingAll.items}
+            catalogPool={catalogPool}
+            genres={genreLists}
+            onOpenPerson={setPersonTarget}
+            {...sharedCardProps}
+          />
+        </Suspense>
       ) : activeTab === 'mylist' ? (
-        <MyListPage
-          items={myList}
-          onRemoveSaved={removeSaved}
-          onExploreHome={() => handleNavigate('home')}
-          {...sharedCardProps}
-        />
+        <Suspense
+          fallback={
+            <main className="min-h-screen pt-24 pb-16 max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14">
+              <GridSkeleton />
+            </main>
+          }
+        >
+          <MyListPage
+            items={myList}
+            user={user}
+            onRemoveSaved={removeSaved}
+            onExploreHome={() => handleNavigate('home')}
+            {...sharedCardProps}
+          />
+        </Suspense>
+      ) : activeTab === 'history' ? (
+        <Suspense
+          fallback={
+            <main className="min-h-screen pt-24 pb-16 max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14">
+              <GridSkeleton />
+            </main>
+          }
+        >
+          <HistoryPage
+            user={user}
+            localItems={recentlyWatched}
+            onPlay={(entry) =>
+              setTrailerTarget({
+                ...entry,
+                preferredMode: 'stream',
+              })
+            }
+            onOpenDetails={openTitleDetails}
+            onRemove={removeHistoryItem}
+            onExploreHome={() => handleNavigate('home')}
+          />
+        </Suspense>
       ) : (
         <main className="flex-1">
           {allMajorFailed ? (
@@ -470,12 +635,24 @@ export default function App() {
                 isSaved={isSaved}
                 onToggleSave={toggleSave}
                 onPlayTrailer={setTrailerTarget}
-                onOpenDetails={setDetailsTarget}
+                onOpenDetails={openTitleDetails}
               />
 
               <div className="-mt-6 sm:-mt-10 relative z-20 space-y-1 sm:space-y-2 pb-6">
                 {activeTab === 'home' && (
                   <>
+                    <ContinueWatchingRow
+                      items={continueWatching}
+                      onResume={(entry) =>
+                        setTrailerTarget({
+                          ...entry,
+                          resumeAt: entry.currentTime,
+                          preferredMode: 'stream',
+                        })
+                      }
+                      onRemove={dismissContinue}
+                      onOpenDetails={openTitleDetails}
+                    />
                     {myList.length > 0 && (
                       <MovieRow
                         title="My List"
@@ -484,11 +661,23 @@ export default function App() {
                         {...sharedCardProps}
                       />
                     )}
+                    <RecentlyWatchedRow
+                      items={recentlyWatched}
+                      onPlay={(entry) =>
+                        setTrailerTarget({
+                          ...entry,
+                          preferredMode: 'stream',
+                        })
+                      }
+                      onOpenDetails={openTitleDetails}
+                      onRemove={removeHistoryItem}
+                      onViewAll={() => handleNavigate('history')}
+                    />
                     <TopTenRow
                       title="Top 10 Trending Today"
                       items={catalog.trendingAll.items}
                       loading={catalog.trendingAll.loading}
-                      onOpenDetails={setDetailsTarget}
+                      onOpenDetails={openTitleDetails}
                     />
                     {renderRow('trendingAll', 'Trending Today', 'Movies & Series')}
                     {renderRow('popularMovies', 'Popular Movies')}
@@ -565,7 +754,7 @@ export default function App() {
                       title="Top 10 Trending Today"
                       items={catalog.trendingAll.items}
                       loading={catalog.trendingAll.loading}
-                      onOpenDetails={setDetailsTarget}
+                      onOpenDetails={openTitleDetails}
                     />
                     {renderRow('trendingMovies', 'Trending Movies Today')}
                     {renderRow('trendingTv', 'Trending TV Shows Today')}
@@ -578,32 +767,80 @@ export default function App() {
         </main>
       )}
 
-      <Footer />
+      <Footer onNavigate={handleNavigate} />
 
-      {detailsTarget && (
-        <MovieDetailsModal
-          target={detailsTarget}
-          region={preferences?.region || 'US'}
-          isSaved={isSaved}
-          isLiked={isLiked}
-          onToggleSave={toggleSave}
-          onToggleLike={toggleLike}
-          onPlayTrailer={(item) => {
-            setDetailsTarget(null);
-            setTrailerTarget(item);
-          }}
-          onSelectTitle={(nextItem) => setDetailsTarget(nextItem)}
-          onClose={() => setDetailsTarget(null)}
-        />
-      )}
+      <Suspense
+        fallback={
+          detailsTarget || personTarget || trailerTarget || authOpen ? (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]"
+              aria-busy="true"
+              aria-label="Loading"
+            >
+              <Loader2 className="w-8 h-8 text-[#E50914] animate-spin" />
+            </div>
+          ) : null
+        }
+      >
+        {detailsTarget && (
+          <MovieDetailsModal
+            target={detailsTarget}
+            region={preferences?.region || 'US'}
+            isSaved={isSaved}
+            isLiked={isLiked}
+            getEpisodeProgress={getEpisodeProgress}
+            isEpisodeWatched={isEpisodeWatched}
+            onToggleSave={toggleSave}
+            onToggleLike={toggleLike}
+            onPlayTrailer={(item) => {
+              setDetailsTarget(null);
+              setTrailerTarget(item);
+            }}
+            onSelectTitle={(nextItem) => openTitleDetails(nextItem)}
+            onSelectPerson={(person) => {
+              setDetailsTarget(null);
+              setPersonTarget(person);
+            }}
+            onClose={closeTitleDetails}
+          />
+        )}
 
-      {trailerTarget && (
-        <TrailerPlayer
-          target={trailerTarget}
-          region={preferences?.region || 'US'}
-          onClose={() => setTrailerTarget(null)}
-        />
-      )}
+        {personTarget && (
+          <PersonDetailsModal
+            person={personTarget}
+            onSelectTitle={(nextItem) => openTitleDetails(nextItem)}
+            onClose={() => {
+              setPersonTarget(null);
+              if (!detailsTarget) syncPathToActiveTab();
+            }}
+          />
+        )}
+
+        {trailerTarget && (
+          <TrailerPlayer
+            target={trailerTarget}
+            region={preferences?.region || 'US'}
+            preferences={preferences}
+            getEpisodeProgress={getEpisodeProgress}
+            isEpisodeWatched={isEpisodeWatched}
+            onSaveProgress={saveProgress}
+            onRecordWatchStart={recordWatchStart}
+            onUpdatePreferences={updatePreferences}
+            onClose={() => {
+              setTrailerTarget(null);
+              if (!detailsTarget) syncPathToActiveTab();
+            }}
+          />
+        )}
+
+        {authOpen && (
+          <AuthModal
+            onLogin={login}
+            onRegister={register}
+            onClose={() => setAuthOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

@@ -1,0 +1,41 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cinova",
+  "main": "./worker/index.mjs",
+  "compatibility_date": "2026-12-03",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/*",
+      "!/assets/*",
+      "!/cinova-logo.png",
+      "!/favicon.svg",
+      "!/robots.txt",
+      "!/site.webmanifest",
+      "!/llms.txt",
+      "!/google5335e4460155bbfc.html"
+    ]
+  },
+  "vars": {
+    "ENVIRONMENT": "production"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cinova-db",
+      "database_id": "c0b6c3de-3538-4ee7-8ed2-a061a3ea17cb",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "TMDB_CACHE",
+      "id": "77baacd7145c4215951e57051513ba9d"
+    }
+  ]
+}

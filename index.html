@@ -6,19 +6,104 @@
     <meta name="theme-color" content="#080808" />
     <meta
       name="description"
-      content="CINOVA — Premium movie and TV discovery platform with official trailers, cast, watch providers, and curated collections."
+      content="Explore trending movies, TV shows, K-Dramas, and anime on CINOVA with official trailers, cast bios, watchlists, and smart search."
     />
+    <meta
+      name="keywords"
+      content="CINOVA, movies, TV series, K-Drama, anime, official trailers, cast, streaming discovery, watchlist"
+    />
+    <meta
+      name="robots"
+      content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+    />
+    <link rel="canonical" href="https://cinova.coderxx.workers.dev/" />
+    <link rel="manifest" href="/site.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/cinova-logo.png" />
+
+    <!-- Open Graph / Social -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CINOVA" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="CINOVA — Stream Movies, TV Series, K-Drama & Anime" />
+    <meta
+      property="og:description"
+      content="Explore trending movies, TV shows, K-Dramas, and anime on CINOVA with official trailers, cast bios, watchlists, and smart search."
+    />
+    <meta property="og:url" content="https://cinova.coderxx.workers.dev/" />
+    <meta property="og:image" content="https://cinova.coderxx.workers.dev/cinova-logo.png" />
+    <meta property="og:image:alt" content="CINOVA logo" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="CINOVA — Stream Movies, TV Series, K-Drama & Anime" />
+    <meta
+      name="twitter:description"
+      content="Explore trending movies, TV shows, K-Dramas, and anime on CINOVA with official trailers, cast bios, watchlists, and smart search."
+    />
+    <meta name="twitter:image" content="https://cinova.coderxx.workers.dev/cinova-logo.png" />
+
+    <!-- Performance Preconnect -->
+    <link rel="preconnect" href="https://image.tmdb.org" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
-    <title>CINOVA — Stream Discovery & Official Trailers</title>
+    <title>CINOVA — Stream Movies, TV Series, K-Drama & Anime</title>
+
+    <!-- Structured Data (Schema.org JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://cinova.coderxx.workers.dev/#organization",
+            "name": "CINOVA",
+            "url": "https://cinova.coderxx.workers.dev/",
+            "logo": "https://cinova.coderxx.workers.dev/cinova-logo.png"
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://cinova.coderxx.workers.dev/#website",
+            "name": "CINOVA",
+            "url": "https://cinova.coderxx.workers.dev/",
+            "publisher": {
+              "@id": "https://cinova.coderxx.workers.dev/#organization"
+            },
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://cinova.coderxx.workers.dev/search?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "name": "CINOVA",
+            "url": "https://cinova.coderxx.workers.dev/",
+            "applicationCategory": "EntertainmentApplication",
+            "operatingSystem": "Any",
+            "description": "Discover trending movies, TV series, K-Dramas, and anime with official trailers, cast details, watchlists, and playback tracking.",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-[#141414] text-white antialiased selection:bg-[#E50914] selection:text-white">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:720px;margin:48px auto;padding:24px;color:#fff;font-family:sans-serif">
+        <h1>CINOVA — Movies, TV Series, K-Drama &amp; Anime Discovery</h1>
+        <p>Explore trending films, popular television series, Korean dramas, anime, official trailers, cast filmographies, and personal watchlists on CINOVA.</p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

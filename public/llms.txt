@@ -1,0 +1,17 @@
+# CINOVA (cinova.coderxx.workers.dev)
+
+> CINOVA is a web-based movie, TV series, Korean drama (K-Drama), and anime discovery platform powered by TMDB metadata and Cloudflare Workers. It is a browser-first web application (not affiliated with third-party mobile APK or store-only tracker apps sharing a similar name).
+
+## Core Discovery Pages
+- [Home](https://cinova.coderxx.workers.dev/): Featured hero spotlight, Weekly Top 10, Continue Watching, Recently Watched, and curated genre rows.
+- [Movies](https://cinova.coderxx.workers.dev/movies): Now playing, trending, top-rated, upcoming, action, sci-fi, and thriller movies.
+- [TV Shows](https://cinova.coderxx.workers.dev/tv): Popular and top-rated TV series with Season & Episode Navigator and Next Episode progression.
+- [K-Drama](https://cinova.coderxx.workers.dev/kdrama): Trending Korean dramas, romance, thrillers, and Korean cinema.
+- [Anime](https://cinova.coderxx.workers.dev/anime): Trending and top-rated Japanese anime series and animated movies.
+- [Trending](https://cinova.coderxx.workers.dev/trending): Weekly Top 10 trending films and TV shows worldwide.
+- [Smart Search](https://cinova.coderxx.workers.dev/search): Search across movies, TV series, actors, directors, and genres with typo-tolerant closest matching.
+
+## Platform Capabilities
+- Watchlist, Continue Watching, and Recently Watched history with account sync stored on Cloudflare D1.
+- Official YouTube trailers, regional watch providers, cast filmography explorer, and direct title links (`/movie/{tmdbId}` and `/tv/{tmdbId}`).
+- Full mobile-responsive layout with landscape fullscreen playback support and zero subscription cost.

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowUpRight, X } from 'lucide-react';
+import { FAQ_ITEMS, TAB_TO_PATH } from '../../shared/seoMetadata.mjs';
 import { CinovaWordmark } from './Navbar';
 
 const INFO_CONTENT = {
@@ -25,8 +26,18 @@ const INFO_CONTENT = {
   },
 };
 
-export default function Footer() {
+export default function Footer({ onNavigate } = {}) {
   const [activeDoc, setActiveDoc] = useState(null);
+
+  const browseLinks = [
+    { id: 'home', label: 'Home' },
+    { id: 'movies', label: 'Movies' },
+    { id: 'tv', label: 'TV Shows' },
+    { id: 'kdrama', label: 'K-Drama' },
+    { id: 'anime', label: 'Anime' },
+    { id: 'trending', label: 'Trending' },
+    { id: 'search', label: 'Search' },
+  ];
 
   const links = [
     { id: 'about', label: 'About CINOVA' },
@@ -40,6 +51,55 @@ export default function Footer() {
     <>
       <footer className="border-t border-white/10 bg-[#080808] mt-12">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14 py-10 sm:py-12">
+          <section
+            aria-label="About CINOVA and Frequently Asked Questions"
+            className="mb-8 pb-8 border-b border-white/10"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-white">
+                  Explore Movies, TV Series, K-Drama &amp; Anime on CINOVA
+                </h2>
+                <p className="text-xs text-[#B3B3B3] mt-1 max-w-2xl">
+                  Discover trending titles, watch official trailers, explore cast filmographies, and sync your personal Watchlist and Continue Watching progress across devices.
+                </p>
+              </div>
+              <nav className="flex flex-wrap items-center gap-3" aria-label="Browse discovery sections">
+                {browseLinks.map((section) => (
+                  <a
+                    key={section.id}
+                    href={TAB_TO_PATH[section.id] || '/'}
+                    onClick={(e) => {
+                      if (onNavigate) {
+                        e.preventDefault();
+                        onNavigate(section.id);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-xs text-[#E5E5E5] hover:text-white transition"
+                  >
+                    {section.label}
+                  </a>
+                ))}
+              </nav>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {FAQ_ITEMS.map((item) => (
+                <div
+                  key={item.question}
+                  className="rounded-xl bg-[#101010] border border-white/10 p-4"
+                >
+                  <h3 className="text-xs sm:text-sm font-semibold text-white">
+                    {item.question}
+                  </h3>
+                  <p className="text-xs text-[#B3B3B3] leading-relaxed mt-1.5">
+                    {item.answer}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
             <div className="space-y-2 max-w-md">
               <CinovaWordmark />

@@ -21,6 +21,12 @@ import {
   getPlaybackProgress,
   savePlaybackProgress,
 } from '../services/storageService';
+import {
+  enterLandscapeFullscreen,
+  getFullscreenElement,
+  lockLandscapeOrientation,
+  unlockOrientation,
+} from '../utils/mobileFullscreen';
 
 function isHlsSource(source) {
   if (!source) return false;
@@ -48,16 +54,24 @@ export default function VideoPlayer({
   sources = [],
   subtitles = [],
   posterUrl = null,
+  initialPosition = 0,
   hasNextEpisode = false,
   nextEpisodeLabel = '',
   onNextEpisode,
+  onSaveProgress,
+  onWatchStart,
+  onPlaybackEnded,
+  onProviderError,
   onFallbackToTrailer,
 }) {
   const containerRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const lastSavedRef = useRef(0);
+  const watchRecordedRef = useRef(false);
   const hideTimerRef = useRef(null);
+  const lastPointerRef = useRef({ x: -1, y: -1 });
+  const pointerTypeRef = useRef('mouse');
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedSubtitle, setSelectedSubtitle] = useState(
@@ -98,6 +112,8 @@ export default function VideoPlayer({
     setDuration(0);
     setBufferedPct(0);
     setIsEnded(false);
+    watchRecordedRef.current = false;
+    lastSavedRef.current = 0;
   }, [target?.id, target?.season, target?.episode, sources, subtitles]);
 
   const activeSource = sources[selectedIndex] || sources[0] || null;
@@ -108,9 +124,27 @@ export default function VideoPlayer({
     if (isPlaying) {
       hideTimerRef.current = setTimeout(() => {
         setControlsVisible(false);
-      }, 2800);
+      }, 2600);
     }
   }, [isPlaying]);
+
+  const hideControlsNow = useCallback(() => {
+    clearTimeout(hideTimerRef.current);
+    if (isPlaying) {
+      setControlsVisible(false);
+    }
+  }, [isPlaying]);
+
+  const handlePointerMove = useCallback(
+    (e) => {
+      if (e.clientX === lastPointerRef.current.x && e.clientY === lastPointerRef.current.y) {
+        return;
+      }
+      lastPointerRef.current = { x: e.clientX, y: e.clientY };
+      scheduleHideControls();
+    },
+    [scheduleHideControls]
+  );
 
   useEffect(() => {
     scheduleHideControls();
@@ -182,16 +216,20 @@ export default function VideoPlayer({
         hls.on(Hls.Events.ERROR, (_evt, data) => {
           if (!data?.fatal) return;
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            setErrorMsg('Network error while loading the HLS stream.');
+            const msg = 'Network error while loading the HLS stream.';
+            setErrorMsg(msg);
             setLoading(false);
+            onProviderError?.(msg);
           } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
             recoveredMedia = true;
             hls.recoverMediaError();
           } else {
+            const msg = 'Unable to play this HLS stream.';
             setLoading(false);
-            setErrorMsg('Unable to play this HLS stream.');
+            setErrorMsg(msg);
             hls.destroy();
             hlsRef.current = null;
+            onProviderError?.(msg);
           }
         });
 
@@ -261,15 +299,19 @@ export default function VideoPlayer({
     video.playbackRate = playbackRate;
   }, [playbackRate]);
 
-  // Track fullscreen changes
+  // Track fullscreen changes and enforce mobile landscape orientation
   useEffect(() => {
     const video = videoRef.current;
     const onFsChange = () => {
-      setIsFullscreen(Boolean(
-        document.fullscreenElement ||
-        document.webkitFullscreenElement ||
-        video?.webkitDisplayingFullscreen
-      ));
+      const active = Boolean(
+        getFullscreenElement(document) || video?.webkitDisplayingFullscreen
+      );
+      setIsFullscreen(active);
+      if (active) {
+        lockLandscapeOrientation();
+      } else {
+        unlockOrientation();
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
     document.addEventListener('webkitfullscreenchange', onFsChange);
@@ -280,33 +322,53 @@ export default function VideoPlayer({
       document.removeEventListener('webkitfullscreenchange', onFsChange);
       video?.removeEventListener('webkitbeginfullscreen', onFsChange);
       video?.removeEventListener('webkitendfullscreen', onFsChange);
+      unlockOrientation();
     };
   }, []);
 
   const persistProgress = useCallback(
-    (force = false) => {
+    (force = false, explicitCompleted = false) => {
       const video = videoRef.current;
       if (!video || !target?.id || !Number.isFinite(video.currentTime)) return;
       const now = Date.now();
-      if (!force && now - lastSavedRef.current < 3000) return;
+      if (!force && !explicitCompleted && now - lastSavedRef.current < 20000) return;
       lastSavedRef.current = now;
 
       const totalDuration = Number.isFinite(video.duration) ? video.duration : 0;
-      if (totalDuration > 0 && video.currentTime / totalDuration >= 0.95) {
-        clearPlaybackProgress(target, episodeContext);
-      } else if (video.currentTime >= 5) {
-        savePlaybackProgress(
-          target,
-          { currentTime: video.currentTime, duration: totalDuration },
-          episodeContext
-        );
+      const completed =
+        explicitCompleted || (totalDuration > 60 && video.currentTime / totalDuration >= 0.92);
+
+      if (completed || video.currentTime >= 5) {
+        if (onSaveProgress) {
+          onSaveProgress(
+            { currentTime: video.currentTime, duration: totalDuration, completed },
+            force || completed
+          );
+        } else if (completed) {
+          clearPlaybackProgress(target, episodeContext);
+        } else {
+          savePlaybackProgress(
+            target,
+            { currentTime: video.currentTime, duration: totalDuration, completed: false },
+            episodeContext
+          );
+        }
       }
     },
-    [target, episodeContext]
+    [target, episodeContext, onSaveProgress]
   );
 
   useEffect(() => {
-    return () => persistProgress(true);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        persistProgress(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      persistProgress(true);
+    };
   }, [persistProgress]);
 
   const togglePlay = useCallback(async () => {
@@ -346,22 +408,7 @@ export default function VideoPlayer({
     const el = containerRef.current;
     const video = videoRef.current;
     if (!el) return;
-    try {
-      if (document.fullscreenElement || document.webkitFullscreenElement) {
-        if (document.exitFullscreen) await document.exitFullscreen();
-        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-        return;
-      }
-      if (el.requestFullscreen) {
-        await el.requestFullscreen();
-      } else if (el.webkitRequestFullscreen) {
-        el.webkitRequestFullscreen();
-      } else if (video?.webkitEnterFullscreen) {
-        video.webkitEnterFullscreen();
-      }
-    } catch {
-      // Browser or iframe policy may reject fullscreen; native player controls remain available.
-    }
+    await enterLandscapeFullscreen(el, { fallbackVideo: video });
   }, []);
 
   const handleLoadedMetadata = () => {
@@ -386,14 +433,19 @@ export default function VideoPlayer({
     }
 
     const saved = getPlaybackProgress(target, episodeContext);
+    const resumeTime =
+      initialPosition > 5
+        ? initialPosition
+        : saved && !saved.completed && saved.currentTime > 5
+        ? saved.currentTime
+        : 0;
     if (
-      saved &&
-      saved.currentTime > 5 &&
-      (!Number.isFinite(video.duration) || saved.currentTime < video.duration * 0.95)
+      resumeTime > 5 &&
+      (!Number.isFinite(video.duration) || resumeTime < video.duration * 0.92)
     ) {
-      video.currentTime = saved.currentTime;
-      setCurrentTime(saved.currentTime);
-      setResumedFrom(saved.currentTime);
+      video.currentTime = resumeTime;
+      setCurrentTime(resumeTime);
+      setResumedFrom(resumeTime);
     }
   };
 
@@ -461,9 +513,10 @@ export default function VideoPlayer({
       ref={containerRef}
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      onMouseMove={scheduleHideControls}
+      onMouseMove={handlePointerMove}
+      onMouseLeave={hideControlsNow}
       onTouchStart={scheduleHideControls}
-      className={`w-full bg-black flex flex-col focus:outline-none select-none ${isFullscreen ? 'h-[100dvh] max-h-[100dvh]' : ''}`}
+      className={`w-full bg-black flex flex-col focus:outline-none select-none ${isFullscreen ? 'h-[100dvh] max-h-[100dvh]' : ''} ${isPlaying && !controlsVisible ? 'cursor-none' : ''}`}
     >
       <div className={`relative aspect-video w-full bg-black overflow-hidden group/player ${isFullscreen ? 'flex-1 min-h-0 aspect-auto' : ''}`}>
         {!unsupportedFormat && activeSource?.url && !errorMsg && (
@@ -473,14 +526,33 @@ export default function VideoPlayer({
             playsInline
             preload="metadata"
             crossOrigin="anonymous"
-            onClick={togglePlay}
+            onPointerDown={(e) => {
+              pointerTypeRef.current = e.pointerType || 'mouse';
+            }}
+            onClick={() => {
+              if (pointerTypeRef.current === 'touch' && isPlaying) {
+                if (controlsVisible) hideControlsNow();
+                else scheduleHideControls();
+                return;
+              }
+              togglePlay();
+            }}
             onDoubleClick={toggleFullscreen}
             onLoadStart={() => setLoading(true)}
             onWaiting={() => setLoading(true)}
             onCanPlay={() => setLoading(false)}
+            onPlaying={() => {
+              setIsPlaying(true);
+              setLoading(false);
+              scheduleHideControls();
+            }}
             onPlay={() => {
               setIsPlaying(true);
               setIsEnded(false);
+              if (!watchRecordedRef.current) {
+                watchRecordedRef.current = true;
+                onWatchStart?.();
+              }
             }}
             onPause={() => {
               setIsPlaying(false);
@@ -492,13 +564,16 @@ export default function VideoPlayer({
             onEnded={() => {
               setIsPlaying(false);
               setIsEnded(true);
-              clearPlaybackProgress(target, episodeContext);
+              persistProgress(true, true);
               setResumedFrom(null);
+              onPlaybackEnded?.();
             }}
             onError={() => {
               if (!hlsRef.current) {
                 setLoading(false);
-                setErrorMsg('Playback failed while loading this stream source.');
+                const msg = 'Playback failed while loading this stream source.';
+                setErrorMsg(msg);
+                onProviderError?.(msg);
               }
             }}
             className="w-full h-full bg-black cursor-pointer object-contain"
@@ -538,8 +613,8 @@ export default function VideoPlayer({
           </button>
         )}
 
-        {/* Up Next Overlay on Episode End */}
-        {isEnded && hasNextEpisode && onNextEpisode && !errorMsg && (
+        {/* Up Next Overlay on Episode End (only when parent isn't rendering its own progression overlay) */}
+        {isEnded && hasNextEpisode && onNextEpisode && !onPlaybackEnded && !errorMsg && (
           <div className="absolute inset-0 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-20">
             <p className="text-xs font-bold uppercase tracking-widest text-[#E50914] mb-1">
               Up Next
@@ -560,7 +635,10 @@ export default function VideoPlayer({
               </button>
               <button
                 type="button"
-                onClick={() => seekTo(0) || togglePlay()}
+                onClick={() => {
+                  seekTo(0);
+                  togglePlay();
+                }}
                 className="px-4 py-2.5 rounded-md bg-white/10 hover:bg-white/20 text-sm font-semibold text-white cursor-pointer"
               >
                 Replay
@@ -571,7 +649,11 @@ export default function VideoPlayer({
 
         {/* Resume Indicator */}
         {resumedFrom && !errorMsg && (
-          <div className="pointer-events-none absolute top-3 left-3 px-2.5 py-1 rounded bg-black/75 border border-white/15 text-[11px] text-white">
+          <div
+            className={`pointer-events-none absolute top-3 left-3 px-2.5 py-1 rounded bg-black/75 border border-white/15 text-[11px] text-white transition-opacity duration-300 ${
+              controlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
             Resumed from {formatTime(resumedFrom)}
           </div>
         )}

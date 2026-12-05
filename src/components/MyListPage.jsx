@@ -4,6 +4,7 @@ import MovieCard from './MovieCard';
 
 export default function MyListPage({
   items = [],
+  user = null,
   genreMap = {},
   isSaved,
   isLiked,
@@ -39,7 +40,7 @@ export default function MyListPage({
             My List
           </h1>
           <p className="text-sm text-[#B3B3B3] mt-1">
-            {items.length} {items.length === 1 ? 'title' : 'titles'} saved locally in your browser
+            {items.length} {items.length === 1 ? 'title' : 'titles'} {user ? 'synced with your CINOVA account' : 'saved locally in your browser'}
           </p>
         </div>
 
