@@ -1788,6 +1788,42 @@ test('MovieBox H5 TV resolver handles season-suffixed search titles, player Refe
     const badRefRes = await fetch(badRefMedia.toString());
     assert.equal(badRefRes.status, 429);
     assert.equal(seenMediaReferer, '');
+
+    // Reject false-positive mismatches, spinoffs, and distant remakes while keeping multi-season matches
+    assert.deepEqual(
+      rankMovieBoxSubjects(
+        [{ subjectId: 'vik', title: 'Vikings S1-S6', subjectType: 2, releaseDate: '2013-03-03', hasResource: true }],
+        { titles: ['Game of Thrones'], year: '2011', mediaType: 'tv', season: 1 }
+      ),
+      []
+    );
+    assert.deepEqual(
+      rankMovieBoxSubjects(
+        [{ subjectId: 'aot-jh', title: 'Attack on Titan: Junior High [English]', subjectType: 2, releaseDate: '2015-10-04', hasResource: true }],
+        { titles: ['Attack on Titan'], year: '2013', mediaType: 'tv', season: 1 }
+      ),
+      []
+    );
+    assert.deepEqual(
+      rankMovieBoxSubjects(
+        [{ subjectId: 'op-la', title: 'One Piece [netflix] S1-S2', subjectType: 2, releaseDate: '2023-08-31', hasResource: true }],
+        { titles: ['One Piece'], year: '1999', mediaType: 'tv', season: 1 }
+      ),
+      []
+    );
+    const greyMatch = rankMovieBoxSubjects(
+      [{ subjectId: 'ga', title: "Grey's Anatomy S21", subjectType: 2, releaseDate: '2024-09-26', hasResource: true }],
+      { titles: ["Grey's Anatomy"], year: '2005', mediaType: 'tv', season: 1 }
+    );
+    assert.equal(greyMatch[0]?.subjectId, 'ga');
+    const witcherS4 = rankMovieBoxSubjects(
+      [
+        { subjectId: 'w-12', title: 'The Witcher S1-S2', subjectType: 2, releaseDate: '2019-12-20', hasResource: true },
+        { subjectId: 'w-4', title: 'The Witcher S4', subjectType: 2, releaseDate: '2025-10-30', hasResource: true },
+      ],
+      { titles: ['The Witcher'], year: '2019', mediaType: 'tv', season: 4 }
+    );
+    assert.equal(witcherS4[0]?.subjectId, 'w-4');
   } finally {
     if (prevTmdbToken === undefined) delete process.env.TMDB_ACCESS_TOKEN;
     else process.env.TMDB_ACCESS_TOKEN = prevTmdbToken;

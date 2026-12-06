@@ -6,7 +6,9 @@ const MOVIEBOX_H5_BASE_URL = 'https://h5-api.aoneroom.com/wefeed-h5api-bff';
 const MOVIEBOX_H5_DEFAULT_ORIGIN = 'https://mzfi.me';
 const MOVIEBOX_H5_TOKEN_CACHE_KEY = 'moviebox:h5-token:v1';
 const MOVIEBOX_H5_DOMAIN_CACHE_KEY = 'moviebox:h5-domain:v1';
-const MOVIEBOX_H5_TTL_MS = 10 * 60 * 1000;
+const MOVIEBOX_H5_TTL_MS = 5 * 60 * 1000;
+const MOVIEBOX_H5_DOMAIN_TTL_MS = 6 * 60 * 60 * 1000;
+const inflightH5SessionByCache = new WeakMap();
 const MOVIEBOX_GATEWAY_URL = MOVIEBOX_GATEWAYS[0];
 const MOVIEBOX_SECRET_B64 = '76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O';
 const MOVIEBOX_GUEST_CACHE_KEY = 'moviebox:guest-token:v1';
@@ -404,35 +406,82 @@ function normalizeTitle(str, { stripSeasonSuffix = false } = {}) {
   let normalized = String(str || '')
     .toLowerCase()
     .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/&/g, ' and ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
   if (stripSeasonSuffix) {
-    normalized = normalized.replace(/\b(?:s\d+(?:\s+s?\d+)?|season\s+\d+)$/i, '').trim();
+    normalized = normalized.replace(/\b(?:s\d+(?:\s+s?\d+)?|season\s+\d+(?:\s+\d+)?)$/i, '').trim();
   }
   return normalized;
 }
 
+function stripLeadingArticle(str) {
+  return String(str || '').replace(/^(?:the|a|an)\s+/i, '').trim();
+}
+
+function parseSeasonRange(rawTitle) {
+  const str = String(rawTitle || '');
+  const rangeMatch = str.match(/\bs(\d+)\s*-\s*s?(\d+)\b/i);
+  if (rangeMatch) {
+    const a = Number(rangeMatch[1]);
+    const b = Number(rangeMatch[2]);
+    if (a > 0 && b >= a) return { min: a, max: b };
+  }
+  const singleMatch = str.match(/\b(?:s(\d+)|season\s*(\d+))\b/i);
+  if (singleMatch) {
+    const n = Number(singleMatch[1] || singleMatch[2]);
+    if (n > 0) return { min: n, max: n };
+  }
+  return null;
+}
+
 const DUB_TAG_RE = /\[(hindi|tamil|telugu|dubbed|malayalam|kannada|bengali|marathi|punjabi|urdu|indonesian|tagalog|filipino|vietnamese|thai|arabic|spanish|latino|french|portuguese|german|russian|turkish)\]/i;
 
-export function rankMovieBoxSubjects(items, { titles = [], year = '', mediaType = 'movie', maxResults = 3 } = {}) {
+export function rankMovieBoxSubjects(items, { titles = [], year = '', mediaType = 'movie', season = 0, maxResults = 3 } = {}) {
   if (!Array.isArray(items) || items.length === 0) return [];
   const expectedType = mediaType === 'tv' ? 2 : 1;
   const stripSeasonSuffix = mediaType === 'tv';
+  const targetSeason = mediaType === 'tv' ? Number(season || 0) : 0;
   const normTargets = titles.map((t) => normalizeTitle(t, { stripSeasonSuffix })).filter(Boolean);
   const targetYear = /^\d{4}/.test(String(year || '')) ? Number(String(year).slice(0, 4)) : 0;
 
   const scored = [];
   for (const item of items) {
     if (!item?.subjectId) continue;
-    let score = 0;
+    const rawTitle = String(item.title || '');
+    const normItem = normalizeTitle(rawTitle, { stripSeasonSuffix });
+    if (!normItem) continue;
+
+    const itemYear = /^\d{4}/.test(String(item.releaseDate || ''))
+      ? Number(String(item.releaseDate).slice(0, 4))
+      : 0;
+    const yearDiff = targetYear && itemYear ? Math.abs(targetYear - itemYear) : null;
+
+    let titleScore = 0;
+    const itemNoArt = stripLeadingArticle(normItem);
+    for (const t of normTargets) {
+      if (normItem === t) {
+        titleScore = Math.max(titleScore, 80);
+      } else {
+        const tNoArt = stripLeadingArticle(t);
+        if (tNoArt.length >= 4 && itemNoArt === tNoArt) {
+          titleScore = Math.max(titleScore, 65);
+        } else if (normItem.length >= 6 && t.startsWith(`${normItem} `)) {
+          titleScore = Math.max(titleScore, 55);
+        } else if (t.length >= 5 && normItem.startsWith(`${t} `)) {
+          const extraWords = normItem.slice(t.length).trim().split(' ').filter(Boolean).length;
+          if (extraWords <= 3 && yearDiff !== null && yearDiff <= 1) {
+            titleScore = Math.max(titleScore, 40);
+          }
+        }
+      }
+    }
+    if (titleScore === 0) continue;
+
+    let score = titleScore;
     const itemType = Number(item.subjectType || 0);
     if (itemType === expectedType) score += 40;
     else if (itemType !== 0 && itemType !== expectedType) score -= 50;
-
-    const rawTitle = String(item.title || '');
-    const normItem = normalizeTitle(rawTitle, { stripSeasonSuffix });
-    if (normTargets.includes(normItem)) score += 60;
-    else if (normItem && normTargets.some((t) => normItem.startsWith(t) || t.startsWith(normItem))) score += 20;
 
     if (!DUB_TAG_RE.test(rawTitle)) {
       score += 20;
@@ -440,14 +489,22 @@ export function rankMovieBoxSubjects(items, { titles = [], year = '', mediaType 
       score -= 60;
     }
 
-    const itemYear = /^\d{4}/.test(String(item.releaseDate || ''))
-      ? Number(String(item.releaseDate).slice(0, 4))
-      : 0;
-    if (targetYear && itemYear) {
-      const diff = Math.abs(targetYear - itemYear);
-      if (diff === 0) score += 30;
-      else if (diff === 1) score += 15;
-      else if (diff > 3) score -= 25;
+    const sRange = targetSeason > 0 ? parseSeasonRange(rawTitle) : null;
+    if (yearDiff !== null && yearDiff > 10 && (mediaType !== 'tv' || !sRange || sRange.max <= 3)) {
+      continue;
+    }
+
+    if (targetSeason > 0 && sRange) {
+      if (sRange.min === targetSeason && sRange.max === targetSeason) score += 30;
+      else if (targetSeason >= sRange.min && targetSeason <= sRange.max) score += 25;
+      else if (sRange.max < targetSeason) score -= 30;
+    }
+
+    if (yearDiff !== null) {
+      if (yearDiff === 0) score += 30;
+      else if (yearDiff === 1) score += 15;
+      else if (yearDiff > 10) score -= 75;
+      else if (yearDiff > 3) score -= 25;
     }
 
     if (item.hasResource === true) score += 25;
@@ -647,7 +704,7 @@ async function resolveFromExternalMovieBoxApi({
   const cleanBase = apiBaseUrl.replace(/\/+$/, '');
   const title = titles[0] || '';
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
+  const timer = setTimeout(() => controller.abort(), 15000);
   const reqHeaders = relaySecret ? { Authorization: `Bearer ${relaySecret}` } : {};
   try {
     // Primary contract: single-hop Node relay GET /resolve returning raw CDN URLs
@@ -831,7 +888,7 @@ function parseH5TokenFromHeaders(headers) {
 async function getH5Session({
   memoryCache = null,
   fetchImpl = fetch,
-  timeoutMs = 6000,
+  timeoutMs = 8500,
   forceRefresh = false,
 } = {}) {
   if (!forceRefresh && memoryCache) {
@@ -840,38 +897,53 @@ async function getH5Session({
     if (cachedToken && cachedOrigin) {
       return { token: cachedToken, playerOrigin: cachedOrigin };
     }
+    const existingInflight = inflightH5SessionByCache.get(memoryCache);
+    if (existingInflight) return existingInflight;
   }
 
-  const homeRes = await h5Request({
-    endpoint: '/home',
-    method: 'GET',
-    fetchImpl,
-    timeoutMs,
-  });
-  const token = parseH5TokenFromHeaders(homeRes.headers);
-  if (!token) return null;
-
-  let playerOrigin = memoryCache?.get(MOVIEBOX_H5_DOMAIN_CACHE_KEY) || '';
-  if (forceRefresh || !playerOrigin) {
-    const domRes = await h5Request({
-      endpoint: '/media-player/get-domain',
+  const work = (async () => {
+    const homeRes = await h5Request({
+      endpoint: '/home',
       method: 'GET',
-      token,
       fetchImpl,
       timeoutMs,
     });
-    const rawDomain = typeof domRes.json?.data === 'string' ? domRes.json.data.trim() : '';
-    try {
-      const parsed = rawDomain ? new URL(rawDomain) : null;
-      playerOrigin = parsed?.protocol === 'https:' ? parsed.origin : MOVIEBOX_H5_DEFAULT_ORIGIN;
-    } catch {
-      playerOrigin = MOVIEBOX_H5_DEFAULT_ORIGIN;
-    }
-    memoryCache?.set(MOVIEBOX_H5_DOMAIN_CACHE_KEY, playerOrigin, MOVIEBOX_H5_TTL_MS);
-  }
+    const token = parseH5TokenFromHeaders(homeRes.headers);
+    if (!token) return null;
 
-  memoryCache?.set(MOVIEBOX_H5_TOKEN_CACHE_KEY, token, MOVIEBOX_H5_TTL_MS);
-  return { token, playerOrigin };
+    let playerOrigin = memoryCache?.get(MOVIEBOX_H5_DOMAIN_CACHE_KEY) || '';
+    if (forceRefresh || !playerOrigin) {
+      const domRes = await h5Request({
+        endpoint: '/media-player/get-domain',
+        method: 'GET',
+        token,
+        fetchImpl,
+        timeoutMs: Math.min(timeoutMs, 2500),
+      });
+      const rawDomain = typeof domRes.json?.data === 'string' ? domRes.json.data.trim() : '';
+      try {
+        const parsed = rawDomain ? new URL(rawDomain) : null;
+        playerOrigin = parsed?.protocol === 'https:' ? parsed.origin : MOVIEBOX_H5_DEFAULT_ORIGIN;
+      } catch {
+        playerOrigin = MOVIEBOX_H5_DEFAULT_ORIGIN;
+      }
+      memoryCache?.set(MOVIEBOX_H5_DOMAIN_CACHE_KEY, playerOrigin, MOVIEBOX_H5_DOMAIN_TTL_MS);
+    }
+
+    memoryCache?.set(MOVIEBOX_H5_TOKEN_CACHE_KEY, token, MOVIEBOX_H5_TTL_MS);
+    return { token, playerOrigin };
+  })();
+
+  if (memoryCache && !forceRefresh) {
+    inflightH5SessionByCache.set(memoryCache, work);
+  }
+  try {
+    return await work;
+  } finally {
+    if (memoryCache && inflightH5SessionByCache.get(memoryCache) === work) {
+      inflightH5SessionByCache.delete(memoryCache);
+    }
+  }
 }
 
 export async function probeMovieBoxGateways({ fetchImpl = fetch, timeoutMs = 6000 } = {}) {
@@ -950,6 +1022,24 @@ export async function probeMovieBoxGateways({ fetchImpl = fetch, timeoutMs = 600
   return { ok: anyOk, results };
 }
 
+function isH5AuthError(res) {
+  const code = Number(res?.json?.code ?? 0);
+  return res?.status === 401 || code === 401 || code === 403;
+}
+
+function buildH5SearchKeywords(titles = []) {
+  const out = [];
+  for (const t of titles) {
+    const clean = String(t || '').trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+    const colonBase = clean.split(':')[0]?.trim();
+    if (colonBase && colonBase.length >= 4 && !out.includes(colonBase)) {
+      out.push(colonBase);
+    }
+  }
+  return out.slice(0, 3);
+}
+
 async function resolveMovieBoxH5({
   titles = [],
   year = '',
@@ -970,37 +1060,42 @@ async function resolveMovieBoxH5({
   }
 
   const expectedType = mediaType === 'tv' ? 2 : 1;
+  const searchKeywords = buildH5SearchKeywords(titles);
   let candidates = [];
-  for (const kw of titles.slice(0, 2)) {
+  let searchedH5 = false;
+  for (const kw of searchKeywords) {
     for (const st of [expectedType, 0]) {
       let searchRes = await h5Request({
         endpoint: '/subject/search',
         method: 'POST',
-        bodyObj: { keyword: kw, page: 1, perPage: 20, subjectType: st },
+        bodyObj: { keyword: kw, page: 1, perPage: 50, subjectType: st },
         token: session.token,
         fetchImpl,
+        timeoutMs: 8000,
       });
-      if (searchRes.status === 401) {
+      if (isH5AuthError(searchRes)) {
         session = await getH5Session({ memoryCache, fetchImpl, forceRefresh: true });
         if (!session?.token) return { sources: [], subtitles: [] };
         searchRes = await h5Request({
           endpoint: '/subject/search',
           method: 'POST',
-          bodyObj: { keyword: kw, page: 1, perPage: 20, subjectType: st },
+          bodyObj: { keyword: kw, page: 1, perPage: 50, subjectType: st },
           token: session.token,
           fetchImpl,
+          timeoutMs: 8000,
         });
       }
       if (searchRes.status !== 200) break;
+      searchedH5 = true;
       const items = searchRes.json?.data?.items || [];
-      candidates = rankMovieBoxSubjects(items, { titles, year, mediaType, maxResults: 2 });
+      candidates = rankMovieBoxSubjects(items, { titles, year, mediaType, season, maxResults: 4 });
       if (candidates.length > 0 || items.length > 0) break;
     }
     if (candidates.length > 0) break;
   }
 
   if (candidates.length === 0) {
-    return { sources: [], subtitles: [], gateway: 'h5-api.aoneroom.com' };
+    return { sources: [], subtitles: [], gateway: 'h5-api.aoneroom.com', searchedH5 };
   }
 
   const playSe = mediaType === 'tv' ? season : 0;
@@ -1011,7 +1106,7 @@ async function resolveMovieBoxH5({
     const dp = String(candidate.detailPath || '');
     const playerReferer = `${session.playerOrigin}/spa/videoPlayPage/movies/${encodeURIComponent(dp || sid)}?id=${encodeURIComponent(sid)}&type=/movie/detail&detailSe=${playSe}&detailEp=${playEp}&lang=en`;
 
-    const playRes = await h5Request({
+    let playRes = await h5Request({
       endpoint: '/subject/play',
       method: 'GET',
       params: { subjectId: sid, se: playSe, ep: playEp, detailPath: dp },
@@ -1019,7 +1114,22 @@ async function resolveMovieBoxH5({
       referer: playerReferer,
       origin: session.playerOrigin,
       fetchImpl,
+      timeoutMs: 8000,
     });
+    if (isH5AuthError(playRes)) {
+      session = await getH5Session({ memoryCache, fetchImpl, forceRefresh: true });
+      if (!session?.token) break;
+      playRes = await h5Request({
+        endpoint: '/subject/play',
+        method: 'GET',
+        params: { subjectId: sid, se: playSe, ep: playEp, detailPath: dp },
+        token: session.token,
+        referer: playerReferer,
+        origin: session.playerOrigin,
+        fetchImpl,
+        timeoutMs: 8000,
+      });
+    }
     if (playRes.status !== 200) continue;
 
     const playStreams = Array.isArray(playRes.json?.data?.streams) ? playRes.json.data.streams : [];
@@ -1049,6 +1159,7 @@ async function resolveMovieBoxH5({
         referer: playerReferer,
         origin: session.playerOrigin,
         fetchImpl,
+        timeoutMs: 6000,
       }).catch(() => null);
       subtitles = normalizeMovieBoxSubtitles(capRes?.json?.data?.captions || [], {
         proxyUrls,
@@ -1065,7 +1176,7 @@ async function resolveMovieBoxH5({
     };
   }
 
-  return { sources: [], subtitles: [], gateway: 'h5-api.aoneroom.com' };
+  return { sources: [], subtitles: [], gateway: 'h5-api.aoneroom.com', searchedH5 };
 }
 
 async function resolveMovieBoxMobile({
@@ -1269,6 +1380,10 @@ export async function resolveMovieBoxDirect({
     const result = await resolver(opts);
     if (result?.sources?.length) {
       return result;
+    }
+    // Mobile BFF returns only 23s notice clips for TV series; skip wasted gateways once H5 searched cleanly.
+    if (mediaType === 'tv' && !explicitSubjectId && result?.searchedH5) {
+      break;
     }
   }
 
