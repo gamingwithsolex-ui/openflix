@@ -902,6 +902,7 @@ export function createApiHandler({
         method,
         headers,
         redirect: 'follow',
+        cf: { cacheTtl: -1, cacheEverything: false },
         signal: controller.signal,
       });
     } finally {

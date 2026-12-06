@@ -3,6 +3,10 @@ const MOVIEBOX_GATEWAYS = [
   'https://api5.aoneroom.com',
 ];
 const MOVIEBOX_H5_BASE_URL = 'https://h5-api.aoneroom.com/wefeed-h5api-bff';
+const MOVIEBOX_H5_BASE_URLS = [
+  'https://h5-api.aoneroom.com/wefeed-h5api-bff',
+  'https://moviebox.ph/wefeed-h5api-bff',
+];
 const MOVIEBOX_H5_DEFAULT_ORIGIN = 'https://mzfi.me';
 const MOVIEBOX_H5_TOKEN_CACHE_KEY = 'moviebox:h5-token:v1';
 const MOVIEBOX_H5_DOMAIN_CACHE_KEY = 'moviebox:h5-domain:v1';
@@ -831,43 +835,50 @@ async function h5Request({
   fetchImpl = fetch,
   timeoutMs = 6000,
 }) {
-  const url = new URL(`${MOVIEBOX_H5_BASE_URL}${endpoint}`);
-  url.searchParams.set('host', 'moviebox.ph');
-  if (params) {
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== null) {
-        url.searchParams.set(k, String(v));
-      }
-    }
-  }
-
   const extraHeaders = {};
   if (token) extraHeaders.Authorization = `Bearer ${token}`;
   if (referer) extraHeaders.Referer = referer;
   if (origin) extraHeaders.Origin = origin;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchImpl(url.toString(), {
-      method,
-      headers: buildH5Headers(extraHeaders),
-      body: method === 'POST' ? JSON.stringify(bodyObj || {}) : undefined,
-      signal: controller.signal,
-    });
-    const text = await res.text();
-    let json = null;
-    try {
-      json = JSON.parse(text);
-    } catch {
-      json = null;
+  let lastResult = { status: 0, headers: new Headers(), json: null };
+  for (const baseUrl of MOVIEBOX_H5_BASE_URLS) {
+    const url = new URL(`${baseUrl}${endpoint}`);
+    url.searchParams.set('host', 'moviebox.ph');
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== null) {
+          url.searchParams.set(k, String(v));
+        }
+      }
     }
-    return { status: res.status, headers: res.headers, json };
-  } catch {
-    return { status: 0, headers: new Headers(), json: null };
-  } finally {
-    clearTimeout(timer);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(url.toString(), {
+        method,
+        headers: buildH5Headers(extraHeaders),
+        body: method === 'POST' ? JSON.stringify(bodyObj || {}) : undefined,
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      let json = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+      lastResult = { status: res.status, headers: res.headers, json };
+      if (res.status > 0 && res.status < 500 && res.status !== 429) {
+        return lastResult;
+      }
+    } catch {
+      lastResult = { status: 0, headers: new Headers(), json: null };
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return lastResult;
 }
 
 function parseH5TokenFromHeaders(headers) {

@@ -1566,6 +1566,9 @@ test('VideoPlayer and TrailerPlayer auto-hide controls cleanly without iframe sa
   assert.match(videoPlayerCode, /pointerTypeRef\.current === 'touch'/);
   assert.match(videoPlayerCode, /!effectiveFullscreen &&[\s\S]*sources\.length > 1/);
   assert.match(videoPlayerCode, /mode === 'pseudo'/);
+  assert.match(videoPlayerCode, /preload="auto"/);
+  assert.match(videoPlayerCode, /pickPreferredSourceIndex/);
+  assert.match(videoPlayerCode, /BUFFER_STALL_STEPDOWN_MS/);
 
   const trailerPlayerCode = fs.readFileSync(
     path.resolve(process.cwd(), 'src', 'components', 'TrailerPlayer.jsx'),
@@ -1834,4 +1837,66 @@ test('MovieBox H5 TV resolver handles season-suffixed search titles, player Refe
     await new Promise((resolve) => cinovaServer.close(resolve));
     await new Promise((resolve) => relayServer.close(resolve));
   }
+});
+
+test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and direct /cinova.apk serving work', async () => {
+  assert.deepEqual(parseInitialLocation({ pathname: '/download', search: '' }), {
+    tab: 'download',
+    query: '',
+    titleRoute: null,
+  });
+  assert.deepEqual(parseInitialLocation({ pathname: '/download%20app', search: '' }), {
+    tab: 'download',
+    query: '',
+    titleRoute: null,
+  });
+  assert.deepEqual(parseInitialLocation({ pathname: '/download-app', search: '' }), {
+    tab: 'download',
+    query: '',
+    titleRoute: null,
+  });
+  assert.equal(getPathForTab('download'), '/download');
+
+  const dlPayload = buildSeoPayload({ pathname: '/download' });
+  assert.equal(dlPayload.canonicalUrl, 'https://cinova.coderxx.workers.dev/download');
+  assert.ok(dlPayload.jsonLdGraph.some((n) => n['@type'] === 'SoftwareApplication'));
+
+  const apkStat = fs.statSync(path.resolve(process.cwd(), 'public', 'cinova.apk'));
+  assert.ok(apkStat.size > 100_000, 'public/cinova.apk should contain the built release APK');
+
+  const footerCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'Footer.jsx'),
+    'utf8'
+  );
+  assert.match(footerCode, /DOWNLOAD APP/);
+  assert.match(footerCode, /onNavigate\('download'\)/);
+
+  const downloadPageCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'DownloadAppPage.jsx'),
+    'utf8'
+  );
+  assert.match(downloadPageCode, /\/cinova\.apk/);
+  assert.match(downloadPageCode, /How to Install/i);
+  assert.match(downloadPageCode, /About CINOVA/i);
+  assert.match(downloadPageCode, /Built by amaljoe/i);
+
+  const workerApkRes = await workerModule.fetch(
+    new Request('https://cinova.example/cinova.apk'),
+    {
+      ASSETS: {
+        fetch: async () =>
+          new Response('APK_BYTES', {
+            status: 200,
+            headers: { 'Content-Type': 'application/octet-stream' },
+          }),
+      },
+    },
+    { waitUntil: () => {} }
+  );
+  assert.equal(workerApkRes.status, 200);
+  assert.equal(workerApkRes.headers.get('Content-Type'), 'application/vnd.android.package-archive');
+  assert.equal(
+    workerApkRes.headers.get('Content-Disposition'),
+    'attachment; filename="CINOVA-v1.0.0.apk"'
+  );
 });

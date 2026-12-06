@@ -48,6 +48,13 @@ function formatTime(seconds) {
 }
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+const BUFFER_STALL_STEPDOWN_MS = 6000;
+
+function pickPreferredSourceIndex(sources = []) {
+  if (!Array.isArray(sources) || sources.length <= 1) return 0;
+  const idx720 = sources.findIndex((s) => /\b720p\b/i.test(String(s?.label || '')));
+  return idx720 >= 0 ? idx720 : 0;
+}
 
 export default function VideoPlayer({
   target,
@@ -72,10 +79,13 @@ export default function VideoPlayer({
   const watchRecordedRef = useRef(false);
   const hideTimerRef = useRef(null);
   const persistProgressRef = useRef(null);
+  const pendingSeekRef = useRef(0);
+  const pendingResumePlayRef = useRef(false);
   const lastPointerRef = useRef({ x: -1, y: -1 });
   const pointerTypeRef = useRef('mouse');
 
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState(() => pickPreferredSourceIndex(sources));
+  const [qualityNotice, setQualityNotice] = useState('');
   const [selectedSubtitle, setSelectedSubtitle] = useState(
     subtitles.length > 0 ? subtitles[0].lang : 'off'
   );
@@ -111,7 +121,10 @@ export default function VideoPlayer({
 
   // Reset source index & subtitles when switching movies or episodes
   useEffect(() => {
-    setSelectedIndex(0);
+    setSelectedIndex(pickPreferredSourceIndex(sources));
+    setQualityNotice('');
+    pendingSeekRef.current = 0;
+    pendingResumePlayRef.current = false;
     setSelectedSubtitle(subtitles.length > 0 ? subtitles[0].lang : 'off');
     setCurrentTime(0);
     setDuration(0);
@@ -122,6 +135,48 @@ export default function VideoPlayer({
   }, [target?.id, target?.season, target?.episode, sources, subtitles]);
 
   const activeSource = sources[selectedIndex] || sources[0] || null;
+
+  const switchSourceQuality = useCallback(
+    (nextIndex, notice = '') => {
+      if (nextIndex < 0 || nextIndex >= sources.length || nextIndex === selectedIndex) return;
+      const vid = videoRef.current;
+      if (vid && Number.isFinite(vid.currentTime) && vid.currentTime > 1) {
+        pendingSeekRef.current = vid.currentTime;
+      }
+      pendingResumePlayRef.current = Boolean((vid && !vid.paused) || notice);
+      if (notice) setQualityNotice(notice);
+      setSelectedIndex(nextIndex);
+    },
+    [selectedIndex, sources.length]
+  );
+
+  // Auto-dismiss temporary quality switch indicator
+  useEffect(() => {
+    if (!qualityNotice) return undefined;
+    const t = setTimeout(() => setQualityNotice(''), 4500);
+    return () => clearTimeout(t);
+  }, [qualityNotice]);
+
+  // Step down resolution automatically if direct MP4 buffering stalls > 6s
+  useEffect(() => {
+    if (
+      !loading ||
+      errorMsg ||
+      unsupportedFormat ||
+      isHlsSource(activeSource) ||
+      selectedIndex + 1 >= sources.length
+    ) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      const nextSrc = sources[selectedIndex + 1];
+      switchSourceQuality(
+        selectedIndex + 1,
+        `Switched to ${nextSrc?.label || 'lower quality'} for faster buffering`
+      );
+    }, BUFFER_STALL_STEPDOWN_MS);
+    return () => clearTimeout(timer);
+  }, [loading, errorMsg, unsupportedFormat, activeSource, selectedIndex, sources, switchSourceQuality]);
 
   const handleSourceFailure = useCallback(
     (msg) => {
@@ -477,6 +532,20 @@ export default function VideoPlayer({
       setAudioTracks(tracks);
     }
 
+    const pendingSeek = pendingSeekRef.current;
+    const shouldResumePlay = pendingResumePlayRef.current;
+    pendingSeekRef.current = 0;
+    pendingResumePlayRef.current = false;
+
+    if (pendingSeek > 1 && (!Number.isFinite(video.duration) || pendingSeek < video.duration * 0.98)) {
+      video.currentTime = pendingSeek;
+      setCurrentTime(pendingSeek);
+      if (shouldResumePlay) {
+        video.play().catch(() => {});
+      }
+      return;
+    }
+
     const saved = getPlaybackProgress(target, episodeContext);
     const resumeTime =
       initialPosition > 5
@@ -491,6 +560,9 @@ export default function VideoPlayer({
       video.currentTime = resumeTime;
       setCurrentTime(resumeTime);
       setResumedFrom(resumeTime);
+    }
+    if (shouldResumePlay) {
+      video.play().catch(() => {});
     }
   };
 
@@ -576,7 +648,7 @@ export default function VideoPlayer({
           <video
             ref={videoRef}
             playsInline
-            preload="metadata"
+            preload="auto"
             crossOrigin="anonymous"
             onPointerDown={(e) => {
               pointerTypeRef.current = e.pointerType || 'mouse';
@@ -702,14 +774,14 @@ export default function VideoPlayer({
           </div>
         )}
 
-        {/* Resume Indicator */}
-        {resumedFrom && !errorMsg && (
+        {/* Resume / Auto-Quality Switch Indicator */}
+        {(qualityNotice || resumedFrom) && !errorMsg && (
           <div
             className={`pointer-events-none absolute top-3 left-3 px-2.5 py-1 rounded bg-black/75 border border-white/15 text-[11px] text-white transition-opacity duration-300 ${
-              controlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
+              qualityNotice || controlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
             }`}
           >
-            Resumed from {formatTime(resumedFrom)}
+            {qualityNotice || `Resumed from ${formatTime(resumedFrom)}`}
           </div>
         )}
 
@@ -903,7 +975,7 @@ export default function VideoPlayer({
               <span>Source:</span>
               <select
                 value={selectedIndex}
-                onChange={(e) => setSelectedIndex(Number(e.target.value))}
+                onChange={(e) => switchSourceQuality(Number(e.target.value))}
                 className="rounded bg-[#181818] border border-white/15 px-2 py-1 text-white focus:outline-none focus:border-[#E50914]"
               >
                 {sources.map((s, idx) => (
