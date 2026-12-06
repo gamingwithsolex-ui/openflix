@@ -902,25 +902,42 @@ async function getH5Session({
   }
 
   const work = (async () => {
-    const homeRes = await h5Request({
-      endpoint: '/home',
+    // /media-player/get-domain returns both x-user bearer token and player origin in ~53 bytes,
+    // avoiding the 378KB /home feed payload that intermittently times out from cloud relays.
+    const domRes = await h5Request({
+      endpoint: '/media-player/get-domain',
       method: 'GET',
       fetchImpl,
-      timeoutMs,
+      timeoutMs: Math.min(timeoutMs, 6000),
     });
-    const token = parseH5TokenFromHeaders(homeRes.headers);
-    if (!token) return null;
+    let token = parseH5TokenFromHeaders(domRes.headers);
+    let lastStatus = domRes.status;
+
+    if (!token) {
+      const homeRes = await h5Request({
+        endpoint: '/home',
+        method: 'GET',
+        fetchImpl,
+        timeoutMs,
+      });
+      token = parseH5TokenFromHeaders(homeRes.headers);
+      lastStatus = homeRes.status || lastStatus;
+    }
+    if (!token) return { token: '', playerOrigin: '', status: lastStatus };
 
     let playerOrigin = memoryCache?.get(MOVIEBOX_H5_DOMAIN_CACHE_KEY) || '';
     if (forceRefresh || !playerOrigin) {
-      const domRes = await h5Request({
-        endpoint: '/media-player/get-domain',
-        method: 'GET',
-        token,
-        fetchImpl,
-        timeoutMs: Math.min(timeoutMs, 2500),
-      });
-      const rawDomain = typeof domRes.json?.data === 'string' ? domRes.json.data.trim() : '';
+      let originRes = domRes;
+      if (typeof originRes.json?.data !== 'string') {
+        originRes = await h5Request({
+          endpoint: '/media-player/get-domain',
+          method: 'GET',
+          token,
+          fetchImpl,
+          timeoutMs: Math.min(timeoutMs, 2500),
+        });
+      }
+      const rawDomain = typeof originRes.json?.data === 'string' ? originRes.json.data.trim() : '';
       try {
         const parsed = rawDomain ? new URL(rawDomain) : null;
         playerOrigin = parsed?.protocol === 'https:' ? parsed.origin : MOVIEBOX_H5_DEFAULT_ORIGIN;
@@ -931,7 +948,7 @@ async function getH5Session({
     }
 
     memoryCache?.set(MOVIEBOX_H5_TOKEN_CACHE_KEY, token, MOVIEBOX_H5_TTL_MS);
-    return { token, playerOrigin };
+    return { token, playerOrigin, status: 200 };
   })();
 
   if (memoryCache && !forceRefresh) {
@@ -993,7 +1010,7 @@ export async function probeMovieBoxGateways({ fetchImpl = fetch, timeoutMs = 600
       const session = await getH5Session({ fetchImpl, timeoutMs });
       const entry = {
         gateway: 'h5-api.aoneroom.com',
-        loginStatus: session?.token ? 200 : 0,
+        loginStatus: session?.token ? 200 : session?.status || 0,
         playerOrigin: session?.playerOrigin || null,
         searchStatus: null,
         searchItems: 0,

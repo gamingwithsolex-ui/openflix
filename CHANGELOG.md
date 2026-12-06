@@ -1,6 +1,7 @@
 # Changelog
 
 - 2026-12-06 (`android/`): Added native Android WebView APK project (`com.cinova.app`) wrapping `https://cinova.coderxx.workers.dev/` with persistent cookies/DOM storage, fullscreen landscape orientation, popup/redirect ad-shield, deep links, offline fallback, and Cinova launcher icons generated from `public/cinova-logo.png`.
+- 2026-12-06 (`shared/movieboxProvider.mjs`): Switched H5 session bootstrap (`getH5Session`) to fetch token + player origin from the 53-byte `/media-player/get-domain` endpoint first (with `/home` fallback), eliminating cold-start `/home` timeouts on Render.
 - 2026-12-06 (`shared/movieboxProvider.mjs`, `tests/cinova.test.mjs`): Hardened H5 TV matching and resilience — required title match in `rankMovieBoxSubjects` (fixing wrong-show matches like *Game of Thrones* -> *Vikings*, *True Detective* -> *MobLand*, and distant remake mismatches), added season-range prioritization and `perPage: 50` H5 search, added JSON `code: 401/403` session refresh + in-flight deduplication, skipped futile Mobile BFF retries on TV search misses, and raised relay timeout to `15s`.
 - 2026-12-05 (`shared/movieboxProvider.mjs`, `shared/apiHandlers.mjs`, `relay/server.mjs`, `tests/cinova.test.mjs`): Added MovieBox H5 Web BFF (`h5-api.aoneroom.com`) resolution, shared `buildMovieBoxMediaHeaders` (`Referer`, `Origin`, browser `User-Agent`), TV season-suffix title matching, H5 gateway probing, and Render relay `/media` streaming proxy fallback for Cloudflare `427`/`428`/`429` CDN blocks.
 ## 2026-12-01
