@@ -85,6 +85,7 @@ const MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.apk': 'application/vnd.android.package-archive',
 };
 
 const memoryCacheAdapter = {
@@ -217,7 +218,7 @@ function buildAddressLookup(addresses) {
   };
 }
 
-function requestHttpsText(
+function requestHttpsBuffer(
   target,
   headers,
   { lookup, connectTimeoutMs = TMDB_CONNECT_TIMEOUT_MS, requestTimeoutMs = TMDB_REQUEST_TIMEOUT_MS } = {}
@@ -255,7 +256,7 @@ function requestHttpsText(
           resolve({
             status: res.statusCode || 502,
             headers: res.headers,
-            text: Buffer.concat(chunks).toString('utf8'),
+            buffer: Buffer.concat(chunks),
           });
         });
         res.on('error', finishError);
@@ -286,6 +287,11 @@ function requestHttpsText(
     req.on('error', finishError);
     req.end();
   });
+}
+
+async function requestHttpsText(target, headers, opts = {}) {
+  const res = await requestHttpsBuffer(target, headers, opts);
+  return { status: res.status, headers: res.headers, text: res.buffer.toString('utf8') };
 }
 
 /**
@@ -353,7 +359,16 @@ function serveStatic(req, res, url) {
     filePath = path.join(DIST_DIR, 'index.html');
   }
   const ext = path.extname(filePath).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+  const headers = { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' };
+  if (ext === '.apk') {
+    headers['Content-Disposition'] = 'attachment; filename="CINOVA-v1.0.0.apk"';
+    headers['X-Content-Type-Options'] = 'nosniff';
+  }
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
   fs.createReadStream(filePath).pipe(res);
 }
 
@@ -371,13 +386,35 @@ export function createServer({
   db = null,
   dbPath = ':memory:',
 } = {}) {
+  const effectiveFetch =
+    fetchImpl === fetch
+      ? async (targetUrl, init = {}) => {
+          try {
+            const parsed = new URL(String(targetUrl));
+            if (parsed.hostname === 'image.tmdb.org' && (!init?.method || init.method === 'GET')) {
+              const res = await fetchTmdbWithDnsFallback(parsed, init?.headers || {}, {
+                requester: requestHttpsBuffer,
+              });
+              const outHeaders = new Headers();
+              if (res.headers?.['content-type']) {
+                outHeaders.set('content-type', String(res.headers['content-type']));
+              }
+              return new Response(res.buffer, { status: res.status, headers: outHeaders });
+            }
+          } catch {
+            // Fall back cleanly to standard fetch if DNS helper fails
+          }
+          return fetchImpl(targetUrl, init);
+        }
+      : fetchImpl;
+
   const database = db || createLocalD1Database(dbPath, MIGRATIONS_DIR);
   const apiHandler = createApiHandler({
     db: database,
     memoryCache: memoryCacheAdapter,
     secrets: { ENVIRONMENT: 'development', ...process.env },
     tmdbFetch,
-    fetchImpl,
+    fetchImpl: effectiveFetch,
   });
 
   const server = http.createServer(async (req, res) => {

@@ -1,4 +1,4 @@
-const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
+const TMDB_IMAGE_BASE = '/api/tmdb-image';
 const DEFAULT_TIMEOUT_MS = 25000;
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 
@@ -19,6 +19,7 @@ export const IMAGE_SIZES = {
 
 export function getImageUrl(path, size = IMAGE_SIZES.posterMd) {
   if (!path || typeof path !== 'string') return null;
+  if (/^https?:\/\//i.test(path) || path.startsWith('/api/')) return path;
   const clean = path.startsWith('/') ? path : `/${path}`;
   return `${TMDB_IMAGE_BASE}/${size}${clean}`;
 }

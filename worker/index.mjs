@@ -161,7 +161,7 @@ export default {
         secrets: env,
         tmdbFetch: async (target, headers) => {
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 12000);
+          const timeoutId = setTimeout(() => controller.abort(), 10000);
           try {
             const upstream = await fetch(target.toString(), {
               method: 'GET',
@@ -189,6 +189,18 @@ export default {
 
     if (env.ASSETS) {
       const assetResponse = await env.ASSETS.fetch(request);
+      if (url.pathname === '/cinova.apk' && assetResponse.ok) {
+        const headers = new Headers(assetResponse.headers);
+        headers.set('Content-Type', 'application/vnd.android.package-archive');
+        headers.set('Content-Disposition', 'attachment; filename="CINOVA-v1.0.0.apk"');
+        headers.set('X-Content-Type-Options', 'nosniff');
+        headers.set('Cache-Control', 'public, max-age=3600');
+        return new Response(request.method === 'HEAD' ? null : assetResponse.body, {
+          status: assetResponse.status,
+          statusText: assetResponse.statusText,
+          headers,
+        });
+      }
       const contentType = assetResponse.headers.get('content-type') || '';
       if (!contentType.includes('text/html')) {
         return assetResponse;
@@ -272,17 +284,77 @@ export default {
   },
 
   async scheduled(_controller, env, ctx) {
+    const tasks = [];
+
     const relayUrl = env?.MOVIEBOX_API_URL?.trim();
-    if (!relayUrl) return;
-    const pingTarget = `${relayUrl.replace(/\/+$/, '')}/health`;
-    const ping = fetch(pingTarget, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    }).catch(() => {});
+    if (relayUrl) {
+      const pingTarget = `${relayUrl.replace(/\/+$/, '')}/health`;
+      tasks.push(
+        fetch(pingTarget, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        }).catch(() => {})
+      );
+    }
+
+    // Keep core homepage TMDB feeds warm in KV + Edge Cache (writes only when missing, <= ~192 KV writes/day)
+    const token = env?.TMDB_ACCESS_TOKEN?.trim();
+    const apiKey = env?.VITE_TMDB_API_KEY?.trim();
+    if (env?.TMDB_CACHE && (token || apiKey)) {
+      const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
+      const warmPaths = [
+        'trending/all/day?language=en-US',
+        'trending/movie/day?language=en-US',
+        'trending/tv/day?language=en-US',
+        'movie/popular?page=1&language=en-US',
+        'movie/top_rated?page=1&language=en-US',
+        'tv/top_rated?page=1&language=en-US',
+        'discover/tv?with_original_language=ko&sort_by=popularity.desc&page=1&language=en-US',
+        'discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc&page=1&language=en-US',
+      ];
+      tasks.push(
+        ...warmPaths.map(async (tmdbPath) => {
+          try {
+            const cacheKey = `https://api.themoviedb.org/3/${tmdbPath}`;
+            const kvKey = `tmdb:${cacheKey}`;
+            const existing = await env.TMDB_CACHE.get(kvKey).catch(() => null);
+            if (existing) return;
+
+            const target = new URL(cacheKey);
+            const headers = { Accept: 'application/json' };
+            if (token) headers.Authorization = `Bearer ${token}`;
+            else target.searchParams.set('api_key', apiKey);
+
+            const res = await fetch(target.toString(), { method: 'GET', headers });
+            if (!res.ok) return;
+            const jsonText = await res.text();
+            JSON.parse(jsonText);
+            await env.TMDB_CACHE.put(kvKey, jsonText, { expirationTtl: 3600 });
+            if (edgeCache) {
+              await edgeCache.put(
+                new Request(cacheKey, { method: 'GET' }),
+                new Response(jsonText, {
+                  status: 200,
+                  headers: {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600',
+                  },
+                })
+              );
+            }
+          } catch {
+            // Best-effort TMDB warmup
+          }
+        })
+      );
+    }
+
+    if (tasks.length === 0) return;
+    const all = Promise.all(tasks);
     if (ctx?.waitUntil) {
-      ctx.waitUntil(ping);
+      ctx.waitUntil(all);
     } else {
-      await ping;
+      await all;
     }
   },
 };

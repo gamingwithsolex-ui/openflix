@@ -1877,6 +1877,8 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   );
   assert.match(downloadPageCode, /\/cinova\.apk/);
   assert.match(downloadPageCode, /How to Install/i);
+  assert.match(downloadPageCode, /App blocked by Advanced Protection/i);
+  assert.match(downloadPageCode, /Add to Home screen/i);
   assert.match(downloadPageCode, /About CINOVA/i);
   assert.match(downloadPageCode, /Built by amaljoe/i);
 
@@ -1899,4 +1901,127 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
     workerApkRes.headers.get('Content-Disposition'),
     'attachment; filename="CINOVA-v1.0.0.apk"'
   );
+});
+
+test('TMDB image proxy, expanded KV/Edge caching, getImageUrl, and Worker scheduled warmup work cleanly', async () => {
+  const { buildTmdbImageTarget, createApiHandler, getCacheTtlSeconds } = await import('../shared/apiHandlers.mjs');
+  const { getImageUrl } = await import('../src/services/tmdbService.js');
+  const { default: workerModule } = await import('../worker/index.mjs');
+
+  assert.equal(getImageUrl('/abc123.jpg', 'w342'), '/api/tmdb-image/w342/abc123.jpg');
+  assert.equal(getImageUrl('abc123.png', 'w500'), '/api/tmdb-image/w500/abc123.png');
+  assert.equal(getImageUrl('https://cdn.example.com/x.jpg'), 'https://cdn.example.com/x.jpg');
+
+  assert.ok(getCacheTtlSeconds('trending/movie/day') >= 1800);
+  assert.ok(getCacheTtlSeconds('discover/tv') >= 1800);
+  assert.equal(buildTmdbImageTarget('/api/tmdb-image/w500/9gk7adHYeDvHkCSEqAvQNLV5Uge.jpg')?.targetUrl, 'https://image.tmdb.org/t/p/w500/9gk7adHYeDvHkCSEqAvQNLV5Uge.jpg');
+  assert.equal(buildTmdbImageTarget('/api/tmdb-image/w999/evil.jpg'), null);
+  assert.equal(buildTmdbImageTarget('/api/tmdb-image/w500/../secret.jpg'), null);
+
+  const edgeStore = new Map();
+  const mockEdgeCache = {
+    async match(req) {
+      const hit = edgeStore.get(String(req.url));
+      return hit ? hit.clone() : undefined;
+    },
+    async put(req, res) {
+      edgeStore.set(String(req.url), res.clone());
+    },
+  };
+  const kvStore = new Map();
+  const mockKv = {
+    async get(key, type) {
+      const val = kvStore.get(key);
+      if (val === undefined) return null;
+      return type === 'json' ? JSON.parse(val) : val;
+    },
+    async put(key, val) {
+      kvStore.set(key, val);
+    },
+  };
+
+  let imgFetches = 0;
+  let tmdbFetches = 0;
+  const waited = [];
+  const handler = createApiHandler({
+    kv: mockKv,
+    edgeCache: mockEdgeCache,
+    waitUntil: (p) => waited.push(p),
+    secrets: { TMDB_ACCESS_TOKEN: 'test-tok' },
+    fetchImpl: async (url) => {
+      imgFetches += 1;
+      assert.equal(String(url), 'https://image.tmdb.org/t/p/w342/poster1.jpg');
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/jpeg' },
+      });
+    },
+    tmdbFetch: async () => {
+      tmdbFetches += 1;
+      return {
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: JSON.stringify({ results: [{ id: 1, title: 'Hit' }] }),
+      };
+    },
+  });
+
+  // 1st image fetch populates Edge Cache
+  const img1 = await handler(new Request('https://cinova.example/api/tmdb-image/w342/poster1.jpg'));
+  assert.equal(img1.status, 200);
+  assert.equal(img1.headers.get('X-Cache'), 'MISS');
+  assert.match(img1.headers.get('Cache-Control') || '', /max-age=604800/);
+  assert.equal((await img1.arrayBuffer()).byteLength, 4);
+  await Promise.all(waited.splice(0));
+
+  // 2nd image fetch hits Edge Cache with zero upstream calls
+  const img2 = await handler(new Request('https://cinova.example/api/tmdb-image/w342/poster1.jpg'));
+  assert.equal(img2.status, 200);
+  assert.equal(img2.headers.get('X-Cache'), 'EDGE-HIT');
+  assert.equal(imgFetches, 1);
+
+  // Bad image path blocked cleanly
+  const badImg = await handler(new Request('https://cinova.example/api/tmdb-image/huge/evil.jpg'));
+  assert.equal(badImg.status, 400);
+
+  // Page-1 trending feed persists to KV for fast cold-PoP hits
+  const trend1 = await handler(new Request('https://cinova.example/api/tmdb/trending/movie/day?language=en-US'));
+  assert.equal(trend1.status, 200);
+  await Promise.all(waited.splice(0));
+  assert.equal(tmdbFetches, 1);
+  assert.ok(kvStore.has('tmdb:https://api.themoviedb.org/3/trending/movie/day?language=en-US'));
+
+  // scheduled() warms missing KV keys without rewriting existing ones
+  const prevFetch = globalThis.fetch;
+  let warmCalls = 0;
+  globalThis.fetch = async (targetUrl) => {
+    const u = String(targetUrl);
+    if (u.startsWith('https://api.themoviedb.org/3/')) {
+      warmCalls += 1;
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    }
+    return new Response('{"ok":true}', { status: 200 });
+  };
+  try {
+    const cronWaited = [];
+    await workerModule.scheduled(
+      {},
+      { MOVIEBOX_API_URL: 'https://relay.example', TMDB_ACCESS_TOKEN: 'tok', TMDB_CACHE: mockKv },
+      { waitUntil: (p) => cronWaited.push(p) }
+    );
+    await Promise.all(cronWaited);
+    assert.equal(warmCalls, 7); // 8 warm paths minus 1 already cached in mockKv
+
+    // Second scheduled run writes 0 new KV entries while all 8 are cached
+    const cronWaited2 = [];
+    await workerModule.scheduled(
+      {},
+      { TMDB_ACCESS_TOKEN: 'tok', TMDB_CACHE: mockKv },
+      { waitUntil: (p) => cronWaited2.push(p) }
+    );
+    await Promise.all(cronWaited2);
+    assert.equal(warmCalls, 7);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });

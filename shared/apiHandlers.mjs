@@ -173,18 +173,46 @@ export function buildStreamProviderTarget(providerUrl, { mediaType, id, season, 
 }
 
 export function getCacheTtlSeconds(tmdbPath) {
-  if (tmdbPath.startsWith('genre/')) return 3600;
-  if (tmdbPath.startsWith('search/')) return 120;
-  if (tmdbPath.startsWith('trending/') || tmdbPath.startsWith('discover/')) return 300;
-  if (/^(movie|tv|person)\/\d+/.test(tmdbPath)) return 1800;
+  if (tmdbPath.startsWith('genre/')) return 14400;
+  if (tmdbPath.startsWith('search/')) return 300;
+  if (
+    tmdbPath.startsWith('trending/') ||
+    tmdbPath.startsWith('discover/') ||
+    /^(movie|tv)\/(popular|top_rated|upcoming|now_playing|on_the_air|airing_today)$/.test(tmdbPath)
+  ) {
+    return 1800;
+  }
+  if (/^(movie|tv|person)\/\d+/.test(tmdbPath)) return 3600;
   return 600;
 }
 
-function shouldPersistInKv(tmdbPath) {
-  // Stay well under Cloudflare Free KV's 1,000 writes/day limit by caching only high-reuse metadata.
+const TMDB_IMAGE_PROXY_RE =
+  /^\/api\/tmdb-image\/(w92|w154|w185|w300|w342|w500|w780|w1280|original)(\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp|svg))$/;
+
+export function buildTmdbImageTarget(pathname) {
+  const match = String(pathname || '').match(TMDB_IMAGE_PROXY_RE);
+  if (!match) return null;
+  const [, size, filePath] = match;
+  return {
+    size,
+    filePath,
+    cacheKey: `https://cinova.internal/tmdb-image/${size}${filePath}`,
+    targetUrl: `https://image.tmdb.org/t/p/${size}${filePath}`,
+  };
+}
+
+function shouldPersistInKv(tmdbPath, searchParams = null) {
+  // Stay well under Cloudflare Free KV's 1,000 writes/day limit by caching high-reuse metadata & page-1 lists.
+  if (tmdbPath.startsWith('genre/') || /^(movie|tv)\/\d+(\/season\/\d+)?$/.test(tmdbPath)) {
+    return true;
+  }
+  const page = searchParams?.get?.('page');
+  const isFirstPage = !page || page === '1';
+  if (!isFirstPage) return false;
   return (
-    tmdbPath.startsWith('genre/') ||
-    /^(movie|tv)\/\d+(\/season\/\d+)?$/.test(tmdbPath)
+    tmdbPath.startsWith('trending/') ||
+    tmdbPath.startsWith('discover/') ||
+    /^(movie|tv)\/(popular|top_rated|upcoming|now_playing|on_the_air|airing_today)$/.test(tmdbPath)
   );
 }
 
@@ -768,7 +796,7 @@ export function createApiHandler({
         return jsonResponse(
           hit,
           200,
-          { 'X-Cache': 'HIT', 'Cache-Control': `public, max-age=${ttlSec}, stale-while-revalidate=300` },
+          { 'X-Cache': 'HIT', 'Cache-Control': `public, max-age=${ttlSec}, stale-while-revalidate=3600` },
           corsHeaders
         );
       }
@@ -786,13 +814,13 @@ export function createApiHandler({
     }
 
     // 2. Check optional KV cache for high-reuse metadata
-    if (kv && shouldPersistInKv(subPath)) {
+    if (kv && shouldPersistInKv(subPath, url.searchParams)) {
       const kvVal = await kv.get(`tmdb:${cacheKey}`, 'json').catch(() => null);
       if (kvVal) {
         const res = jsonResponse(
           kvVal,
           200,
-          { 'X-Cache': 'KV-HIT', 'Cache-Control': `public, max-age=${ttlSec}, stale-while-revalidate=300` },
+          { 'X-Cache': 'KV-HIT', 'Cache-Control': `public, max-age=${ttlSec}, stale-while-revalidate=3600` },
           corsHeaders
         );
         if (edgeCache && edgeCacheReq) bg(edgeCache.put(edgeCacheReq, res.clone()));
@@ -846,11 +874,11 @@ export function createApiHandler({
         };
       }
 
-      const cacheControl = `public, max-age=${ttlSec}, stale-while-revalidate=300`;
+      const cacheControl = `public, max-age=${ttlSec}, stale-while-revalidate=3600`;
       if (memoryCache) {
         memoryCache.set(cacheKey, parsed, ttlSec * 1000);
       }
-      if (kv && shouldPersistInKv(subPath)) {
+      if (kv && shouldPersistInKv(subPath, url.searchParams)) {
         bg(kv.put(`tmdb:${cacheKey}`, JSON.stringify(parsed), { expirationTtl: Math.max(ttlSec, 3600) }));
       }
 
@@ -880,6 +908,81 @@ export function createApiHandler({
         {},
         corsHeaders
       );
+    }
+  }
+
+  async function handleTmdbImageProxy(request, url, corsHeaders) {
+    const parsedImg = buildTmdbImageTarget(url.pathname);
+    if (!parsedImg) {
+      return jsonResponse({ error: 'Invalid TMDB image path.' }, 400, {}, corsHeaders);
+    }
+
+    const edgeCacheReq = edgeCache ? new Request(parsedImg.cacheKey, { method: 'GET' }) : null;
+    if (edgeCache && edgeCacheReq) {
+      const edgeHit = await edgeCache.match(edgeCacheReq).catch(() => null);
+      if (edgeHit) {
+        const outHeaders = new Headers(edgeHit.headers);
+        outHeaders.set('X-Cache', 'EDGE-HIT');
+        outHeaders.set('Access-Control-Allow-Origin', '*');
+        return new Response(request.method === 'HEAD' ? null : edgeHit.body, {
+          status: edgeHit.status,
+          headers: outHeaders,
+        });
+      }
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const upstream = await fetchImpl(parsedImg.targetUrl, {
+        method: 'GET',
+        headers: { Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' },
+        redirect: 'follow',
+        cf: { cacheTtl: 604800, cacheEverything: true },
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok) {
+        return jsonResponse(
+          { error: 'TMDB image unavailable.' },
+          upstream.status === 404 ? 404 : 502,
+          { 'Cache-Control': 'no-store' },
+          corsHeaders
+        );
+      }
+
+      const lower = parsedImg.filePath.toLowerCase();
+      const inferredType = lower.endsWith('.png')
+        ? 'image/png'
+        : lower.endsWith('.webp')
+          ? 'image/webp'
+          : lower.endsWith('.svg')
+            ? 'image/svg+xml'
+            : 'image/jpeg';
+
+      const outHeaders = new Headers();
+      outHeaders.set('Content-Type', upstream.headers.get('content-type') || inferredType);
+      outHeaders.set('Cache-Control', 'public, max-age=604800, immutable');
+      outHeaders.set('X-Content-Type-Options', 'nosniff');
+      outHeaders.set('Access-Control-Allow-Origin', '*');
+      outHeaders.set('X-Cache', 'MISS');
+
+      const response = new Response(upstream.body, {
+        status: 200,
+        headers: outHeaders,
+      });
+      if (edgeCache && edgeCacheReq) {
+        bg(edgeCache.put(edgeCacheReq, response.clone()));
+      }
+      if (request.method === 'HEAD') {
+        await response.body?.cancel?.().catch(() => {});
+        return new Response(null, { status: 200, headers: outHeaders });
+      }
+      return response;
+    } catch {
+      return jsonResponse({ error: 'Unable to fetch TMDB image.' }, 502, { 'Cache-Control': 'no-store' }, corsHeaders);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -1283,6 +1386,10 @@ export function createApiHandler({
 
       if (request.method === 'GET' && url.pathname.startsWith('/api/tmdb/')) {
         return handleTmdbProxy(request, url, corsHeaders);
+      }
+
+      if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname.startsWith('/api/tmdb-image/')) {
+        return handleTmdbImageProxy(request, url, corsHeaders);
       }
 
       // Auth Routes
