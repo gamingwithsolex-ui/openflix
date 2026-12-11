@@ -7,6 +7,7 @@ import {
   probeMovieBoxGateways,
   resolveMovieBoxDirect,
 } from '../shared/movieboxProvider.mjs';
+import { handleNetMirrorProxy, NETMIRROR_MOUNT_PREFIX } from './netmirrorProxy.mjs';
 
 const tokenCacheStore = new Map();
 const memoryCache = {
@@ -40,6 +41,13 @@ export function createRelayServer({
   return http.createServer(async (req, res) => {
     const host = req.headers.host || '127.0.0.1';
     const url = new URL(req.url || '/', `http://${host}`);
+
+    if (
+      url.pathname === NETMIRROR_MOUNT_PREFIX ||
+      url.pathname.startsWith(`${NETMIRROR_MOUNT_PREFIX}/`)
+    ) {
+      return handleNetMirrorProxy(req, res, url, { fetchImpl });
+    }
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return json(res, 405, { ok: false, error: 'Method not allowed' });

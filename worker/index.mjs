@@ -297,6 +297,17 @@ export default {
       );
     }
 
+    const netmirrorUrl = env?.NETMIRROR_PROXY_URL?.trim();
+    if (netmirrorUrl) {
+      const nmPingTarget = `${netmirrorUrl.replace(/\/+$/, '')}/health`;
+      tasks.push(
+        fetch(nmPingTarget, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        }).catch(() => {})
+      );
+    }
+
     // Keep core homepage TMDB feeds warm in KV + Edge Cache (writes only when missing, <= ~192 KV writes/day)
     const token = env?.TMDB_ACCESS_TOKEN?.trim();
     const apiKey = env?.VITE_TMDB_API_KEY?.trim();

@@ -144,7 +144,10 @@ export async function resolveStreamingSources({
               typeof provider.id === 'string' &&
               typeof provider.name === 'string' &&
               ((provider.id === 'stream' && Array.isArray(data.sources) && data.sources.length > 0) ||
-                (typeof provider.url === 'string' && /^https:\/\//i.test(provider.url)))
+                (typeof provider.url === 'string' &&
+                  /^(?:https:\/\/|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/|\/api\/)/i.test(
+                    provider.url
+                  )))
           )
         : [],
       sources: Array.isArray(data.sources) ? data.sources : [],

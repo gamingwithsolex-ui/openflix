@@ -80,23 +80,50 @@ export const PROVIDER_CAPABILITIES = {
     supportsAutoErrorDetection: true,
     supportsSubtitles: false,
   },
+  netmirror: {
+    id: 'netmirror',
+    name: 'Server 4',
+    mode: 'iframe',
+    supportsSeek: false,
+    supportsStartTimeParam: false,
+    supportsPlaybackEvents: false,
+    supportsAutoErrorDetection: true,
+    supportsSubtitles: false,
+  },
 };
 
+export function resolveNetMirrorProxyBase(secrets = {}) {
+  const raw = String(secrets?.NETMIRROR_PROXY_URL || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+  if (/^https:\/\//i.test(raw) || /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(raw)) {
+    return raw;
+  }
+  return '';
+}
+
 /**
- * Builds the primary (VidSrc) and secondary (VidLink) embed provider list
+ * Builds the ordered embed provider list (VidSrc, VidLink, and optional NetMirror Server 4)
  * for movies and TV episodes.
  */
-export function buildEmbedProviders({ mediaType, id, season, episode, startAt = 0 }) {
+export function buildEmbedProviders({
+  mediaType,
+  id,
+  season,
+  episode,
+  startAt = 0,
+  netmirrorBaseUrl = '',
+}) {
   if (!/^\d+$/.test(String(id))) return [];
   const safeId = encodeURIComponent(String(id));
   const startSeconds =
     Number.isFinite(Number(startAt)) && Number(startAt) > 5 ? Math.floor(Number(startAt)) : 0;
+  const cleanNetmirrorBase = resolveNetMirrorProxyBase({ NETMIRROR_PROXY_URL: netmirrorBaseUrl });
 
   if (mediaType === 'movie') {
     const vidlinkUrl = startSeconds > 0
       ? `https://vidlink.pro/movie/${safeId}?starttime=${startSeconds}`
       : `https://vidlink.pro/movie/${safeId}`;
-    return [
+    const providers = [
       {
         ...PROVIDER_CAPABILITIES.vidsrc,
         url: `https://vidsrc.sh/embed/movie/${safeId}`,
@@ -106,6 +133,13 @@ export function buildEmbedProviders({ mediaType, id, season, episode, startAt = 
         url: vidlinkUrl,
       },
     ];
+    if (cleanNetmirrorBase) {
+      providers.push({
+        ...PROVIDER_CAPABILITIES.netmirror,
+        url: `${cleanNetmirrorBase}/netmirror/watch-tmdb/${safeId}?type=movie`,
+      });
+    }
+    return providers;
   }
 
   if (mediaType === 'tv') {
@@ -117,7 +151,7 @@ export function buildEmbedProviders({ mediaType, id, season, episode, startAt = 
     const vidlinkUrl = startSeconds > 0
       ? `https://vidlink.pro/tv/${safeId}/${safeSeason}/${safeEpisode}?starttime=${startSeconds}`
       : `https://vidlink.pro/tv/${safeId}/${safeSeason}/${safeEpisode}`;
-    return [
+    const providers = [
       {
         ...PROVIDER_CAPABILITIES.vidsrc,
         url: `https://vidsrc.sh/embed/tv/${safeId}/${safeSeason}/${safeEpisode}`,
@@ -127,14 +161,21 @@ export function buildEmbedProviders({ mediaType, id, season, episode, startAt = 
         url: vidlinkUrl,
       },
     ];
+    if (cleanNetmirrorBase) {
+      providers.push({
+        ...PROVIDER_CAPABILITIES.netmirror,
+        url: `${cleanNetmirrorBase}/netmirror/watch-tmdb/${safeId}?type=tv&se=${safeSeason}&ep=${safeEpisode}`,
+      });
+    }
+    return providers;
   }
 
   return [];
 }
 
-export function buildMovieEmbedFallbacks({ mediaType, id, startAt = 0 }) {
+export function buildMovieEmbedFallbacks({ mediaType, id, startAt = 0, netmirrorBaseUrl = '' }) {
   if (mediaType !== 'movie') return [];
-  return buildEmbedProviders({ mediaType, id, startAt });
+  return buildEmbedProviders({ mediaType, id, startAt, netmirrorBaseUrl });
 }
 
 export function buildStreamProviderTarget(providerUrl, { mediaType, id, season, episode }) {
@@ -1121,7 +1162,15 @@ export function createApiHandler({
 
     const resolvedSeason = mediaType === 'tv' ? Number(season ?? 1) : undefined;
     const resolvedEpisode = mediaType === 'tv' ? Number(episode ?? 1) : undefined;
-    const embedProviders = buildEmbedProviders({ mediaType, id, season, episode, startAt });
+    const netmirrorBaseUrl = resolveNetMirrorProxyBase(secrets);
+    const embedProviders = buildEmbedProviders({
+      mediaType,
+      id,
+      season,
+      episode,
+      startAt,
+      netmirrorBaseUrl,
+    });
     const buildFallbackResponse = (reasonText) => {
       if (embedProviders.length > 0) {
         const renumberedProviders = embedProviders.map((provider, idx) => ({
@@ -1194,7 +1243,9 @@ export function createApiHandler({
               subtitles: movieboxResult.subtitles || [],
               embedUrl: embedProviders[0]?.url || '',
               providers: [PROVIDER_CAPABILITIES.stream, ...embedProviders],
-              reason: 'Server 1 is active with direct HTML5 streaming, with Server 2 and Server 3 available as backups.',
+              reason: netmirrorBaseUrl
+                ? 'Server 1 is active with direct HTML5 streaming, with Server 2, Server 3, and Server 4 available as backups.'
+                : 'Server 1 is active with direct HTML5 streaming, with Server 2 and Server 3 available as backups.',
             },
             200,
             {},
@@ -1344,15 +1395,19 @@ export function createApiHandler({
       ) {
         const streamProviderConfigured = Boolean(secrets.STREAM_PROVIDER_URL?.trim());
         const movieboxEnabled = secrets.MOVIEBOX_ENABLED !== 'false';
+        const netmirrorEnabled = Boolean(resolveNetMirrorProxyBase(secrets));
         return jsonResponse(
           {
             provider: 'Server 1',
             configured: true,
             streamProviderConfigured,
             movieboxEnabled,
+            netmirrorEnabled,
             movieFallbacksAvailable: true,
             playbackAuthorized: true,
-            providers: ['Server 1', 'Server 2', 'Server 3'],
+            providers: netmirrorEnabled
+              ? ['Server 1', 'Server 2', 'Server 3', 'Server 4']
+              : ['Server 1', 'Server 2', 'Server 3'],
             capabilities: PROVIDER_CAPABILITIES,
             documentedRoutes: [
               '/embed/movie/{tmdbId}',

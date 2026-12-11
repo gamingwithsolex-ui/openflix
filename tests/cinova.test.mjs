@@ -98,10 +98,12 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
   const previousBase = process.env.NEXSTREAM_BASE_URL;
   const previousProviderUrl = process.env.STREAM_PROVIDER_URL;
   const previousMovieBox = process.env.MOVIEBOX_ENABLED;
+  const previousNetMirror = process.env.NETMIRROR_PROXY_URL;
   process.env.NEXSTREAM_API_KEY = 'ignored-legacy-key';
   process.env.NEXSTREAM_BASE_URL = 'https://api.codespecters.com';
   process.env.MOVIEBOX_ENABLED = 'false';
   delete process.env.STREAM_PROVIDER_URL;
+  delete process.env.NETMIRROR_PROXY_URL;
 
   const server = createServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -158,6 +160,8 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
     else process.env.STREAM_PROVIDER_URL = previousProviderUrl;
     if (previousMovieBox === undefined) delete process.env.MOVIEBOX_ENABLED;
     else process.env.MOVIEBOX_ENABLED = previousMovieBox;
+    if (previousNetMirror === undefined) delete process.env.NETMIRROR_PROXY_URL;
+    else process.env.NETMIRROR_PROXY_URL = previousNetMirror;
     await new Promise((resolve) => server.close(resolve));
   }
 });
@@ -2023,5 +2027,224 @@ test('TMDB image proxy, expanded KV/Edge caching, getImageUrl, and Worker schedu
     assert.equal(warmCalls, 7);
   } finally {
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('Server 4 (NetMirror) provider routing and local/HTTPS filtering', async () => {
+  assert.deepEqual(
+    buildEmbedProviders({
+      mediaType: 'movie',
+      id: 27205,
+      netmirrorBaseUrl: 'https://cinova-moviebox-relay.onrender.com/',
+    }),
+    [
+      { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/movie/27205' },
+      { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/movie/27205' },
+      {
+        ...PROVIDER_CAPABILITIES.netmirror,
+        url: 'https://cinova-moviebox-relay.onrender.com/netmirror/watch-tmdb/27205?type=movie',
+      },
+    ]
+  );
+
+  assert.deepEqual(
+    buildEmbedProviders({
+      mediaType: 'tv',
+      id: 5920,
+      season: 2,
+      episode: 5,
+      netmirrorBaseUrl: 'http://127.0.0.1:8080',
+    }),
+    [
+      { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/tv/5920/2/5' },
+      { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/tv/5920/2/5' },
+      {
+        ...PROVIDER_CAPABILITIES.netmirror,
+        url: 'http://127.0.0.1:8080/netmirror/watch-tmdb/5920?type=tv&se=2&ep=5',
+      },
+    ]
+  );
+
+  // Reject unsafe non-HTTPS / non-localhost bases
+  assert.equal(
+    buildEmbedProviders({
+      mediaType: 'movie',
+      id: 27205,
+      netmirrorBaseUrl: 'http://evil.example',
+    }).length,
+    2
+  );
+
+  // Backend /api/streams/* includes Server 4 when NETMIRROR_PROXY_URL is configured
+  const { createApiHandler } = await import('../shared/apiHandlers.mjs');
+  const apiHandler = createApiHandler({
+    secrets: {
+      MOVIEBOX_ENABLED: 'false',
+      NETMIRROR_PROXY_URL: 'http://127.0.0.1:8080',
+    },
+  });
+  const statusRes = await apiHandler(new Request('https://cinova.example/api/streams/status'));
+  const statusJson = await statusRes.json();
+  assert.equal(statusJson.netmirrorEnabled, true);
+  assert.deepEqual(statusJson.providers, ['Server 1', 'Server 2', 'Server 3', 'Server 4']);
+
+  // streamingService keeps local loopback Server 4 URLs while blocking arbitrary http://
+  const prevFetch = globalThis.fetch;
+  clearStreamingCache();
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        authorized: true,
+        provider: 'Server 1',
+        sources: [{ label: '1080p', url: '/api/streams/media?u=https%3A%2F%2Fcdn.example%2Fv.mp4', type: 'video/mp4' }],
+        providers: [
+          { id: 'stream', name: 'Server 1', mode: 'html5' },
+          { id: 'vidsrc', name: 'Server 2', url: 'https://vidsrc.sh/embed/movie/27205' },
+          { id: 'vidlink', name: 'Server 3', url: 'https://vidlink.pro/movie/27205' },
+          { id: 'netmirror', name: 'Server 4', url: 'http://127.0.0.1:8080/netmirror/watch-tmdb/27205?type=movie' },
+          { id: 'badhttp', name: 'BadHttp', url: 'http://evil.example/embed/27205' },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+
+  try {
+    const resolved = await resolveStreamingSources({ mediaType: 'movie', id: 27205, forceRefresh: true });
+    assert.deepEqual(
+      resolved.providers.map((p) => `${p.id}:${p.name}`),
+      ['stream:Server 1', 'vidsrc:Server 2', 'vidlink:Server 3', 'netmirror:Server 4']
+    );
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('relay/server.mjs reverse proxies /netmirror/*, rewrites paths, strips ad scripts, and blocks SSRF', async () => {
+  const { createRelayServer } = await import('../relay/server.mjs');
+  const upstreamCalls = [];
+
+  const mockFetch = async (targetUrl, init = {}) => {
+    const parsed = new URL(String(targetUrl));
+    upstreamCalls.push({
+      href: parsed.toString(),
+      method: init.method || 'GET',
+      origin: init.headers?.Origin,
+      referer: init.headers?.Referer,
+    });
+
+    if (parsed.pathname === '/watch-tmdb/27205') {
+      return new Response(
+        `<!doctype html><html><head><link rel="stylesheet" href="/_astro/Layout.css"><script src="https://gpcasla.org/1/ad.js"></script><script src="https://www.googletagmanager.com/gtm.js"></script><script type="module" src="/_astro/player.js"></script></head><body><div id="player-config" data-proxy-base="/api/proxy/video"></div><script src="https://disleksiaindonesia.com/25"></script></body></html>`,
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'X-Frame-Options': 'DENY',
+            'Content-Security-Policy': "default-src 'self'",
+          },
+        }
+      );
+    }
+
+    if (parsed.pathname === '/_astro/player.js') {
+      return new Response(
+        'const base = "/api/proxy/video"; const r = await fetch(`/api/embed-tmdb/27205?type=movie`);',
+        { status: 200, headers: { 'Content-Type': 'application/javascript; charset=utf-8' } }
+      );
+    }
+
+    if (parsed.pathname === '/_astro/Layout.css') {
+      return new Response(
+        '@font-face { src: url(/cf-fonts/inter.woff2); }',
+        { status: 200, headers: { 'Content-Type': 'text/css; charset=utf-8' } }
+      );
+    }
+
+    if (parsed.pathname === '/x/ping' && init.method === 'POST') {
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (parsed.pathname === '/redirect-test') {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: 'https://netmirror.live/watch-tmdb/27205?type=movie' },
+      });
+    }
+
+    return new Response('Not found', { status: 404 });
+  };
+
+  const relay = createRelayServer({ fetchImpl: mockFetch });
+  await new Promise((resolve) => relay.listen(0, '127.0.0.1', resolve));
+  const { port } = relay.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const htmlRes = await fetch(`${baseUrl}/netmirror/watch-tmdb/27205?type=movie`);
+    assert.equal(htmlRes.status, 200);
+    assert.equal(htmlRes.headers.get('x-frame-options'), null);
+    assert.equal(htmlRes.headers.get('content-security-policy'), null);
+    const html = await htmlRes.text();
+    assert.match(html, /href="\/netmirror\/_astro\/Layout\.css"/);
+    assert.match(html, /src="\/netmirror\/_astro\/player\.js"/);
+    assert.match(html, /data-proxy-base="\/netmirror\/api\/proxy\/video"/);
+    assert.match(html, /data-cinova-netmirror-shim="1"/);
+    assert.doesNotMatch(html, /gpcasla\.org|disleksiaindonesia\.com|googletagmanager\.com/);
+
+    const jsRes = await fetch(`${baseUrl}/netmirror/_astro/player.js`);
+    const js = await jsRes.text();
+    assert.match(js, /"\/netmirror\/api\/proxy\/video"/);
+    assert.match(js, /`\/netmirror\/api\/embed-tmdb\/27205\?type=movie`/);
+
+    const cssRes = await fetch(`${baseUrl}/netmirror/_astro/Layout.css`);
+    const css = await cssRes.text();
+    assert.match(css, /url\(\/netmirror\/cf-fonts\/inter\.woff2\)/);
+
+    const pingRes = await fetch(`${baseUrl}/netmirror/x/ping`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ t: 1 }),
+    });
+    assert.equal(pingRes.status, 200);
+    assert.deepEqual(await pingRes.json(), { ok: true });
+
+    const redirRes = await fetch(`${baseUrl}/netmirror/redirect-test`, { redirect: 'manual' });
+    assert.equal(redirRes.status, 302);
+    assert.equal(redirRes.headers.get('location'), '/netmirror/watch-tmdb/27205?type=movie');
+
+    // SSRF double-slash check
+    const ssrfRes = await fetch(`${baseUrl}/netmirror//evil.example/steal`);
+    assert.equal(ssrfRes.status, 400);
+
+    // Ensure non-netmirror routes stay GET/HEAD only
+    const badPost = await fetch(`${baseUrl}/health`, { method: 'POST' });
+    assert.equal(badPost.status, 405);
+    assert.equal(upstreamCalls[0].origin, 'https://netmirror.live');
+  } finally {
+    await new Promise((resolve) => relay.close(resolve));
+  }
+
+  // Dedicated standalone NetMirror Render entrypoint works independently
+  const { createNetMirrorServer } = await import('../relay/netmirrorServer.mjs');
+  const nmServer = createNetMirrorServer({ fetchImpl: mockFetch, region: 'singapore' });
+  await new Promise((resolve) => nmServer.listen(0, '127.0.0.1', resolve));
+  const nmUrl = `http://127.0.0.1:${nmServer.address().port}`;
+  try {
+    const healthJson = await (await fetch(`${nmUrl}/health`)).json();
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.service, 'cinova-netmirror-proxy');
+    assert.equal(healthJson.region, 'singapore');
+
+    const nmHtmlRes = await fetch(`${nmUrl}/netmirror/watch-tmdb/27205?type=movie`);
+    assert.equal(nmHtmlRes.status, 200);
+    assert.match(await nmHtmlRes.text(), /data-cinova-netmirror-shim="1"/);
+
+    const unknownRes = await fetch(`${nmUrl}/resolve`);
+    assert.equal(unknownRes.status, 404);
+  } finally {
+    await new Promise((resolve) => nmServer.close(resolve));
   }
 });

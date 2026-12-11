@@ -11,3 +11,15 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+  - type: web
+    name: cinova-netmirror-proxy
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: echo "NetMirror proxy ready"
+    startCommand: node relay/netmirrorServer.mjs
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_ENV
+        value: production
