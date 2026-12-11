@@ -595,13 +595,15 @@ test('MovieBox Node relay exposes /health, /probe, /resolve and Worker cron ping
     assert.equal(streamJson.subtitles.length, 1);
     assert.ok(streamJson.subtitles[0].src.startsWith('/api/streams/subtitle?'));
 
-    // Verify startRenderKeepAlive pings RENDER_EXTERNAL_URL/health cleanly
+    // Verify startRenderKeepAlive pings RENDER_EXTERNAL_URL/health with the 9m self-ping tag
     const selfPings = [];
+    const selfPingHeaders = [];
     const stopKeepAlive = startRenderKeepAlive({
       externalUrl: `${relayBaseUrl}/`,
       intervalMs: 15,
-      fetchImpl: async (u) => {
+      fetchImpl: async (u, init = {}) => {
         selfPings.push(String(u));
+        selfPingHeaders.push(init.headers || {});
         return new Response('{"ok":true}', { status: 200 });
       },
     });
@@ -609,6 +611,7 @@ test('MovieBox Node relay exposes /health, /probe, /resolve and Worker cron ping
     stopKeepAlive();
     assert.ok(selfPings.length >= 1);
     assert.equal(selfPings[0], `${relayBaseUrl}/health`);
+    assert.equal(selfPingHeaders[0]['X-Render-Keep-Alive'], 'render-self-ping-9m');
 
     // Verify scheduled() handler pings MOVIEBOX_API_URL/health cleanly
     let pingedUrl = '';
@@ -2134,7 +2137,7 @@ test('relay/server.mjs reverse proxies /netmirror/*, rewrites paths, strips ad s
 
     if (parsed.pathname === '/watch-tmdb/27205') {
       return new Response(
-        `<!doctype html><html><head><link rel="stylesheet" href="/_astro/Layout.css"><script src="https://gpcasla.org/1/ad.js"></script><script src="https://www.googletagmanager.com/gtm.js"></script><script type="module" src="/_astro/player.js"></script></head><body><div id="player-config" data-proxy-base="/api/proxy/video"></div><script src="https://disleksiaindonesia.com/25"></script></body></html>`,
+        `<!doctype html><html><head><link rel="stylesheet" href="/_astro/Layout.css"><script src="https://gpcasla.org/1/ad.js"></script><script src="https://www.googletagmanager.com/gtm.js"></script><script>(function(){if(window.__cbAbRun)return;window.__cbAbRun=1;})()</script><script>navigator.serviceWorker.register("/sw.js")</script><script type="module" src="/_astro/player.js"></script></head><body><div id="player-config" data-proxy-base="/api/proxy/video" data-embeds="[{&quot;n&quot;:5,&quot;m&quot;:&quot;https://embed.vidrift.net/embed/movie/{tmdb}&quot;,&quot;sb&quot;:0},{&quot;n&quot;:6,&quot;m&quot;:&quot;https://vidly.pro/movie/{tmdb}&quot;,&quot;sb&quot;:0},{&quot;n&quot;:8,&quot;m&quot;:&quot;https://playapi1.pages.dev/embed/movie/{tmdb}&quot;,&quot;sb&quot;:0}]"></div><button data-srv="5">Server 5</button><button data-srv="6">Server 6</button><button data-srv="8">Server 8</button><iframe id="embed-frame"></iframe><script src="https://disleksiaindonesia.com/25"></script></body></html>`,
         {
           status: 200,
           headers: {
@@ -2148,7 +2151,7 @@ test('relay/server.mjs reverse proxies /netmirror/*, rewrites paths, strips ad s
 
     if (parsed.pathname === '/_astro/player.js') {
       return new Response(
-        'const base = "/api/proxy/video"; const r = await fetch(`/api/embed-tmdb/27205?type=movie`);',
+        'const cfg={adsEnabled:!0};const base = "/api/proxy/video"; const r = await fetch(`/api/embed-tmdb/27205?type=movie`);frame.removeAttribute("sandbox");',
         { status: 200, headers: { 'Content-Type': 'application/javascript; charset=utf-8' } }
       );
     }
@@ -2192,12 +2195,29 @@ test('relay/server.mjs reverse proxies /netmirror/*, rewrites paths, strips ad s
     assert.match(html, /src="\/netmirror\/_astro\/player\.js"/);
     assert.match(html, /data-proxy-base="\/netmirror\/api\/proxy\/video"/);
     assert.match(html, /data-cinova-netmirror-shim="1"/);
-    assert.doesNotMatch(html, /gpcasla\.org|disleksiaindonesia\.com|googletagmanager\.com/);
+    assert.match(html, /data-cinova-netmirror-adshield="1"/);
+    assert.doesNotMatch(
+      html,
+      /gpcasla\.org|disleksiaindonesia\.com|googletagmanager\.com|__cbAbRun|serviceWorker\.register|playapi1\.pages\.dev|vidly\.pro/
+    );
+    assert.doesNotMatch(html, /<button\b[^>]*data-srv="(?:6|8)"/);
+    assert.match(html, /embed\.vidrift\.net[^"]*?&quot;sb&quot;:1/);
+    assert.match(html, /<iframe id="embed-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-orientation-lock allow-pointer-lock">/);
 
     const jsRes = await fetch(`${baseUrl}/netmirror/_astro/player.js`);
     const js = await jsRes.text();
     assert.match(js, /"\/netmirror\/api\/proxy\/video"/);
     assert.match(js, /`\/netmirror\/api\/embed-tmdb\/27205\?type=movie`/);
+    assert.match(js, /adsEnabled:!1/);
+    assert.doesNotMatch(js, /\.removeAttribute\(["']sandbox["']\)/);
+
+    const abRes = await fetch(`${baseUrl}/netmirror/x/ab`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ st: 'ok' }),
+    });
+    assert.equal(abRes.status, 200);
+    assert.deepEqual(await abRes.json(), { ok: true });
 
     const cssRes = await fetch(`${baseUrl}/netmirror/_astro/Layout.css`);
     const css = await cssRes.text();
@@ -2229,6 +2249,12 @@ test('relay/server.mjs reverse proxies /netmirror/*, rewrites paths, strips ad s
 
   // Dedicated standalone NetMirror Render entrypoint works independently
   const { createNetMirrorServer } = await import('../relay/netmirrorServer.mjs');
+  const { RENDER_KEEP_ALIVE_INTERVAL_MS, RENDER_KEEP_ALIVE_MINUTES, RENDER_KEEP_ALIVE_TAG } =
+    await import('../relay/server.mjs');
+  assert.equal(RENDER_KEEP_ALIVE_MINUTES, 9);
+  assert.equal(RENDER_KEEP_ALIVE_INTERVAL_MS, 9 * 60 * 1000);
+  assert.equal(RENDER_KEEP_ALIVE_TAG, 'render-self-ping-9m');
+
   const nmServer = createNetMirrorServer({ fetchImpl: mockFetch, region: 'singapore' });
   await new Promise((resolve) => nmServer.listen(0, '127.0.0.1', resolve));
   const nmUrl = `http://127.0.0.1:${nmServer.address().port}`;
@@ -2237,6 +2263,8 @@ test('relay/server.mjs reverse proxies /netmirror/*, rewrites paths, strips ad s
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.service, 'cinova-netmirror-proxy');
     assert.equal(healthJson.region, 'singapore');
+    assert.equal(healthJson.keepAlive.tag, 'render-self-ping-9m');
+    assert.equal(healthJson.keepAlive.intervalMinutes, 9);
 
     const nmHtmlRes = await fetch(`${nmUrl}/netmirror/watch-tmdb/27205?type=movie`);
     assert.equal(nmHtmlRes.status, 200);

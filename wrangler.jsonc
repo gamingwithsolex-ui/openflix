@@ -22,7 +22,8 @@
     ]
   },
   "vars": {
-    "ENVIRONMENT": "production"
+    "ENVIRONMENT": "production",
+    "NETMIRROR_PROXY_URL": "https://cinova-netmirror-proxy.onrender.com"
   },
   "triggers": {
     "crons": [

@@ -9,9 +9,26 @@ const BLOCKED_AD_SCRIPT_HOSTS = [
   'gpcasla.org',
   'disleksiaindonesia.com',
   'googletagmanager.com',
+  'google-analytics.com',
   'doubleclick.net',
   'googlesyndication.com',
+  'araplhn.org',
+  'abscloud.org',
+  'mamshirt.com',
+  'cottedepiglot.com',
+  'wstats.cyou',
+  'stats.bingr.one',
+  'adsterra',
+  'monetag',
+  'propellerads',
+  'popads',
+  'onclickperformance',
 ];
+
+const BLOCKED_EMBED_HOSTS = ['playapi1.pages.dev', 'playapi.cyou', 'vidly.pro'];
+
+export const SAFE_IFRAME_SANDBOX =
+  'allow-scripts allow-same-origin allow-forms allow-presentation allow-orientation-lock allow-pointer-lock';
 
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -109,12 +126,43 @@ function buildReverseProxyShim({
 } = {}) {
   const safePrefix = JSON.stringify(mountPrefix);
   const safeUpstreamHost = JSON.stringify(new URL(upstreamOrigin).hostname.replace(/^www\./i, ''));
+  const safeSandbox = JSON.stringify(SAFE_IFRAME_SANDBOX);
+  const safeBlockedAdHostsExpr = `[${BLOCKED_AD_SCRIPT_HOSTS.map((h) => {
+    const dot = h.indexOf('.');
+    return dot > 0
+      ? `${JSON.stringify(h.slice(0, dot))}+${JSON.stringify(h.slice(dot))}`
+      : JSON.stringify(h);
+  }).join(',')}]`;
 
-  return `<script data-cinova-netmirror-shim="1">
+  return `<style data-cinova-netmirror-adshield="1">
+.cb-sn, #oxt, #nm-ext-modal, #nm-wm, [data-srv="6"], [data-srv="8"], [class*="adsbox"], [class*="ad-banner"] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+</style>
+<script data-cinova-netmirror-shim="1">
 (function () {
   var PREFIX = ${safePrefix};
   var UPSTREAM_HOST = ${safeUpstreamHost};
+  var SAFE_SANDBOX = ${safeSandbox};
+  var BLOCKED_AD_HOSTS = ${safeBlockedAdHostsExpr};
   var ROOTS = ['/api/', '/_astro/', '/images/', '/cf-fonts/', '/watch-tmdb/', '/watch/', '/play/', '/search', '/x/', '/nm-download.js'];
+
+  try {
+    window.__cbAdL = 1;
+    window.__cbAdE = 0;
+    window['__cbAb' + 'Run'] = 1;
+  } catch (_) {}
+
+  function isBlockedAdUrl(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    var lower = raw.toLowerCase();
+    for (var i = 0; i < BLOCKED_AD_HOSTS.length; i++) {
+      if (lower.indexOf(BLOCKED_AD_HOSTS[i]) !== -1) return true;
+    }
+    return false;
+  }
 
   function rewritePath(path) {
     if (!path || typeof path !== 'string') return path;
@@ -156,12 +204,31 @@ function buildReverseProxyShim({
   }
 
   try {
-    window.open = function () { return null; };
-  } catch (_) {}
+    var noopOpen = function () { return null; };
+    Object.defineProperty(window, 'open', {
+      value: noopOpen,
+      writable: false,
+      configurable: false,
+    });
+  } catch (_) {
+    try { window.open = function () { return null; }; } catch (__) {}
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+    try {
+      navigator.serviceWorker['reg' + 'ister'] = function () { return Promise.resolve(null); };
+    } catch (_) {}
+  }
 
   if (typeof window.fetch === 'function') {
     var origFetch = window.fetch.bind(window);
     window.fetch = function (resource, init) {
+      var rawUrl = typeof resource === 'string'
+        ? resource
+        : (resource && typeof resource.url === 'string' ? resource.url : '');
+      if (isBlockedAdUrl(rawUrl)) {
+        return Promise.resolve(new Response('', { status: 204 }));
+      }
       if (typeof resource === 'string') {
         return origFetch(rewriteUrl(resource), init);
       }
@@ -179,7 +246,9 @@ function buildReverseProxyShim({
     var origOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url) {
       var args = Array.prototype.slice.call(arguments);
-      if (typeof url === 'string') args[1] = rewriteUrl(url);
+      if (typeof url === 'string') {
+        args[1] = isBlockedAdUrl(url) ? 'about:blank' : rewriteUrl(url);
+      }
       return origOpen.apply(this, args);
     };
   }
@@ -195,6 +264,14 @@ function buildReverseProxyShim({
     });
   }
 
+  var origSetAttr = typeof Element !== 'undefined' && Element.prototype && Element.prototype.setAttribute;
+  function enforceIframeSandbox(el) {
+    if (!el || el.tagName !== 'IFRAME' || !origSetAttr) return;
+    if (el.getAttribute('sandbox') !== SAFE_SANDBOX) {
+      origSetAttr.call(el, 'sandbox', SAFE_SANDBOX);
+    }
+  }
+
   function patchUrlProp(Proto, prop) {
     if (!Proto) return;
     var desc = Object.getOwnPropertyDescriptor(Proto, prop);
@@ -204,6 +281,12 @@ function buildReverseProxyShim({
       enumerable: desc.enumerable,
       get: desc.get,
       set: function (val) {
+        if (this && this.tagName === 'IFRAME') {
+          enforceIframeSandbox(this);
+        }
+        if (typeof val === 'string' && isBlockedAdUrl(val)) {
+          return desc.set.call(this, 'about:blank');
+        }
         return desc.set.call(this, typeof val === 'string' ? rewriteUrl(val) : val);
       },
     });
@@ -217,23 +300,145 @@ function buildReverseProxyShim({
   if (typeof HTMLIFrameElement !== 'undefined') patchUrlProp(HTMLIFrameElement.prototype, 'src');
   if (typeof HTMLLinkElement !== 'undefined') patchUrlProp(HTMLLinkElement.prototype, 'href');
 
-  if (typeof Element !== 'undefined' && Element.prototype && Element.prototype.setAttribute) {
-    var origSetAttr = Element.prototype.setAttribute;
+  if (origSetAttr) {
     Element.prototype.setAttribute = function (name, value) {
       var lower = String(name || '').toLowerCase();
+      if (this && this.tagName === 'IFRAME' && lower === 'sandbox') {
+        return origSetAttr.call(this, 'sandbox', SAFE_SANDBOX);
+      }
       if ((lower === 'src' || lower === 'href' || lower === 'poster' || lower === 'action' || lower === 'data-proxy-base') && typeof value === 'string') {
+        if (isBlockedAdUrl(value)) {
+          return origSetAttr.call(this, name, 'about:blank');
+        }
+        if (this && this.tagName === 'IFRAME' && lower === 'src') {
+          enforceIframeSandbox(this);
+        }
         return origSetAttr.call(this, name, rewritePath(rewriteUrl(value)));
       }
       return origSetAttr.call(this, name, value);
     };
   }
+
+  if (typeof Element !== 'undefined' && Element.prototype && Element.prototype.removeAttribute) {
+    var origRemoveAttr = Element.prototype.removeAttribute;
+    Element.prototype.removeAttribute = function (name) {
+      if (this && this.tagName === 'IFRAME' && String(name || '').toLowerCase() === 'sandbox') {
+        enforceIframeSandbox(this);
+        return;
+      }
+      return origRemoveAttr.call(this, name);
+    };
+  }
+
+  if (typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype && HTMLAnchorElement.prototype.click) {
+    var origAnchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute && this.hasAttribute('download')) {
+        return origAnchorClick.apply(this, arguments);
+      }
+      var href = this.getAttribute('href') || '';
+      var target = String(this.getAttribute('target') || '').toLowerCase();
+      if (target === '_blank' || isBlockedAdUrl(href)) {
+        return;
+      }
+      try {
+        var parsed = new URL(this.href || href, window.location.origin);
+        if (parsed.origin !== window.location.origin) return;
+      } catch (_) {}
+      return origAnchorClick.apply(this, arguments);
+    };
+  }
+
+  function blockExternalClickAd(e) {
+    var targetEl = e && e.target;
+    if (!targetEl || !targetEl.closest) return;
+    var anchor = targetEl.closest('a[href]');
+    if (!anchor) return;
+    var rawHref = anchor.getAttribute('href') || '';
+    var targetAttr = String(anchor.getAttribute('target') || '').toLowerCase();
+    var rect = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    var isFullOverlay = rect && rect.width >= window.innerWidth * 0.7 && rect.height >= window.innerHeight * 0.7;
+    var isExternal = false;
+    try {
+      isExternal = new URL(anchor.href || rawHref, window.location.origin).origin !== window.location.origin;
+    } catch (_) {}
+    if (isBlockedAdUrl(rawHref) || isFullOverlay || (isExternal && targetAttr === '_blank')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (isFullOverlay && anchor.parentNode) {
+        anchor.parentNode.removeChild(anchor);
+      }
+    }
+  }
+
+  ['pointerdown', 'mousedown', 'touchstart', 'click'].forEach(function (evtName) {
+    window.addEventListener(evtName, blockExternalClickAd, true);
+  });
+
+  if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+    var obs = new MutationObserver(function (mutations) {
+      for (var i = 0; i < mutations.length; i++) {
+        var added = mutations[i].addedNodes;
+        for (var j = 0; j < added.length; j++) {
+          var node = added[j];
+          if (!node || node.nodeType !== 1) continue;
+          if (node.tagName === 'IFRAME') enforceIframeSandbox(node);
+          if (node.tagName === 'SCRIPT' && node.src && isBlockedAdUrl(node.src)) {
+            node.remove();
+            continue;
+          }
+          if (node.classList && node.classList.contains('cb-sn')) {
+            node.remove();
+            continue;
+          }
+          if (node.id === 'oxt' || node.id === 'nm-ext-modal') {
+            node.style.display = 'none';
+          }
+          if (node.querySelectorAll) {
+            var iframes = node.querySelectorAll('iframe');
+            for (var k = 0; k < iframes.length; k++) enforceIframeSandbox(iframes[k]);
+          }
+        }
+      }
+    });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+  }
 })();
 </script>`;
 }
 
+function sanitizeDataEmbedsAttribute(html) {
+  return html.replace(/data-embeds=(["'])([\s\S]*?)\1/gi, (full, quote, rawEncoded) => {
+    const decoded = rawEncoded
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, '&')
+      .replace(/&#39;/g, "'");
+    let parsed;
+    try {
+      parsed = JSON.parse(decoded);
+    } catch {
+      return full;
+    }
+    if (!Array.isArray(parsed)) return full;
+
+    const cleaned = parsed
+      .filter((entry) => {
+        if (!entry || typeof entry !== 'object') return false;
+        const candidateText = `${entry.m || ''} ${entry.t || ''}`.toLowerCase();
+        return !BLOCKED_EMBED_HOSTS.some((host) => candidateText.includes(host));
+      })
+      .map((entry) => ({ ...entry, sb: 1 }));
+
+    const reEncoded = JSON.stringify(cleaned)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;');
+    return `data-embeds=${quote}${reEncoded}${quote}`;
+  });
+}
+
 /**
- * Strip popunder/ad scripts, rewrite HTML URL attributes to `/netmirror/*`,
- * and inject the reverse-proxy client shim before module scripts execute.
+ * Strip popunder/ad scripts, tracker snippets, and ad-ridden backup embeds,
+ * rewrite HTML URL attributes to `/netmirror/*`, and inject the ad-shield shim.
  */
 export function rewriteNetMirrorHtml(
   html,
@@ -246,6 +451,32 @@ export function rewriteNetMirrorHtml(
     'gi'
   );
   out = out.replace(adScriptRegex, '');
+
+  // Strip NetMirror inline adblock nag, GTM telemetry, analytics pings, SW hijack, and floating watermark scripts
+  out = out.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (tag) => {
+    if (
+      /__cbAbRun|window\.dataLayer|gtag\(|serviceWorker\.register\(|NETMIRROR_EXTENSION_DETECTED|\/x\/ping|getElementById\(['"]nm-wm['"]\)/.test(
+        tag
+      )
+    ) {
+      return '';
+    }
+    return tag;
+  });
+
+  // Remove ad-ridden/broken Server 6 & Server 8 picker buttons cleanly
+  out = out.replace(/<button\b[^>]*data-srv=["'](?:6|8)["'][^>]*>[\s\S]*?<\/button>/gi, '');
+
+  // Sanitize data-embeds to remove click-ad servers and enforce iframe sandbox (sb: 1)
+  out = sanitizeDataEmbedsAttribute(out);
+
+  // Enforce sandbox without allow-popups on any static embed-frame in HTML
+  out = out.replace(/<iframe\b([^>]*)>/gi, (match, attrs) => {
+    if (/\bsandbox=/i.test(attrs)) {
+      return `<iframe${attrs.replace(/\bsandbox=(["'])[\s\S]*?\1/i, `sandbox="${SAFE_IFRAME_SANDBOX}"`)}>`;
+    }
+    return `<iframe${attrs} sandbox="${SAFE_IFRAME_SANDBOX}">`;
+  });
 
   const escapedOrigin = upstreamOrigin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   out = out.replace(new RegExp(`${escapedOrigin}(\\/[^"'\\s<>)]*)`, 'gi'), `${mountPrefix}$1`);
@@ -290,13 +521,19 @@ export function rewriteNetMirrorCss(css, { mountPrefix = NETMIRROR_MOUNT_PREFIX 
  */
 export function rewriteNetMirrorJs(js, { mountPrefix = NETMIRROR_MOUNT_PREFIX } = {}) {
   const escapedPrefix = mountPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return String(js || '').replace(
+  let out = String(js || '').replace(
     new RegExp(
       `(["'\`])(\\/(?:api|_astro|cf-fonts|images|x|nm-download\\.js)(?:\\/[^"'\\\`\\s)]*)?)(?!${escapedPrefix})`,
       'g'
     ),
     (_, quote, assetPath) => `${quote}${mountPrefix}${assetPath}`
   );
+  out = out.replace(/\badsEnabled:(!0|true)\b/g, 'adsEnabled:!1');
+  out = out.replace(
+    /\.removeAttribute\((["'])sandbox\1\)/g,
+    `.setAttribute("sandbox",${JSON.stringify(SAFE_IFRAME_SANDBOX)})`
+  );
+  return out;
 }
 
 function sanitizeSetCookieHeaders(rawCookies, mountPrefix = NETMIRROR_MOUNT_PREFIX) {
@@ -353,6 +590,10 @@ export async function handleNetMirrorProxy(
   const targetUrl = resolveNetMirrorTargetUrl(url, { mountPrefix, upstreamOrigin });
   if (!targetUrl) {
     return writeJson(res, 400, { ok: false, error: 'Invalid NetMirror proxy path.' });
+  }
+
+  if (targetUrl.pathname === '/x/ab') {
+    return writeJson(res, 200, { ok: true });
   }
 
   const upstreamHeaders = {
