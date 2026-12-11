@@ -58,6 +58,11 @@ export function createRelayServer({
         ok: true,
         service: 'cinova-moviebox-relay',
         region,
+        keepAlive: {
+          tag: RENDER_KEEP_ALIVE_TAG,
+          intervalMinutes: resolveKeepAliveMinutes(),
+          enabled: Boolean(process.env.RENDER_EXTERNAL_URL),
+        },
         time: new Date().toISOString(),
       });
     }
@@ -189,9 +194,20 @@ export function createRelayServer({
   });
 }
 
+export const RENDER_KEEP_ALIVE_MINUTES = 9;
+export const RENDER_KEEP_ALIVE_INTERVAL_MS = RENDER_KEEP_ALIVE_MINUTES * 60 * 1000;
+export const RENDER_KEEP_ALIVE_TAG = 'render-self-ping-9m';
+
+export function resolveKeepAliveMinutes(rawMinutes = process.env.RENDER_KEEP_ALIVE_MINUTES) {
+  const parsed = Number(rawMinutes);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : RENDER_KEEP_ALIVE_MINUTES;
+}
+
 export function startRenderKeepAlive({
   externalUrl = process.env.RENDER_EXTERNAL_URL || '',
-  intervalMs = 14 * 60 * 1000,
+  intervalMs = resolveKeepAliveMinutes() * 60 * 1000,
+  tag = RENDER_KEEP_ALIVE_TAG,
+  serviceName = 'cinova-moviebox-relay',
   fetchImpl = fetch,
 } = {}) {
   const cleanUrl = String(externalUrl || '').trim().replace(/\/+$/, '');
@@ -201,7 +217,11 @@ export function startRenderKeepAlive({
     try {
       await fetchImpl(`${cleanUrl}/health`, {
         method: 'GET',
-        headers: { Accept: 'application/json' },
+        headers: {
+          Accept: 'application/json',
+          'X-Render-Keep-Alive': tag,
+          'User-Agent': `${serviceName}/${tag}`,
+        },
       });
     } catch {
       // Best-effort keep-alive ping
@@ -223,7 +243,9 @@ if (isMain) {
   const host = process.env.HOST || '0.0.0.0';
   const server = createRelayServer();
   server.listen(port, host, () => {
-    console.log(`[cinova-moviebox-relay] listening on http://${host}:${port}`);
-    startRenderKeepAlive();
+    console.log(
+      `[cinova-moviebox-relay] listening on http://${host}:${port} (${RENDER_KEEP_ALIVE_TAG}: ${resolveKeepAliveMinutes()}m)`
+    );
+    startRenderKeepAlive({ serviceName: 'cinova-moviebox-relay' });
   });
 }

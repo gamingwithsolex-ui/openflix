@@ -1,7 +1,11 @@
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { handleNetMirrorProxy, NETMIRROR_MOUNT_PREFIX } from './netmirrorProxy.mjs';
-import { startRenderKeepAlive } from './server.mjs';
+import {
+  RENDER_KEEP_ALIVE_TAG,
+  resolveKeepAliveMinutes,
+  startRenderKeepAlive,
+} from './server.mjs';
 
 function json(res, status, payload) {
   res.writeHead(status, {
@@ -34,10 +38,18 @@ export function createNetMirrorServer({
     }
 
     if (url.pathname === '/' || url.pathname === '/health') {
+      const effectiveExternalUrl =
+        process.env.RENDER_EXTERNAL_URL ||
+        (process.env.RENDER ? 'https://cinova-netmirror-proxy.onrender.com' : '');
       return json(res, 200, {
         ok: true,
         service: 'cinova-netmirror-proxy',
         region,
+        keepAlive: {
+          tag: RENDER_KEEP_ALIVE_TAG,
+          intervalMinutes: resolveKeepAliveMinutes(),
+          enabled: Boolean(effectiveExternalUrl),
+        },
         time: new Date().toISOString(),
       });
     }
@@ -53,9 +65,14 @@ const isMain =
 if (isMain) {
   const port = Number(process.env.PORT || 8081);
   const host = process.env.HOST || '0.0.0.0';
+  const externalUrl =
+    process.env.RENDER_EXTERNAL_URL ||
+    (process.env.RENDER ? 'https://cinova-netmirror-proxy.onrender.com' : '');
   const server = createNetMirrorServer();
   server.listen(port, host, () => {
-    console.log(`[cinova-netmirror-proxy] listening on http://${host}:${port}`);
-    startRenderKeepAlive();
+    console.log(
+      `[cinova-netmirror-proxy] listening on http://${host}:${port} (${RENDER_KEEP_ALIVE_TAG}: ${resolveKeepAliveMinutes()}m)`
+    );
+    startRenderKeepAlive({ externalUrl, serviceName: 'cinova-netmirror-proxy' });
   });
 }
