@@ -760,18 +760,14 @@ export default function TrailerPlayer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 sm:bg-black/90 backdrop-blur-md p-0 sm:p-4 lg:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#141414] flex flex-col w-full h-[100dvh] overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label={`Player and watch options for ${target.title}`}
-      onClick={onClose}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-6xl min-h-full sm:min-h-0 sm:max-h-[94dvh] rounded-none sm:rounded-2xl bg-[#141414] border-0 sm:border sm:border-white/15 shadow-2xl flex flex-col my-auto ${
-          isEmbedFullscreen
-            ? 'overflow-visible'
-            : 'overflow-y-auto sm:overflow-hidden animate-modal-enter'
+        className={`relative w-full h-full bg-[#141414] flex flex-col flex-1 min-h-0 ${
+          isEmbedFullscreen ? 'overflow-visible' : 'overflow-hidden'
         }`}
       >
         {/* Header */}
@@ -962,7 +958,8 @@ export default function TrailerPlayer({
                 )}
 
                 {usesHtml5Player ? (
-                  <div className="relative">
+                  <div className="relative bg-black w-full">
+                    <div className={isEmbedFullscreen ? 'w-full' : 'w-full max-w-[calc((max(100dvh,540px)-11rem)*16/9)] mx-auto'}>
                     <VideoPlayer
                       target={playerTarget}
                       sources={streamData.sources}
@@ -995,6 +992,7 @@ export default function TrailerPlayer({
                       }
                       onFullscreenChange={setVideoPseudoFullscreen}
                     />
+                    </div>
                     {upNextState?.nextEpisode && (
                       <div className="absolute inset-0 z-20 bg-black/88 backdrop-blur-sm flex items-center justify-center p-4">
                         <div className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-5 space-y-4">
@@ -1046,6 +1044,7 @@ export default function TrailerPlayer({
                   </div>
                 ) : (
                   <>
+                    <div className="bg-black w-full">
                     <div
                       ref={embedStageRef}
                       onMouseMove={scheduleHideEmbedFsBtn}
@@ -1055,7 +1054,7 @@ export default function TrailerPlayer({
                         setEmbedFsBtnVisible(false);
                       }}
                       className={`cinova-embed-stage relative w-full aspect-video bg-black ${
-                        isEmbedFullscreen ? 'is-fullscreen' : ''
+                        isEmbedFullscreen ? 'is-fullscreen' : 'max-w-[calc((max(100dvh,540px)-11rem)*16/9)] mx-auto'
                       }`}
                     >
                       <iframe
@@ -1203,11 +1202,13 @@ export default function TrailerPlayer({
                         </button>
                       )}
                     </div>
+                    </div>
                   </>
                 )}
               </div>
             ) : (
-              <div className="bg-black aspect-video w-full relative">
+              <div className="bg-black w-full">
+              <div className="aspect-video w-full max-w-[calc((max(100dvh,540px)-11rem)*16/9)] mx-auto relative">
                 {isBusy ? (
                   <div className="w-full h-full skeleton-shimmer flex flex-col items-center justify-center gap-2.5 p-6 text-center">
                     <Loader2 className="w-9 h-9 text-[#E50914] animate-spin" />
@@ -1257,6 +1258,7 @@ export default function TrailerPlayer({
                     </button>
                   </div>
                 )}
+              </div>
               </div>
             )}
 

@@ -1,5 +1,9 @@
 # Changelog
 
+- 2026-12-14 (`src/components/Navbar.jsx`, `tests/cinova.test.mjs`): Fixed the mobile Notifications dropdown clipping off the left edge of narrow viewports by anchoring it `fixed left-3 right-3 top-16` on `<640px` screens while preserving `sm:absolute sm:right-0 sm:w-96` on larger viewports.
+
+- 2026-12-14 (`src/components/TrailerPlayer.jsx`, `tests/cinova.test.mjs`): Converted the `TrailerPlayer` playback modal from a floating centered popup (`max-w-6xl`, `sm:rounded-2xl`, `sm:max-h-[94dvh]`) into a full-screen edge-to-edge player view (`fixed inset-0 z-50 w-full h-[100dvh]`) across mobile and desktop viewports while sizing the `16:9` stage to stay above the fold.
+
 - 2026-12-14 (`shared/apiHandlers.mjs`, `src/components/DownloadAppPage.jsx`, `tests/cinova.test.mjs`): Removed `sandbox` from `viduki` (Server 3), `vidfast` (Server 4), and `vidbackup` (Server 5) in `PROVIDER_CAPABILITIES` so embed players that block sandboxed iframes play normally under `installPlayerAdGuard`.
 
 - 2026-12-14 (`shared/apiHandlers.mjs`, `src/components/TrailerPlayer.jsx`, `tests/cinova.test.mjs`): Fixed `Server 1` HTML5 failover & chunk latency — restricted `TrailerPlayer.jsx`'s iframe `createServerFailoverWatchdog` strictly to `mode === 'iframe'` so HTML5 `<VideoPlayer>` is never aborted by the `8.5s` iframe boot timer, reduced `DEFAULT_MEDIA_CHUNK_BYTES` from `4 MB` to `1 MB`, and removed unconditional Render double-hop for `bcdnxw.*` so Cloudflare Workers stream CDN ranges directly first (falling back to Render only on `403/427/428/429`/`5xx`).

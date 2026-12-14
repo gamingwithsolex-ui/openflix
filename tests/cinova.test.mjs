@@ -997,6 +997,10 @@ test('Navbar includes K-Drama, Anime tabs and uses uploaded cinova-logo.png with
   assert.ok(navbar.includes('src="/cinova-logo.png"'), 'CinovaWordmark must render /cinova-logo.png');
   assert.ok(navbar.includes('overflow-x-auto no-scrollbar'), 'Desktop nav must isolate scrolling so search bar never overlaps My List');
   assert.ok(navbar.includes('shrink-0'), 'Right navbar controls must use shrink-0');
+  assert.ok(
+    navbar.includes('fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0'),
+    'Mobile notifications dropdown must stay bounded within narrow viewports'
+  );
 
   const app = fs.readFileSync(appPath, 'utf8');
   assert.ok(app.includes("activeTab === 'kdrama'"), 'App must render dedicated kdrama tab');
@@ -3044,6 +3048,8 @@ test('Server 1 optimizations sort external relay streams, resolve H5-first for m
   );
   assert.match(trailerPlayerCode, /streamData\?\.authorized &&\s*playbackMode === 'stream' &&\s*!streamLoading/);
   assert.match(trailerPlayerCode, /activeEmbedProvider\?\.mode === 'iframe'\s*&&\s*Boolean\(activeEmbedProvider\?\.supportsPlaybackEvents\)/);
+  assert.match(trailerPlayerCode, /fixed inset-0 z-50 bg-\[#141414\] flex flex-col w-full h-\[100dvh\] overflow-hidden/);
+  assert.doesNotMatch(trailerPlayerCode, /sm:max-h-\[94dvh\]|sm:rounded-2xl/);
 });
 
 test('Cinema Motion animations and original cinova-logo.png branding are wired across UI surfaces', () => {

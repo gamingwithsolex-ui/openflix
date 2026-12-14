@@ -262,12 +262,12 @@ export default function Navbar({
             </button>
 
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl bg-[#181818]/98 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden z-50 animate-fade-up">
-                <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+              <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96 max-h-[75dvh] flex flex-col rounded-xl bg-[#181818]/98 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden z-50 animate-fade-up">
+                <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
                   <span className="text-xs font-bold uppercase tracking-wider text-white">
                     New & Upcoming Spotlight
                   </span>
-                  <span className="text-[11px] text-[#808080]">Live from TMDB</span>
+                  <span className="text-[11px] text-[#808080] shrink-0">Live from TMDB</span>
                 </div>
                 <div className="max-h-80 overflow-y-auto divide-y divide-white/5">
                   {notifications.length === 0 ? (
