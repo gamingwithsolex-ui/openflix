@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">CINOVA</string>
+    <string name="cinova_app_url">https://cinova.coderxx.workers.dev/</string>
+    <string name="offline_title">Unable to connect to CINOVA</string>
+    <string name="offline_message">Check your internet connection and try again.</string>
+    <string name="retry_button">Retry</string>
+</resources>

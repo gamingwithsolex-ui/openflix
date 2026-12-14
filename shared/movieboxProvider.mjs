@@ -542,7 +542,7 @@ function parseQualityRank(label, codec = '') {
   const numMatch = String(label || '').match(/(\d{3,4})/);
   const res = numMatch ? Number(numMatch[1]) : 0;
   const resScore =
-    res === 1080 ? 40 : res === 720 ? 35 : res === 480 ? 25 : res === 2160 ? 20 : res === 360 ? 15 : 10;
+    res === 2160 ? 45 : res === 1080 ? 40 : res === 720 ? 35 : res === 480 ? 25 : res === 360 ? 15 : 10;
   // Universal browser codecs (H.264 / HLS) outrank HEVC by a large margin
   return (isHevc ? 0 : 100) + resScore;
 }
@@ -733,14 +733,21 @@ async function resolveFromExternalMovieBoxApi({
       const fallbackReferer = typeof rJson?.referer === 'string' ? rJson.referer : '';
       const sources = rawSources
         .filter((s) => isPlayableDirectMediaUrl(s?.url))
-        .map((s) => ({
-          label: String(s.label || 'Auto'),
-          url: buildProxiedStreamUrl(s.url, s.signCookie || '', s.referer || fallbackReferer),
-          type: String(
-            s.type || (s.url.toLowerCase().includes('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp4')
-          ),
-          codec: String(s.codec || (/hevc|265|hev1/i.test(s.url) ? 'hevc' : 'h264')),
-        }));
+        .map((s) => {
+          const label = String(s.label || 'Auto');
+          const codec = String(s.codec || (/hevc|265|hev1/i.test(s.url) ? 'hevc' : 'h264'));
+          return {
+            label,
+            url: buildProxiedStreamUrl(s.url, s.signCookie || '', s.referer || fallbackReferer),
+            type: String(
+              s.type || (s.url.toLowerCase().includes('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp4')
+            ),
+            codec,
+            _rank: parseQualityRank(label, codec),
+          };
+        })
+        .sort((a, b) => b._rank - a._rank)
+        .map(({ _rank, ...rest }) => rest);
       if (sources.length > 0) {
         const rawSubs = Array.isArray(rJson?.subtitles) ? rJson.subtitles : [];
         const subtitles = normalizeMovieBoxSubtitles(rawSubs, {
@@ -898,6 +905,7 @@ function parseH5TokenFromHeaders(headers) {
 
 async function getH5Session({
   memoryCache = null,
+  kvCache = null,
   fetchImpl = fetch,
   timeoutMs = 8500,
   forceRefresh = false,
@@ -913,6 +921,18 @@ async function getH5Session({
   }
 
   const work = (async () => {
+    let kvCachedOrigin = '';
+    if (!forceRefresh && kvCache) {
+      try {
+        kvCachedOrigin = (await kvCache.get(MOVIEBOX_H5_DOMAIN_CACHE_KEY)) || '';
+        if (kvCachedOrigin && memoryCache) {
+          memoryCache.set(MOVIEBOX_H5_DOMAIN_CACHE_KEY, kvCachedOrigin, MOVIEBOX_H5_DOMAIN_TTL_MS);
+        }
+      } catch {
+        // Ignore KV error
+      }
+    }
+
     // /media-player/get-domain returns both x-user bearer token and player origin in ~53 bytes,
     // avoiding the 378KB /home feed payload that intermittently times out from cloud relays.
     const domRes = await h5Request({
@@ -936,7 +956,7 @@ async function getH5Session({
     }
     if (!token) return { token: '', playerOrigin: '', status: lastStatus };
 
-    let playerOrigin = memoryCache?.get(MOVIEBOX_H5_DOMAIN_CACHE_KEY) || '';
+    let playerOrigin = memoryCache?.get(MOVIEBOX_H5_DOMAIN_CACHE_KEY) || kvCachedOrigin || '';
     if (forceRefresh || !playerOrigin) {
       let originRes = domRes;
       if (typeof originRes.json?.data !== 'string') {
@@ -956,6 +976,11 @@ async function getH5Session({
         playerOrigin = MOVIEBOX_H5_DEFAULT_ORIGIN;
       }
       memoryCache?.set(MOVIEBOX_H5_DOMAIN_CACHE_KEY, playerOrigin, MOVIEBOX_H5_DOMAIN_TTL_MS);
+      if (kvCache) {
+        kvCache
+          .put(MOVIEBOX_H5_DOMAIN_CACHE_KEY, playerOrigin, { expirationTtl: 6 * 60 * 60 })
+          .catch(() => {});
+      }
     }
 
     memoryCache?.set(MOVIEBOX_H5_TOKEN_CACHE_KEY, token, MOVIEBOX_H5_TTL_MS);
@@ -1075,6 +1100,7 @@ async function resolveMovieBoxH5({
   season = 1,
   episode = 1,
   memoryCache = null,
+  kvCache = null,
   fetchImpl = fetch,
   proxyUrls = true,
 }) {
@@ -1082,7 +1108,7 @@ async function resolveMovieBoxH5({
     return { sources: [], subtitles: [] };
   }
 
-  let session = await getH5Session({ memoryCache, fetchImpl });
+  let session = await getH5Session({ memoryCache, kvCache, fetchImpl });
   if (!session?.token) {
     return { sources: [], subtitles: [] };
   }
@@ -1102,7 +1128,7 @@ async function resolveMovieBoxH5({
         timeoutMs: 8000,
       });
       if (isH5AuthError(searchRes)) {
-        session = await getH5Session({ memoryCache, fetchImpl, forceRefresh: true });
+        session = await getH5Session({ memoryCache, kvCache, fetchImpl, forceRefresh: true });
         if (!session?.token) return { sources: [], subtitles: [] };
         searchRes = await h5Request({
           endpoint: '/subject/search',
@@ -1145,7 +1171,7 @@ async function resolveMovieBoxH5({
       timeoutMs: 8000,
     });
     if (isH5AuthError(playRes)) {
-      session = await getH5Session({ memoryCache, fetchImpl, forceRefresh: true });
+      session = await getH5Session({ memoryCache, kvCache, fetchImpl, forceRefresh: true });
       if (!session?.token) break;
       playRes = await h5Request({
         endpoint: '/subject/play',
@@ -1396,13 +1422,11 @@ export async function resolveMovieBoxDirect({
     proxyUrls,
   };
 
-  // TV series require H5 Web BFF + player Referer because Mobile BFF returns 23s notice clips.
-  // Movies try Mobile BFF first (resourceDetectors) and fall back to H5 Web BFF.
+  // H5 Web BFF succeeds cleanly on both movies and TV while Mobile BFF gateways currently return 406 on search;
+  // prefer H5 Web BFF first for all unpinned lookups and keep Mobile BFF as fallback (and primary when subjectId is explicit).
   const resolvers = explicitSubjectId
     ? [resolveMovieBoxMobile, resolveMovieBoxH5]
-    : mediaType === 'tv'
-      ? [resolveMovieBoxH5, resolveMovieBoxMobile]
-      : [resolveMovieBoxMobile, resolveMovieBoxH5];
+    : [resolveMovieBoxH5, resolveMovieBoxMobile];
 
   for (const resolver of resolvers) {
     const result = await resolver(opts);

@@ -63,9 +63,7 @@ export default function TrailerPlayer({
     target?.preferredMode === 'trailer' ? 'trailer' : 'stream'
   );
   const [retryTick, setRetryTick] = useState(0);
-  const [selectedEmbedProvider, setSelectedEmbedProvider] = useState(
-    preferences?.preferredProvider === 'vidlink' ? 'vidlink' : 'stream'
-  );
+  const [selectedEmbedProvider, setSelectedEmbedProvider] = useState('');
   const [providerNotice, setProviderNotice] = useState('');
   const [adBlockedCount, setAdBlockedCount] = useState(0);
 
@@ -76,7 +74,8 @@ export default function TrailerPlayer({
   const [embedFsBtnVisible, setEmbedFsBtnVisible] = useState(true);
   const [embedFullscreen, setEmbedFullscreen] = useState(false);
   const [embedPseudoFullscreen, setEmbedPseudoFullscreen] = useState(false);
-  const isEmbedFullscreen = embedFullscreen || embedPseudoFullscreen;
+  const [videoPseudoFullscreen, setVideoPseudoFullscreen] = useState(false);
+  const isEmbedFullscreen = embedFullscreen || embedPseudoFullscreen || videoPseudoFullscreen;
 
   const [activeSeason, setActiveSeason] = useState(target?.season ?? 1);
   const [activeEpisode, setActiveEpisode] = useState(target?.episode ?? 1);
@@ -143,13 +142,12 @@ export default function TrailerPlayer({
     setNavSeason(initialSeason);
     setEpisodes(Array.isArray(target?.episodes) ? target.episodes : []);
     setNavEpisodes(Array.isArray(target?.episodes) ? target.episodes : []);
-    setSelectedEmbedProvider(
-      preferences?.preferredProvider === 'vidlink' ? 'vidlink' : 'stream'
-    );
+    setSelectedEmbedProvider('');
     setProviderNotice('');
     setAdBlockedCount(0);
     setEmbedPseudoFullscreen(false);
     setEmbedFullscreen(false);
+    setVideoPseudoFullscreen(false);
     setUpNextState(null);
     setUpNextCountdown(null);
     latestPositionRef.current = { currentTime: initialResumeSeconds, duration: 0 };
@@ -453,14 +451,22 @@ export default function TrailerPlayer({
     () => embedProviders.find((p) => p.id === 'vidlink') || null,
     [embedProviders]
   );
+  const nextFailoverServer = useMemo(() => {
+    const idx = embedProviders.findIndex((p) => p.id === activeEmbedProvider?.id);
+    return idx >= 0 ? embedProviders[idx + 1] || null : null;
+  }, [embedProviders, activeEmbedProvider?.id]);
 
-  // Automatic failover from Server 2 iframe to Server 3 if the embed stalls or fails to start playback
+  // Only run blind boot/playback timers on iframe embeds that explicitly declare playback telemetry
+  // so HTML5 <VideoPlayer> handles its own stall/error recovery and click-to-play embeds are not evicted.
   useEffect(() => {
+    const isWatchdogProvider =
+      activeEmbedProvider?.mode === 'iframe' &&
+      Boolean(activeEmbedProvider?.supportsPlaybackEvents);
     if (
       !target?.id ||
       playbackMode !== 'stream' ||
-      activeEmbedProvider?.id !== 'vidsrc' ||
-      !vidlinkServer
+      !isWatchdogProvider ||
+      !nextFailoverServer
     ) {
       serverWatchdogRef.current?.dispose();
       serverWatchdogRef.current = null;
@@ -468,7 +474,7 @@ export default function TrailerPlayer({
     }
 
     const watchdog = createServerFailoverWatchdog({
-      serverLabel: vidsrcServerLabel,
+      serverLabel: activeEmbedProvider.name || 'Server 1',
       onFailover: (reasonText) => {
         fallbackToNextProvider(reasonText);
       },
@@ -496,9 +502,9 @@ export default function TrailerPlayer({
     target?.id,
     playbackMode,
     activeEmbedProvider?.id,
+    activeEmbedProvider?.name,
     activeEmbedProvider?.url,
-    vidsrcServerLabel,
-    vidlinkServer,
+    nextFailoverServer,
     fallbackToNextProvider,
   ]);
 
@@ -560,13 +566,27 @@ export default function TrailerPlayer({
   useEffect(() => {
     if (!target?.id || playbackMode !== 'stream') return undefined;
 
+    const EMBED_ORIGINS = new Set([
+      'https://embed.vidrift.net',
+      'https://www.viduki.net',
+      'https://vidfast.pro',
+      'https://vidfast.vc',
+      'https://vidly.pro',
+      'https://vidsrc.su',
+    ]);
+
     const handleMessage = (event) => {
-      if (event.origin === 'https://vidsrc.sh') {
-        const verdict = classifyVidsrcMessage(event.data, vidsrcServerLabel);
+      if (EMBED_ORIGINS.has(event.origin)) {
+        const verdict = classifyVidsrcMessage(
+          event.data,
+          activeEmbedProvider?.name || vidsrcServerLabel
+        );
         if (verdict.kind === 'fail') {
           if (!serverWatchdogRef.current?.failNow(verdict.reason)) {
             fallbackToNextProvider(verdict.reason);
           }
+        } else if (verdict.kind === 'buffering') {
+          serverWatchdogRef.current?.markBuffering();
         } else if (verdict.kind === 'playing') {
           serverWatchdogRef.current?.markPlaying();
           if (verdict.currentTime > 0 || verdict.duration > 0) {
@@ -645,6 +665,7 @@ export default function TrailerPlayer({
     playbackMode,
     activeItemMeta,
     episodeContext,
+    activeEmbedProvider?.name,
     vidsrcServerLabel,
     onSaveProgress,
     fallbackToNextProvider,
@@ -864,12 +885,11 @@ export default function TrailerPlayer({
         {/* Main Content Area: Player + Optional Episode Navigator Sidebar */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto">
           <div className="flex-1 min-w-0 flex flex-col">
-            {/* Stage */}
+            {/* Stage: mount stream player immediately once streamData finishes, without waiting on TMDB trailer metadata */}
             {(usesHtml5Player || activeEmbedProvider?.url) &&
             streamData?.authorized &&
             playbackMode === 'stream' &&
-            !isBusy &&
-            !error ? (
+            !streamLoading ? (
               <div className="bg-black">
                 {embedProviders.length > 0 && (
                   <div className="flex items-center gap-2 px-3 py-2 bg-[#080808] border-y border-white/10 overflow-x-auto no-scrollbar">
@@ -973,6 +993,7 @@ export default function TrailerPlayer({
                       onFallbackToTrailer={
                         youtubeVideos.length > 0 ? () => setPlaybackMode('trailer') : undefined
                       }
+                      onFullscreenChange={setVideoPseudoFullscreen}
                     />
                     {upNextState?.nextEpisode && (
                       <div className="absolute inset-0 z-20 bg-black/88 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1048,8 +1069,16 @@ export default function TrailerPlayer({
                         } — ${activeEmbedProvider.name}`}
                         allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                         allowFullScreen
+                        sandbox={activeEmbedProvider.sandbox || undefined}
                         referrerPolicy="strict-origin-when-cross-origin"
                         loading="eager"
+                        onLoad={() => {
+                          if (activeEmbedProvider?.mode === 'iframe') {
+                            serverWatchdogRef.current?.markBooted({
+                              triggerPlaybackCheck: Boolean(activeEmbedProvider?.supportsPlaybackEvents),
+                            });
+                          }
+                        }}
                         onError={() => {
                           const msg = `${activeEmbedProvider.name} failed to load.`;
                           if (!serverWatchdogRef.current?.failNow(msg)) {
@@ -1160,7 +1189,9 @@ export default function TrailerPlayer({
                       <span>
                         {activeEmbedProvider.id === 'vidlink'
                           ? `${activeEmbedProvider.name} supports timestamp resume & progress sync.`
-                          : `${activeEmbedProvider.name} is active; automatically switches to ${vidlinkServer?.name || 'Server 3'} if playback fails to load.`}
+                          : activeEmbedProvider.id === 'vidsrc'
+                          ? `${activeEmbedProvider.name} is active; automatically switches to ${vidlinkServer?.name || 'Server 3'} if playback fails to load.`
+                          : `${activeEmbedProvider.name} is active; switch anytime using the server selector above.`}
                       </span>
                       {initialResumeSeconds > 5 && activeEmbedProvider.id !== 'vidlink' && vidlinkServer && (
                         <button

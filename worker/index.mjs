@@ -1,5 +1,11 @@
 import { createApiHandler } from '../shared/apiHandlers.mjs';
 import {
+  buildLegacyAppBlockedHtmlResponse,
+  inspectCinovaAppRequest,
+  isUpdateEnforcementExemptPath,
+  shouldRedirectAppDownloadToChromeApk,
+} from '../shared/appUpdatePolicy.mjs';
+import {
   buildDynamicSitemapXml,
   buildSeoPayload,
   injectSeoIntoHtml,
@@ -9,6 +15,8 @@ import {
 } from '../shared/seoMetadata.mjs';
 
 const SECURITY_HEADERS = {
+  'Accept-CH': 'Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform',
+  'Critical-CH': 'Sec-CH-UA',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Permissions-Policy':
     'accelerometer=(), bluetooth=(), browsing-topics=(), camera=(), clipboard-write=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), interest-cohort=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=()',
@@ -187,12 +195,29 @@ export default {
       return handleDynamicSitemap(request, env, edgeCache, ctx);
     }
 
+    if (shouldRedirectAppDownloadToChromeApk(request, url.pathname)) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: 'https://cinova.coderxx.workers.dev/cinova.apk',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+        },
+      });
+    }
+
+    if (!isUpdateEnforcementExemptPath(url.pathname)) {
+      const appStatus = inspectCinovaAppRequest(request);
+      if (appStatus.isBlocked) {
+        return buildLegacyAppBlockedHtmlResponse({ appStatus });
+      }
+    }
+
     if (env.ASSETS) {
       const assetResponse = await env.ASSETS.fetch(request);
       if (url.pathname === '/cinova.apk' && assetResponse.ok) {
         const headers = new Headers(assetResponse.headers);
         headers.set('Content-Type', 'application/vnd.android.package-archive');
-        headers.set('Content-Disposition', 'attachment; filename="CINOVA-v1.0.0.apk"');
+        headers.set('Content-Disposition', 'attachment; filename="CINOVA-v1.3.0.apk"');
         headers.set('X-Content-Type-Options', 'nosniff');
         headers.set('Cache-Control', 'public, max-age=3600');
         return new Response(request.method === 'HEAD' ? null : assetResponse.body, {

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 120" fill="none" role="img" aria-label="VERTEXX BEYOND BASIC">
+  <!-- Geometric split V emblem matching VERTEXX brand identity -->
+  <g fill="#0D0D0D">
+    <!-- Left main stroke of V -->
+    <polygon points="8,14 40,14 62,84 52,104 8,14" />
+    <!-- Right sculpted prism arm with inner architectural notch -->
+    <polygon points="56,14 114,14 64,104 49,74 75,30 56,30" />
+  </g>
+
+  <!-- Wide industrial VERTEXX wordmark (custom vector paths for cross-OS pixel fidelity) -->
+  <g fill="#0D0D0D">
+    <!-- V -->
+    <path d="M138 22H150.5L172 60.5L193.5 22H206L177.8 70H166.2L138 22Z" />
+    <!-- E (Signature 3 horizontal bars) -->
+    <path d="M219 22H272V31.5H219V22ZM219 41.2H264V50.5H219V41.2ZM219 60.5H272V70H219V60.5Z" />
+    <!-- R -->
+    <path d="M289 22H328.5C337.8 22 343.5 27.2 343.5 35.8V39.2C343.5 46.8 338.8 51.6 330.8 52.8L345.2 70H331.4L318.2 53.5H300.2V70H289V22ZM300.2 31.4V44.4H326.8C330.5 44.4 332.5 42.6 332.5 39.2V36.4C332.5 33.1 330.5 31.4 326.8 31.4H300.2Z" />
+    <!-- T -->
+    <path d="M357 22H412V31.5H390.2V70H378.8V31.5H357V22Z" />
+    <!-- E (Signature 3 horizontal bars) -->
+    <path d="M424 22H477V31.5H424V22ZM424 41.2H469V50.5H424V41.2ZM424 60.5H477V70H424V60.5Z" />
+    <!-- X -->
+    <path d="M491 22H505L523.5 40.5L542 22H556L530.5 46L556.8 70H542.6L523.5 51.4L504.4 70H490.2L516.5 46L491 22Z" />
+    <!-- X -->
+    <path d="M567 22H581L599.5 40.5L618 22H632L606.5 46L632.8 70H618.6L599.5 51.4L580.4 70H566.2L592.5 46L567 22Z" />
+  </g>
+
+  <!-- Sub-tagline: BEYOND BASIC -->
+  <text
+    x="386"
+    y="102"
+    text-anchor="middle"
+    fill="#181818"
+    font-family="Inter, 'Space Grotesk', system-ui, -apple-system, sans-serif"
+    font-size="17"
+    font-weight="600"
+    letter-spacing="11"
+  >BEYOND BASIC</text>
+</svg>

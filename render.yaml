@@ -11,6 +11,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: RENDER_KEEP_ALIVE_MINUTES
+        value: "9"
   - type: web
     name: cinova-netmirror-proxy
     runtime: node
@@ -23,3 +25,5 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: RENDER_KEEP_ALIVE_MINUTES
+        value: "9"

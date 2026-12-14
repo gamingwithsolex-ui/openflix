@@ -73,7 +73,7 @@ export default function ContinueWatchingRow({
           onScroll={updateScroll}
           className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar scroll-smooth px-4 sm:px-8 lg:px-14 pb-2"
         >
-          {items.map((entry) => {
+          {items.map((entry, idx) => {
             const artUrl = getImageUrl(
               entry.stillPath || entry.backdropPath || entry.posterPath,
               entry.stillPath ? IMAGE_SIZES.still : entry.backdropPath ? IMAGE_SIZES.backdropMd : IMAGE_SIZES.posterMd
@@ -82,6 +82,7 @@ export default function ContinueWatchingRow({
               entry.duration > 0
                 ? Math.min(99, Math.max(4, Math.round((entry.currentTime / entry.duration) * 100)))
                 : 12;
+            const staggerDelay = `${Math.min(idx, 6) * 55}ms`;
             const key =
               entry.mediaType === 'tv'
                 ? `${entry.mediaType}-${entry.id}-s${entry.season || 1}e${entry.episode || 1}`
@@ -90,7 +91,8 @@ export default function ContinueWatchingRow({
             return (
               <article
                 key={key}
-                className="group/card relative shrink-0 w-[240px] sm:w-[276px] rounded-xl bg-[#181818] border border-white/10 hover:border-white/30 overflow-hidden transition shadow-lg"
+                style={{ '--stagger-delay': staggerDelay }}
+                className="animate-cinova-stagger group/card relative shrink-0 w-[240px] sm:w-[276px] rounded-xl bg-[#181818] border border-white/10 hover:border-white/30 overflow-hidden transition shadow-lg"
               >
                 <div
                   onClick={() => onResume(entry)}
@@ -134,8 +136,8 @@ export default function ContinueWatchingRow({
 
                   <div className="absolute inset-x-0 bottom-0 h-1.5 bg-white/20">
                     <div
-                      className="h-full bg-[#E50914] transition-all"
-                      style={{ width: `${pct}%` }}
+                      className="h-full bg-[#E50914] transition-all animate-cinova-progress"
+                      style={{ width: `${pct}%`, '--stagger-delay': `${Math.min(idx, 6) * 65 + 180}ms` }}
                     />
                   </div>
                 </div>

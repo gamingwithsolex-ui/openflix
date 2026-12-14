@@ -1,3 +1,5 @@
+import { LATEST_ANDROID_APP_VERSION } from './appUpdatePolicy.mjs';
+
 export const SITE_URL = 'https://cinova.coderxx.workers.dev';
 export const DEFAULT_OG_IMAGE = `${SITE_URL}/cinova-logo.png`;
 
@@ -11,6 +13,7 @@ export const TAB_TO_PATH = {
   search: '/search',
   mylist: '/watchlist',
   history: '/history',
+  download: '/download',
 };
 
 export const PATH_TO_TAB = {
@@ -24,6 +27,9 @@ export const PATH_TO_TAB = {
   '/watchlist': 'mylist',
   '/mylist': 'mylist',
   '/history': 'history',
+  '/download': 'download',
+  '/download-app': 'download',
+  '/download app': 'download',
 };
 
 export const ROUTE_META = {
@@ -113,6 +119,16 @@ export const ROUTE_META = {
     heading: 'Recently Watched History on CINOVA',
     summary: 'Review previously watched movies and individual TV episodes with timestamp progress.',
   },
+  download: {
+    name: 'Download App',
+    title: 'Download CINOVA Android App (APK) — Built by amaljoe | CINOVA',
+    description:
+      'Download the official CINOVA Android APK directly. Experience HD streaming, 3-server failover, landscape cinema fullscreen, Ad-Shield, and cloud Watchlist sync — built by amaljoe.',
+    robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+    heading: 'Download CINOVA for Android',
+    summary:
+      'Get the official featherweight CINOVA Android APK with full feature parity, custom landscape video fullscreen, built-in Ad-Shield, and cross-device D1 Watchlist sync.',
+  },
 };
 
 export const FAQ_ITEMS = [
@@ -161,14 +177,24 @@ export function parseTitlePath(pathname = '/') {
   };
 }
 
+function normalizePathname(pathname = '/') {
+  let raw = String(pathname || '/');
+  try {
+    raw = decodeURIComponent(raw);
+  } catch {
+    // Keep raw pathname if percent-encoding is malformed
+  }
+  return raw.replace(/\/+$/, '') || '/';
+}
+
 export function isKnownRoutePath(pathname = '/') {
-  const normalized = String(pathname || '/').replace(/\/+$/, '') || '/';
+  const normalized = normalizePathname(pathname);
   return Boolean(PATH_TO_TAB[normalized] || parseTitlePath(normalized));
 }
 
 export function parseInitialLocation(loc = typeof window !== 'undefined' ? window.location : null) {
   if (!loc) return { tab: 'home', query: '', titleRoute: null };
-  const normalizedPath = String(loc.pathname || '/').replace(/\/+$/, '') || '/';
+  const normalizedPath = normalizePathname(loc.pathname || '/');
   const titleRoute = parseTitlePath(normalizedPath);
   if (titleRoute) {
     return {
@@ -377,6 +403,24 @@ export function buildSeoPayload({
         { '@type': 'ListItem', position: 2, name: base.name, item: canonicalUrl },
       ],
     });
+    if (effectiveTab === 'download') {
+      graph.push({
+        '@type': 'SoftwareApplication',
+        name: 'CINOVA',
+        operatingSystem: 'Android 7.0+',
+        applicationCategory: 'EntertainmentApplication',
+        softwareVersion: LATEST_ANDROID_APP_VERSION,
+        downloadUrl: `${SITE_URL}/cinova.apk`,
+        url: canonicalUrl,
+        description: base.description,
+        author: {
+          '@type': 'Person',
+          name: 'amaljoe',
+          url: 'https://amal42.pages.dev',
+        },
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      });
+    }
   }
 
   if (Array.isArray(trendingItems) && trendingItems.length > 0 && base.robots.startsWith('index')) {
@@ -413,6 +457,7 @@ function buildNoscriptHtml(payload, trendingItems = []) {
     { href: '/kdrama', label: 'K-Drama' },
     { href: '/anime', label: 'Anime' },
     { href: '/trending', label: 'Trending' },
+    { href: '/download', label: 'Download App' },
     { href: '/search', label: 'Search' },
   ]
     .map((l) => `<a href="${escapeHtml(l.href)}">${escapeHtml(l.label)}</a>`)
@@ -509,6 +554,7 @@ export function buildDynamicSitemapXml(items = [], today = '2026-12-04') {
     { loc: `${SITE_URL}/kdrama`, changefreq: 'daily', priority: '0.9' },
     { loc: `${SITE_URL}/anime`, changefreq: 'daily', priority: '0.9' },
     { loc: `${SITE_URL}/trending`, changefreq: 'daily', priority: '0.9' },
+    { loc: `${SITE_URL}/download`, changefreq: 'weekly', priority: '0.85' },
     { loc: `${SITE_URL}/search`, changefreq: 'weekly', priority: '0.7' },
   ];
 

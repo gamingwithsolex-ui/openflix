@@ -13,6 +13,7 @@ export default function MovieCard({
   onToggleLike,
   onOpenDetails,
   layout = 'carousel',
+  staggerIndex = null,
 }) {
   const cardRef = useRef(null);
   const hoverTimerRef = useRef(null);
@@ -70,13 +71,19 @@ export default function MovieCard({
       ? 'w-full'
       : 'shrink-0 w-[144px] sm:w-[174px] lg:w-[192px]';
 
+  const staggerStyle =
+    Number.isFinite(staggerIndex) && staggerIndex >= 0 && staggerIndex < 8
+      ? { '--stagger-delay': `${staggerIndex * 45}ms` }
+      : undefined;
+
   return (
     <>
       <article
         ref={cardRef}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        className={`group relative ${sizeClass} select-none`}
+        style={staggerStyle}
+        className={`group relative ${sizeClass} select-none ${staggerStyle ? 'animate-cinova-stagger' : ''}`}
       >
         <div
           onClick={() => {

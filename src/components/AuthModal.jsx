@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Loader2, Lock, User, X } from 'lucide-react';
+import { CinovaWordmark } from './Navbar';
 
 export default function AuthModal({ onLogin, onRegister, onClose }) {
   const [mode, setMode] = useState('login');
@@ -41,8 +42,9 @@ export default function AuthModal({ onLogin, onRegister, onClose }) {
       >
         <div className="px-6 py-4 bg-[#080808] border-b border-white/10 flex items-center justify-between">
           <div>
+            <CinovaWordmark className="mb-1.5 [&_img]:h-5" />
             <p className="text-[11px] font-bold uppercase tracking-widest text-[#E50914]">
-              CINOVA Account Sync
+              Account Sync
             </p>
             <h2 className="text-lg font-bold text-white">
               {mode === 'login' ? 'Sign In' : 'Create Account'}

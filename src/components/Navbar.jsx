@@ -45,7 +45,7 @@ export function CinovaWordmark({ className = '' }) {
         alt="CINOVA"
         width="140"
         height="36"
-        className="h-7 sm:h-9 w-auto object-contain"
+        className="h-7 sm:h-9 w-auto object-contain transition-transform duration-200 hover:scale-[1.03]"
         decoding="async"
       />
     </span>
@@ -137,7 +137,7 @@ export default function Navbar({
 
   return (
     <header
-      className={`fixed top-0 inset-x-0 z-40 transition-colors duration-300 ${
+      className={`animate-cinova-bar-in fixed top-0 inset-x-0 z-40 transition-colors duration-300 ${
         scrolled || mobileMenuOpen
           ? 'bg-[#080808]/95 backdrop-blur-md border-b border-white/10 shadow-lg'
           : 'bg-gradient-to-b from-[#080808]/90 via-[#080808]/50 to-transparent'

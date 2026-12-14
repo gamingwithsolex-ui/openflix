@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#080808</color>
+    <color name="cinova_primary">#080808</color>
+    <color name="cinova_bg">#141414</color>
+    <color name="cinova_red">#E50914</color>
+</resources>

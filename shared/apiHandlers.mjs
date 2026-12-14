@@ -1,4 +1,12 @@
 import {
+  buildLegacyAppBlockedApiResponse,
+  inspectCinovaAppRequest,
+  LATEST_ANDROID_APP_VERSION,
+  LATEST_ANDROID_VERSION_CODE,
+  MIN_SUPPORTED_ANDROID_APP_VERSION,
+  MIN_SUPPORTED_ANDROID_VERSION_CODE,
+} from './appUpdatePolicy.mjs';
+import {
   buildMovieBoxMediaHeaders,
   convertSrtToVtt,
   isAllowedMovieBoxMediaUrl,
@@ -60,8 +68,8 @@ export const PROVIDER_CAPABILITIES = {
     supportsAutoErrorDetection: true,
     supportsSubtitles: true,
   },
-  vidsrc: {
-    id: 'vidsrc',
+  vidrift: {
+    id: 'vidrift',
     name: 'Server 2',
     mode: 'iframe',
     supportsSeek: false,
@@ -70,18 +78,18 @@ export const PROVIDER_CAPABILITIES = {
     supportsAutoErrorDetection: true,
     supportsSubtitles: false,
   },
-  vidlink: {
-    id: 'vidlink',
+  viduki: {
+    id: 'viduki',
     name: 'Server 3',
     mode: 'iframe',
     supportsSeek: false,
-    supportsStartTimeParam: true,
-    supportsPlaybackEvents: true,
+    supportsStartTimeParam: false,
+    supportsPlaybackEvents: false,
     supportsAutoErrorDetection: true,
     supportsSubtitles: false,
   },
-  netmirror: {
-    id: 'netmirror',
+  vidfast: {
+    id: 'vidfast',
     name: 'Server 4',
     mode: 'iframe',
     supportsSeek: false,
@@ -90,7 +98,40 @@ export const PROVIDER_CAPABILITIES = {
     supportsAutoErrorDetection: true,
     supportsSubtitles: false,
   },
+  vidbackup: {
+    id: 'vidbackup',
+    name: 'Server 5',
+    mode: 'iframe',
+    supportsSeek: false,
+    supportsStartTimeParam: false,
+    supportsPlaybackEvents: false,
+    supportsAutoErrorDetection: true,
+    supportsSubtitles: false,
+  },
 };
+
+const DIRECT_NETMIRROR_EMBEDS = [
+  {
+    cap: PROVIDER_CAPABILITIES.vidrift,
+    movieUrl: (id) => `https://embed.vidrift.net/embed/movie/${id}?brandColor=e50914`,
+    tvUrl: (id, se, ep) => `https://embed.vidrift.net/embed/tv/${id}/${se}/${ep}?brandColor=e50914`,
+  },
+  {
+    cap: PROVIDER_CAPABILITIES.viduki,
+    movieUrl: (id) => `https://www.viduki.net/1/movie/${id}`,
+    tvUrl: (id, se, ep) => `https://www.viduki.net/1/tv/${id}/${se}/${ep}`,
+  },
+  {
+    cap: PROVIDER_CAPABILITIES.vidfast,
+    movieUrl: (id) => `https://vidfast.pro/movie/${id}`,
+    tvUrl: (id, se, ep) => `https://vidfast.pro/tv/${id}/${se}/${ep}`,
+  },
+  {
+    cap: PROVIDER_CAPABILITIES.vidbackup,
+    movieUrl: (id) => `https://vidly.pro/movie/${id}?color=e50914`,
+    tvUrl: (id, se, ep) => `https://vidsrc.su/embed/tv/${id}/${se}/${ep}`,
+  },
+];
 
 export function resolveNetMirrorProxyBase(secrets = {}) {
   const raw = String(secrets?.NETMIRROR_PROXY_URL || '').trim().replace(/\/+$/, '');
@@ -102,44 +143,18 @@ export function resolveNetMirrorProxyBase(secrets = {}) {
 }
 
 /**
- * Builds the ordered embed provider list (VidSrc, VidLink, and optional NetMirror Server 4)
+ * Builds the verified ad-free / sandboxed embed provider list (`vidrift`, `viduki`, `vidfast`, `vidbackup`)
  * for movies and TV episodes.
  */
-export function buildEmbedProviders({
-  mediaType,
-  id,
-  season,
-  episode,
-  startAt = 0,
-  netmirrorBaseUrl = '',
-}) {
+export function buildEmbedProviders({ mediaType, id, season, episode }) {
   if (!/^\d+$/.test(String(id))) return [];
   const safeId = encodeURIComponent(String(id));
-  const startSeconds =
-    Number.isFinite(Number(startAt)) && Number(startAt) > 5 ? Math.floor(Number(startAt)) : 0;
-  const cleanNetmirrorBase = resolveNetMirrorProxyBase({ NETMIRROR_PROXY_URL: netmirrorBaseUrl });
 
   if (mediaType === 'movie') {
-    const vidlinkUrl = startSeconds > 0
-      ? `https://vidlink.pro/movie/${safeId}?starttime=${startSeconds}`
-      : `https://vidlink.pro/movie/${safeId}`;
-    const providers = [
-      {
-        ...PROVIDER_CAPABILITIES.vidsrc,
-        url: `https://vidsrc.sh/embed/movie/${safeId}`,
-      },
-      {
-        ...PROVIDER_CAPABILITIES.vidlink,
-        url: vidlinkUrl,
-      },
-    ];
-    if (cleanNetmirrorBase) {
-      providers.push({
-        ...PROVIDER_CAPABILITIES.netmirror,
-        url: `${cleanNetmirrorBase}/netmirror/watch-tmdb/${safeId}?type=movie`,
-      });
-    }
-    return providers;
+    return DIRECT_NETMIRROR_EMBEDS.map((entry) => ({
+      ...entry.cap,
+      url: entry.movieUrl(safeId),
+    }));
   }
 
   if (mediaType === 'tv') {
@@ -148,34 +163,33 @@ export function buildEmbedProviders({
     if (!/^\d+$/.test(resolvedSeason) || !/^\d+$/.test(resolvedEpisode)) return [];
     const safeSeason = encodeURIComponent(resolvedSeason);
     const safeEpisode = encodeURIComponent(resolvedEpisode);
-    const vidlinkUrl = startSeconds > 0
-      ? `https://vidlink.pro/tv/${safeId}/${safeSeason}/${safeEpisode}?starttime=${startSeconds}`
-      : `https://vidlink.pro/tv/${safeId}/${safeSeason}/${safeEpisode}`;
-    const providers = [
-      {
-        ...PROVIDER_CAPABILITIES.vidsrc,
-        url: `https://vidsrc.sh/embed/tv/${safeId}/${safeSeason}/${safeEpisode}`,
-      },
-      {
-        ...PROVIDER_CAPABILITIES.vidlink,
-        url: vidlinkUrl,
-      },
-    ];
-    if (cleanNetmirrorBase) {
-      providers.push({
-        ...PROVIDER_CAPABILITIES.netmirror,
-        url: `${cleanNetmirrorBase}/netmirror/watch-tmdb/${safeId}?type=tv&se=${safeSeason}&ep=${safeEpisode}`,
-      });
-    }
-    return providers;
+    return DIRECT_NETMIRROR_EMBEDS.map((entry) => ({
+      ...entry.cap,
+      url: entry.tvUrl(safeId, safeSeason, safeEpisode),
+    }));
   }
 
   return [];
 }
 
-export function buildMovieEmbedFallbacks({ mediaType, id, startAt = 0, netmirrorBaseUrl = '' }) {
+/**
+ * Assemble numbered Server 1..N providers keeping MovieBox HTML5 first as Server 1 (when available),
+ * followed by VidRift (Server 2), sandboxed Viduki (Server 3), sandboxed VidFast (Server 4), and sandboxed backup (Server 5).
+ */
+function assembleOrderedProviders({ embedProviders = [], hasStreamSources = false } = {}) {
+  const ordered = hasStreamSources
+    ? [PROVIDER_CAPABILITIES.stream, ...embedProviders]
+    : [...embedProviders];
+
+  return ordered.map((provider, idx) => ({
+    ...provider,
+    name: `Server ${idx + 1}`,
+  }));
+}
+
+export function buildMovieEmbedFallbacks({ mediaType, id, startAt = 0 }) {
   if (mediaType !== 'movie') return [];
-  return buildEmbedProviders({ mediaType, id, startAt, netmirrorBaseUrl });
+  return buildEmbedProviders({ mediaType, id, startAt });
 }
 
 export function buildStreamProviderTarget(providerUrl, { mediaType, id, season, episode }) {
@@ -437,7 +451,8 @@ function resolveCorsHeaders(request, secrets = {}) {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Credentials': 'true',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers':
+        'Content-Type, X-Cinova-Legacy-App, X-Cinova-App-Version, X-Cinova-Version-Code',
       Vary: 'Origin',
     };
   }
@@ -1054,33 +1069,55 @@ export function createApiHandler({
     }
   }
 
+  const DEFAULT_MEDIA_CHUNK_BYTES = 1 * 1024 * 1024;
+
+  function capOpenMediaRangeHeader(rangeHeader, rawUrl, maxChunkBytes = DEFAULT_MEDIA_CHUNK_BYTES) {
+    const cleaned = String(rangeHeader || '').trim();
+    if (!cleaned || String(rawUrl || '').toLowerCase().includes('.m3u8')) {
+      return cleaned;
+    }
+    const openMatch = cleaned.match(/^bytes=(\d+)-$/i);
+    if (!openMatch) {
+      return cleaned;
+    }
+    const start = Number(openMatch[1]);
+    if (!Number.isFinite(start) || start < 0) {
+      return cleaned;
+    }
+    return `bytes=${start}-${start + maxChunkBytes - 1}`;
+  }
+
   async function handleMediaProxy(request, url, corsHeaders) {
     const rawUrl = url.searchParams.get('u') || '';
     if (!isAllowedMovieBoxMediaUrl(rawUrl)) {
       return jsonResponse({ error: 'Media host is not allowed.' }, 403, {}, corsHeaders);
     }
 
+    const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
+    const rawRange = request.headers.get('Range') || '';
+    const effectiveRange = method === 'GET' ? capOpenMediaRangeHeader(rawRange, rawUrl) : rawRange;
+
     const upstreamHeaders = buildMovieBoxMediaHeaders({
       referer: url.searchParams.get('rf') || '',
       cookie: url.searchParams.get('ck') || '',
-      range: request.headers.get('Range') || '',
+      range: effectiveRange,
     });
-    const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
     const relayTarget = buildRelayMediaTarget(rawUrl, url);
     const relaySecret = secrets.MOVIEBOX_RELAY_SECRET?.trim() || '';
     const relayHeaders = {};
     if (upstreamHeaders.Range) relayHeaders.Range = upstreamHeaders.Range;
     if (relaySecret) relayHeaders.Authorization = `Bearer ${relaySecret}`;
 
-    const upstreamHost = new URL(rawUrl).hostname.toLowerCase();
-    const preferRelay = Boolean(relayTarget && upstreamHost.startsWith('bcdnxw.'));
-
     try {
-      let upstream = preferRelay
-        ? await fetchUpstreamMedia(relayTarget, method, relayHeaders)
-        : await fetchUpstreamMedia(rawUrl, method, upstreamHeaders);
+      let upstream;
+      try {
+        upstream = await fetchUpstreamMedia(rawUrl, method, upstreamHeaders);
+      } catch (err) {
+        if (!relayTarget) throw err;
+        upstream = await fetchUpstreamMedia(relayTarget, method, relayHeaders);
+      }
 
-      if (!preferRelay && relayTarget && [403, 427, 428, 429].includes(upstream.status)) {
+      if (relayTarget && (upstream.status >= 500 || [403, 427, 428, 429].includes(upstream.status))) {
         upstream = await fetchUpstreamMedia(relayTarget, method, relayHeaders);
       }
 
@@ -1162,14 +1199,12 @@ export function createApiHandler({
 
     const resolvedSeason = mediaType === 'tv' ? Number(season ?? 1) : undefined;
     const resolvedEpisode = mediaType === 'tv' ? Number(episode ?? 1) : undefined;
-    const netmirrorBaseUrl = resolveNetMirrorProxyBase(secrets);
     const embedProviders = buildEmbedProviders({
       mediaType,
       id,
       season,
       episode,
       startAt,
-      netmirrorBaseUrl,
     });
     const buildFallbackResponse = (reasonText) => {
       if (embedProviders.length > 0) {
@@ -1216,24 +1251,52 @@ export function createApiHandler({
     const providerUrl = secrets.STREAM_PROVIDER_URL?.trim();
     if (!providerUrl) {
       if (secrets.MOVIEBOX_ENABLED !== 'false') {
-        const movieboxResult = await resolveMovieBoxForTmdb({
-          mediaType,
-          id,
-          season: resolvedSeason ?? 1,
-          episode: resolvedEpisode ?? 1,
-          tmdbFetch,
-          memoryCache,
-          kvCache: kv,
-          secrets,
-          fetchImpl,
-        }).catch(() => ({ sources: [], subtitles: [] }));
+        const mbCacheKeyUrl = `https://cinova.internal/moviebox-resolved/v2/${mediaType}/${id}/s${resolvedSeason ?? 0}e${resolvedEpisode ?? 0}`;
+        let movieboxResult = null;
+
+        if (edgeCache) {
+          try {
+            const cachedMb = await edgeCache.match(new Request(mbCacheKeyUrl, { method: 'GET' }));
+            if (cachedMb) movieboxResult = await cachedMb.json().catch(() => null);
+          } catch {
+            // Ignore edge cache read error
+          }
+        }
+
+        if (!movieboxResult?.sources?.length) {
+          movieboxResult = await resolveMovieBoxForTmdb({
+            mediaType,
+            id,
+            season: resolvedSeason ?? 1,
+            episode: resolvedEpisode ?? 1,
+            tmdbFetch,
+            memoryCache,
+            kvCache: kv,
+            secrets,
+            fetchImpl,
+          }).catch(() => ({ sources: [], subtitles: [] }));
+
+          if (edgeCache && movieboxResult?.sources?.length > 0) {
+            const cacheRes = new Response(JSON.stringify(movieboxResult), {
+              headers: {
+                'Content-Type': 'application/json',
+                'Cache-Control': 'public, max-age=600',
+              },
+            });
+            bg(edgeCache.put(new Request(mbCacheKeyUrl, { method: 'GET' }), cacheRes));
+          }
+        }
 
         if (movieboxResult?.sources?.length > 0) {
+          const orderedProviders = assembleOrderedProviders({
+            embedProviders,
+            hasStreamSources: true,
+          });
           return jsonResponse(
             {
               authorized: true,
-              provider: 'Server 1',
-              capabilities: PROVIDER_CAPABILITIES.stream,
+              provider: orderedProviders[0]?.name || 'Server 1',
+              capabilities: orderedProviders[0] || PROVIDER_CAPABILITIES.stream,
               mediaType,
               id: Number(id),
               season: resolvedSeason,
@@ -1242,10 +1305,9 @@ export function createApiHandler({
               sources: movieboxResult.sources,
               subtitles: movieboxResult.subtitles || [],
               embedUrl: embedProviders[0]?.url || '',
-              providers: [PROVIDER_CAPABILITIES.stream, ...embedProviders],
-              reason: netmirrorBaseUrl
-                ? 'Server 1 is active with direct HTML5 streaming, with Server 2, Server 3, and Server 4 available as backups.'
-                : 'Server 1 is active with direct HTML5 streaming, with Server 2 and Server 3 available as backups.',
+              providers: orderedProviders,
+              reason:
+                'MovieBox HTML5 is active as Server 1 with automatic failover to Servers 2-5.',
             },
             200,
             {},
@@ -1318,11 +1380,16 @@ export function createApiHandler({
         return buildFallbackResponse(data?.reason);
       }
 
+      const orderedProviders = assembleOrderedProviders({
+        embedProviders,
+        hasStreamSources: sources.length > 0,
+      });
+
       return jsonResponse(
         {
           authorized: Boolean(data?.authorized) && sources.length > 0,
-          provider: 'Server 1',
-          capabilities: PROVIDER_CAPABILITIES.stream,
+          provider: orderedProviders[0]?.name || 'Server 1',
+          capabilities: orderedProviders[0] || PROVIDER_CAPABILITIES.stream,
           mediaType,
           id: Number(id),
           season: resolvedSeason,
@@ -1330,10 +1397,7 @@ export function createApiHandler({
           sources,
           subtitles,
           embedUrl: embedProviders[0]?.url || '',
-          providers:
-            sources.length > 0
-              ? [PROVIDER_CAPABILITIES.stream, ...embedProviders]
-              : embedProviders,
+          providers: orderedProviders,
           reason: data?.reason || '',
         },
         200,
@@ -1372,7 +1436,7 @@ export function createApiHandler({
     }
 
     try {
-      // Health & Stream capability
+      // Health & App Update Enforcement Policy
       if (request.method === 'GET' && url.pathname === '/api/health') {
         return jsonResponse(
           {
@@ -1382,11 +1446,36 @@ export function createApiHandler({
             ),
             playbackAuthorized: true,
             databaseReady: Boolean(db),
+            minAndroidVersion: MIN_SUPPORTED_ANDROID_APP_VERSION,
+            latestAndroidVersion: LATEST_ANDROID_APP_VERSION,
           },
           200,
           {},
           corsHeaders
         );
+      }
+
+      if (request.method === 'GET' && url.pathname === '/api/app/version') {
+        const appStatus = inspectCinovaAppRequest(request);
+        return jsonResponse(
+          {
+            minVersion: MIN_SUPPORTED_ANDROID_APP_VERSION,
+            minVersionCode: MIN_SUPPORTED_ANDROID_VERSION_CODE,
+            latestVersion: LATEST_ANDROID_APP_VERSION,
+            latestVersionCode: LATEST_ANDROID_VERSION_CODE,
+            downloadUrl: 'https://cinova.coderxx.workers.dev/download',
+            apkUrl: 'https://cinova.coderxx.workers.dev/cinova.apk',
+            client: appStatus,
+          },
+          200,
+          {},
+          corsHeaders
+        );
+      }
+
+      const appStatus = inspectCinovaAppRequest(request);
+      if (appStatus.isBlocked) {
+        return buildLegacyAppBlockedApiResponse({ appStatus, corsHeaders });
       }
 
       if (
@@ -1395,31 +1484,30 @@ export function createApiHandler({
       ) {
         const streamProviderConfigured = Boolean(secrets.STREAM_PROVIDER_URL?.trim());
         const movieboxEnabled = secrets.MOVIEBOX_ENABLED !== 'false';
-        const netmirrorEnabled = Boolean(resolveNetMirrorProxyBase(secrets));
         return jsonResponse(
           {
             provider: 'Server 1',
             configured: true,
             streamProviderConfigured,
             movieboxEnabled,
-            netmirrorEnabled,
+            directNetMirrorEmbeds: true,
             movieFallbacksAvailable: true,
             playbackAuthorized: true,
-            providers: netmirrorEnabled
-              ? ['Server 1', 'Server 2', 'Server 3', 'Server 4']
-              : ['Server 1', 'Server 2', 'Server 3'],
+            providers: ['Server 1', 'Server 2', 'Server 3', 'Server 4', 'Server 5'],
             capabilities: PROVIDER_CAPABILITIES,
             documentedRoutes: [
               '/embed/movie/{tmdbId}',
               '/embed/tv/{tmdbId}/{season}/{episode}',
             ],
             movieFallbacks: [
-              'https://vidsrc.sh/embed/movie/{tmdbId}',
-              'https://vidlink.pro/movie/{tmdbId}',
+              'https://embed.vidrift.net/embed/movie/{tmdbId}?brandColor=e50914',
+              'https://www.viduki.net/1/movie/{tmdbId}',
+              'https://vidfast.pro/movie/{tmdbId}',
+              'https://vidly.pro/movie/{tmdbId}?color=e50914',
             ],
             reason: streamProviderConfigured
-              ? 'The configured stream provider is ready.'
-              : 'Server 1 (Direct HD) is active with automatic failover to Server 2 and Server 3.',
+              ? 'The configured stream provider is ready alongside ad-free Server 1-5 playback.'
+              : 'MovieBox HTML5 is active as default Server 1, with VidRift (Server 2), Viduki (Server 3), VidFast (Server 4), and Backup (Server 5).',
           },
           200,
           {},

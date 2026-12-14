@@ -84,7 +84,7 @@ export default function MovieRow({
           onScroll={updateScrollButtons}
           className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar scroll-smooth px-4 sm:px-8 lg:px-14 pb-2"
         >
-          {items.map((item) => (
+          {items.map((item, idx) => (
             <MovieCard
               key={`${item.mediaType}-${item.id}`}
               item={item}
@@ -95,6 +95,7 @@ export default function MovieRow({
               onToggleSave={onToggleSave}
               onToggleLike={onToggleLike}
               onOpenDetails={onOpenDetails}
+              staggerIndex={idx}
             />
           ))}
         </div>

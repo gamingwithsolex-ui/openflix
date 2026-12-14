@@ -21,6 +21,7 @@ import {
   IMAGE_SIZES,
 } from '../services/tmdbService';
 import { getPlaybackProgress } from '../services/storageService';
+import { resolveStreamingSources } from '../services/streamingService';
 import { ModalSkeleton } from './LoadingSkeleton';
 import ErrorState from './ErrorState';
 
@@ -114,6 +115,20 @@ export default function MovieDetailsModal({
 
     return () => controller.abort();
   }, [details?.id, details?.mediaType, selectedSeason]);
+
+  // Warm stream cache in the background while user views title details
+  useEffect(() => {
+    if (!target?.id || !target?.mediaType) return undefined;
+    const controller = new AbortController();
+    resolveStreamingSources({
+      mediaType: target.mediaType,
+      id: target.id,
+      season: target.mediaType === 'tv' ? selectedSeason : undefined,
+      episode: target.mediaType === 'tv' ? 1 : undefined,
+      signal: controller.signal,
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [target?.id, target?.mediaType, selectedSeason]);
 
   const regularSeasons = useMemo(
     () => (details?.seasons || []).filter((s) => s.season_number >= 0),

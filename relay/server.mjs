@@ -101,6 +101,12 @@ export function createRelayServer({
         return json(res, 400, { ok: false, error: 'Missing title or subjectId query parameter.' });
       }
 
+      const resolveCacheKey = `relay:resolve:v1:${mediaType}:${subjectId || titles.join('|')}:${year}:${season}:${episode}`;
+      const cachedResolve = memoryCache.get(resolveCacheKey);
+      if (cachedResolve) {
+        return json(res, 200, cachedResolve);
+      }
+
       try {
         const result = await resolveMovieBoxDirect({
           titles,
@@ -113,10 +119,14 @@ export function createRelayServer({
           fetchImpl,
           proxyUrls: false,
         });
-        return json(res, 200, {
+        const payload = {
           ok: Boolean(result?.sources?.length),
           ...result,
-        });
+        };
+        if (payload.ok) {
+          memoryCache.set(resolveCacheKey, payload, 5 * 60 * 1000);
+        }
+        return json(res, 200, payload);
       } catch {
         return json(res, 502, { ok: false, sources: [], subtitles: [] });
       }

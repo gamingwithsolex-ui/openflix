@@ -1,6 +1,13 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Download, Loader2 } from 'lucide-react';
 import Navbar from './components/Navbar';
+import {
+  detectLegacyCinovaAndroidApp,
+  getCinovaAppUpdateState,
+  installAppUpdateFetchGuard,
+  LATEST_ANDROID_APP_VERSION,
+  openDownloadPageInBrowser,
+} from './utils/appVersion';
 import Hero from './components/Hero';
 import TopTenRow from './components/TopTenRow';
 import MovieRow from './components/MovieRow';
@@ -17,6 +24,7 @@ const TrailerPlayer = lazy(() => import('./components/TrailerPlayer'));
 const SearchPage = lazy(() => import('./components/SearchPage'));
 const MyListPage = lazy(() => import('./components/MyListPage'));
 const HistoryPage = lazy(() => import('./components/HistoryPage'));
+const DownloadAppPage = lazy(() => import('./components/DownloadAppPage'));
 const AuthModal = lazy(() => import('./components/AuthModal'));
 import {
   discoverTitles,
@@ -39,6 +47,7 @@ import {
   markNotificationsRead,
 } from './services/storageService';
 import {
+  SITE_URL,
   applySeoMetadata,
   getPathForTab,
   getPathForTitle,
@@ -102,7 +111,42 @@ export default function App() {
   const [trailerTarget, setTrailerTarget] = useState(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [readNotifIds, setReadNotifIds] = useState(() => getReadNotifications());
+  const [appUpdateState, setAppUpdateState] = useState(() => getCinovaAppUpdateState());
+  const [forcedUpdatePayload, setForcedUpdatePayload] = useState(null);
+  const [manualBrowserCopied, setManualBrowserCopied] = useState(false);
   const requestedExtraKeysRef = useRef(new Set());
+
+  const isLegacyUpdateBlocked =
+    Boolean(forcedUpdatePayload) || appUpdateState.isLegacy || detectLegacyCinovaAndroidApp();
+
+  useEffect(() => {
+    const state = getCinovaAppUpdateState();
+    setAppUpdateState(state);
+    const uninstallFetchGuard = installAppUpdateFetchGuard({
+      onUpdateRequired: (payload) => {
+        setForcedUpdatePayload(payload || { updateRequired: true });
+      },
+    });
+
+    const controller = new AbortController();
+    fetch('/api/app/version', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.client?.isBlocked) {
+          setForcedUpdatePayload(data.client);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      controller.abort();
+      uninstallFetchGuard();
+    };
+  }, []);
 
   const {
     user,
@@ -236,8 +280,9 @@ export default function App() {
     []
   );
 
-  // Initial catalog bootstrap
+  // Initial catalog bootstrap (skipped when an older Android app version is blocked)
   useEffect(() => {
+    if (isLegacyUpdateBlocked) return undefined;
     const controller = new AbortController();
 
     getGenreMaps({ signal: controller.signal })
@@ -252,7 +297,7 @@ export default function App() {
     }
 
     return () => controller.abort();
-  }, [loadSection, sectionFetchers]);
+  }, [isLegacyUpdateBlocked, loadSection, sectionFetchers]);
 
   // Lazy-load dedicated K-Drama and Anime tab rows on first visit
   useEffect(() => {
@@ -371,7 +416,7 @@ export default function App() {
       if (`${window.location.pathname}${window.location.search}` !== nextPath) {
         window.history.pushState(null, '', nextPath);
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: tab === 'download' ? 'auto' : 'smooth' });
     },
     [searchQuery]
   );
@@ -409,6 +454,20 @@ export default function App() {
       window.history.pushState(null, '', getPathForTab('search', searchQuery));
     }
   }, [activeTab, searchQuery]);
+
+  // Keep /download out of any in-app Android WebView by handing off directly to Chrome
+  useEffect(() => {
+    if (activeTab !== 'download') return;
+    const state = getCinovaAppUpdateState();
+    if (!state.isApp && typeof window?.CinovaApp?.openInBrowser !== 'function') return;
+    const res = openDownloadPageInBrowser({
+      downloadUrl: `${SITE_URL}/download`,
+      apkUrl: `${SITE_URL}/cinova.apk`,
+    });
+    if (res === 'external-bridge' || res === 'external-apk' || state.isLegacy) {
+      handleNavigate('home');
+    }
+  }, [activeTab, handleNavigate]);
 
   const notifications = useMemo(() => {
     const combined = [
@@ -556,7 +615,68 @@ export default function App() {
         onLogout={logout}
       />
 
-      {activeTab === 'search' ? (
+      {isLegacyUpdateBlocked && activeTab !== 'download' ? (
+        <main
+          role="dialog"
+          aria-modal="true"
+          aria-label="App update required"
+          data-testid="force-update-gate"
+          className="fixed inset-x-0 bottom-0 top-16 sm:top-[70px] z-40 flex items-center justify-center px-4 py-8 bg-gradient-to-b from-[#160507] via-[#0B0B0D] to-black overflow-y-auto"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[#141418]/95 border border-[#E50914]/50 p-6 sm:p-8 text-center shadow-2xl animate-modal-enter">
+            <img
+              src="/cinova-logo.png"
+              alt="CINOVA"
+              className="h-8 w-auto mx-auto mb-3 object-contain"
+            />
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E50914]/15 border border-[#E50914]/45 text-[#ff8a90] text-[11px] font-bold uppercase tracking-wider mb-4">
+              <Download className="w-3.5 h-3.5" />
+              Update Required
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-white mb-2">
+              {appUpdateState.currentVersion || forcedUpdatePayload?.currentVersion
+                ? `Update v${appUpdateState.currentVersion || forcedUpdatePayload?.currentVersion} → CINOVA v${LATEST_ANDROID_APP_VERSION}`
+                : `Update to Latest CINOVA v${LATEST_ANDROID_APP_VERSION}`}
+            </h1>
+            <p className="text-sm text-[#B8B8C2] leading-relaxed mb-6">
+              This older version of the CINOVA app can no longer continue. Update to the latest available version (v{LATEST_ANDROID_APP_VERSION}) to keep watching.
+            </p>
+            <div className="space-y-3">
+              <a
+                href="/download"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openDownloadPageInBrowser({
+                    downloadUrl: `${SITE_URL}/download`,
+                    apkUrl: `${SITE_URL}/cinova.apk`,
+                    onInAppNavigate: handleNavigate,
+                    onLegacyWebViewManualOpen: (targetUrl) => {
+                      navigator.clipboard?.writeText?.(targetUrl).catch(() => {});
+                      setManualBrowserCopied(true);
+                    },
+                  });
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#E50914] hover:bg-[#F40612] text-white text-sm font-bold shadow-md transition"
+              >
+                <Download className="w-4 h-4" />
+                {manualBrowserCopied
+                  ? 'Link Copied — Open Chrome & Paste'
+                  : `Update to v${LATEST_ANDROID_APP_VERSION} in Chrome`}
+              </a>
+              <a
+                href="/cinova.apk"
+                download={`CINOVA-v${LATEST_ANDROID_APP_VERSION}.apk`}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-semibold transition"
+              >
+                Download APK Directly
+              </a>
+            </div>
+            <p className="mt-4 text-[11px] text-[#8E8E99] break-all">
+              Or open in Chrome: {SITE_URL}/download
+            </p>
+          </div>
+        </main>
+      ) : activeTab === 'search' ? (
         <Suspense
           fallback={
             <main className="min-h-screen pt-24 pb-16 max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14">
@@ -612,6 +732,16 @@ export default function App() {
             onExploreHome={() => handleNavigate('home')}
           />
         </Suspense>
+      ) : activeTab === 'download' ? (
+        <Suspense
+          fallback={
+            <main className="min-h-screen pt-24 pb-16 max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14">
+              <GridSkeleton />
+            </main>
+          }
+        >
+          <DownloadAppPage onNavigate={handleNavigate} />
+        </Suspense>
       ) : (
         <main className="flex-1">
           {allMajorFailed ? (
@@ -630,6 +760,7 @@ export default function App() {
             <>
               <Hero
                 items={heroItems}
+                activeTab={activeTab}
                 genreMap={genreMap}
                 loading={heroLoading}
                 isSaved={isSaved}
@@ -771,7 +902,7 @@ export default function App() {
 
       <Suspense
         fallback={
-          detailsTarget || personTarget || trailerTarget || authOpen ? (
+          !isLegacyUpdateBlocked && (detailsTarget || personTarget || trailerTarget || authOpen) ? (
             <div
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px]"
               aria-busy="true"
@@ -782,7 +913,7 @@ export default function App() {
           ) : null
         }
       >
-        {detailsTarget && (
+        {!isLegacyUpdateBlocked && detailsTarget && (
           <MovieDetailsModal
             target={detailsTarget}
             region={preferences?.region || 'US'}
@@ -805,7 +936,7 @@ export default function App() {
           />
         )}
 
-        {personTarget && (
+        {!isLegacyUpdateBlocked && personTarget && (
           <PersonDetailsModal
             person={personTarget}
             onSelectTitle={(nextItem) => openTitleDetails(nextItem)}
@@ -816,7 +947,7 @@ export default function App() {
           />
         )}
 
-        {trailerTarget && (
+        {!isLegacyUpdateBlocked && trailerTarget && (
           <TrailerPlayer
             target={trailerTarget}
             region={preferences?.region || 'US'}
@@ -833,7 +964,7 @@ export default function App() {
           />
         )}
 
-        {authOpen && (
+        {!isLegacyUpdateBlocked && authOpen && (
           <AuthModal
             onLogin={login}
             onRegister={register}

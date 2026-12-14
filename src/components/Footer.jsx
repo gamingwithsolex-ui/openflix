@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, X } from 'lucide-react';
-import { FAQ_ITEMS, TAB_TO_PATH } from '../../shared/seoMetadata.mjs';
+import { ArrowUpRight, Smartphone, X } from 'lucide-react';
+import { FAQ_ITEMS, SITE_URL, TAB_TO_PATH } from '../../shared/seoMetadata.mjs';
+import { openDownloadPageInBrowser } from '../utils/appVersion';
 import { CinovaWordmark } from './Navbar';
 
 const INFO_CONTENT = {
   about: {
+    id: 'about',
     title: 'About CINOVA',
     body: 'CINOVA is a curated streaming discovery platform designed for exploring trending films, global series, cast details, official trailers, and lawful watch providers powered by The Movie Database (TMDB).',
   },
@@ -100,7 +102,7 @@ export default function Footer({ onNavigate } = {}) {
             </div>
           </section>
 
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
             <div className="space-y-2 max-w-md">
               <CinovaWordmark />
               <p className="text-xs text-[#808080] leading-relaxed">
@@ -108,18 +110,40 @@ export default function Footer({ onNavigate } = {}) {
               </p>
             </div>
 
-            <nav className="flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Footer navigation">
-              {links.map((link) => (
-                <button
-                  key={link.id}
-                  type="button"
-                  onClick={() => setActiveDoc(INFO_CONTENT[link.id])}
-                  className="text-xs sm:text-sm text-[#B3B3B3] hover:text-white transition cursor-pointer"
-                >
-                  {link.label}
-                </button>
-              ))}
-            </nav>
+            <div className="flex flex-col items-start md:items-end gap-3.5">
+              <nav className="flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Footer navigation">
+                {links.map((link) => (
+                  <button
+                    key={link.id}
+                    type="button"
+                    onClick={() => setActiveDoc(INFO_CONTENT[link.id])}
+                    className="text-xs sm:text-sm text-[#B3B3B3] hover:text-white transition cursor-pointer"
+                  >
+                    {link.label}
+                  </button>
+                ))}
+              </nav>
+
+              <a
+                href={TAB_TO_PATH.download || '/download'}
+                onClick={(e) => {
+                  if (onNavigate) {
+                    e.preventDefault();
+                    const res = openDownloadPageInBrowser({
+                      downloadUrl: `${SITE_URL}/download`,
+                      apkUrl: `${SITE_URL}/cinova.apk`,
+                      onInAppNavigate: onNavigate,
+                    });
+                    if (res === 'none') onNavigate('download');
+                  }
+                }}
+                className="cinova-shine-btn group inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#E50914]/15 hover:bg-[#E50914] border border-[#E50914]/45 hover:border-[#E50914] text-xs font-bold tracking-wider uppercase text-white shadow-[0_0_20px_rgba(229,9,20,0.2)] transition-all duration-300"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-[#ff6b72] group-hover:text-white transition-colors" />
+                <span>DOWNLOAD APP</span>
+                <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </a>
+            </div>
           </div>
 
           <div className="mt-8 pt-6 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#808080]">
@@ -171,6 +195,30 @@ export default function Footer({ onNavigate } = {}) {
               </button>
             </div>
             <p className="text-sm text-[#B3B3B3] leading-relaxed">{activeDoc.body}</p>
+            {activeDoc.id === 'about' && (
+              <div className="mt-5 pt-4 border-t border-white/10">
+                <a
+                  href={TAB_TO_PATH.download || '/download'}
+                  onClick={(e) => {
+                    if (onNavigate) {
+                      e.preventDefault();
+                      setActiveDoc(null);
+                      const res = openDownloadPageInBrowser({
+                        downloadUrl: `${SITE_URL}/download`,
+                        apkUrl: `${SITE_URL}/cinova.apk`,
+                        onInAppNavigate: onNavigate,
+                      });
+                      if (res === 'none') onNavigate('download');
+                    }
+                  }}
+                  className="cinova-shine-btn w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#E50914] hover:bg-[#F40612] text-xs font-bold tracking-wider uppercase text-white transition"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  <span>DOWNLOAD APP</span>
+                  <ArrowUpRight className="w-4 h-4" />
+                </a>
+              </div>
+            )}
           </div>
         </div>
       )}

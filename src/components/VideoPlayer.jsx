@@ -48,12 +48,19 @@ function formatTime(seconds) {
 }
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
-const BUFFER_STALL_STEPDOWN_MS = 6000;
+const BUFFER_STALL_STEPDOWN_MS = 8000;
+const BUFFER_STALL_FAILOVER_MS = 16000;
 
-function pickPreferredSourceIndex(sources = []) {
+export function pickPreferredSourceIndex(sources = []) {
   if (!Array.isArray(sources) || sources.length <= 1) return 0;
   const idx720 = sources.findIndex((s) => /\b720p\b/i.test(String(s?.label || '')));
-  return idx720 >= 0 ? idx720 : 0;
+  if (idx720 >= 0) return idx720;
+  const idx1080 = sources.findIndex((s) => /\b1080p\b/i.test(String(s?.label || '')));
+  if (idx1080 >= 0) return idx1080;
+  const idx480 = sources.findIndex((s) => /\b480p\b/i.test(String(s?.label || '')));
+  if (idx480 >= 0) return idx480;
+  const idxNon4k = sources.findIndex((s) => !/\b2160p|4k\b/i.test(String(s?.label || '')));
+  return idxNon4k >= 0 ? idxNon4k : 0;
 }
 
 export default function VideoPlayer({
@@ -157,27 +164,6 @@ export default function VideoPlayer({
     return () => clearTimeout(t);
   }, [qualityNotice]);
 
-  // Step down resolution automatically if direct MP4 buffering stalls > 6s
-  useEffect(() => {
-    if (
-      !loading ||
-      errorMsg ||
-      unsupportedFormat ||
-      isHlsSource(activeSource) ||
-      selectedIndex + 1 >= sources.length
-    ) {
-      return undefined;
-    }
-    const timer = setTimeout(() => {
-      const nextSrc = sources[selectedIndex + 1];
-      switchSourceQuality(
-        selectedIndex + 1,
-        `Switched to ${nextSrc?.label || 'lower quality'} for faster buffering`
-      );
-    }, BUFFER_STALL_STEPDOWN_MS);
-    return () => clearTimeout(timer);
-  }, [loading, errorMsg, unsupportedFormat, activeSource, selectedIndex, sources, switchSourceQuality]);
-
   const handleSourceFailure = useCallback(
     (msg) => {
       if (selectedIndex + 1 < sources.length) {
@@ -190,6 +176,55 @@ export default function VideoPlayer({
     },
     [selectedIndex, sources.length, onProviderError]
   );
+
+  // Wait up to 16s for initial moov/startup before failing over cleanly, or step down after 8s mid-playback stall
+  useEffect(() => {
+    if (
+      !loading ||
+      errorMsg ||
+      unsupportedFormat ||
+      isHlsSource(activeSource) ||
+      (duration > 0 && videoRef.current?.paused)
+    ) {
+      return undefined;
+    }
+
+    const isHighResInitial = /\b(?:2160|1080)p\b/i.test(String(activeSource?.label || ''));
+    if ((duration > 0 || isHighResInitial) && selectedIndex + 1 < sources.length) {
+      const stepDownTimer = setTimeout(() => {
+        const nextIdx =
+          duration === 0
+            ? sources.findIndex((s, i) => i > selectedIndex && !/\b(?:2160|1080)p\b/i.test(String(s?.label || '')))
+            : -1;
+        const resolvedIdx = nextIdx >= 0 ? nextIdx : selectedIndex + 1;
+        const nextSrc = sources[resolvedIdx];
+        switchSourceQuality(
+          resolvedIdx,
+          `Switched to ${nextSrc?.label || 'lower quality'} for faster buffering`
+        );
+      }, BUFFER_STALL_STEPDOWN_MS);
+      return () => clearTimeout(stepDownTimer);
+    }
+
+    const timeoutMs = duration > 0 ? 10000 : BUFFER_STALL_FAILOVER_MS;
+    const failoverTimer = setTimeout(() => {
+      setLoading(false);
+      const msg = 'Stream buffering took too long. Switching to the next server...';
+      setErrorMsg(msg);
+      onProviderError?.(msg);
+    }, timeoutMs);
+    return () => clearTimeout(failoverTimer);
+  }, [
+    loading,
+    errorMsg,
+    unsupportedFormat,
+    activeSource,
+    selectedIndex,
+    sources,
+    duration,
+    switchSourceQuality,
+    onProviderError,
+  ]);
 
   const scheduleHideControls = useCallback(() => {
     clearTimeout(hideTimerRef.current);
@@ -324,13 +359,17 @@ export default function VideoPlayer({
       return undefined;
     }
 
-    if (activeSource.type && video.canPlayType(activeSource.type) === '') {
+    const isUnsupportedHevc =
+      activeSource.codec === 'hevc' &&
+      video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') === '' &&
+      video.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"') === '';
+    if (isUnsupportedHevc || (activeSource.type && video.canPlayType(activeSource.type) === '')) {
       if (selectedIndex + 1 < sources.length) {
         setSelectedIndex(selectedIndex + 1);
       } else {
         setLoading(false);
         setUnsupportedFormat(true);
-        const msg = `Unsupported media format (${activeSource.type}) in this browser.`;
+        const msg = `Unsupported media format (${activeSource.codec === 'hevc' ? 'HEVC' : activeSource.type}) in this browser.`;
         setErrorMsg(msg);
         onProviderError?.(msg);
       }
@@ -705,16 +744,18 @@ export default function VideoPlayer({
             }}
             className="w-full h-full bg-black cursor-pointer object-contain"
           >
-            {subtitles.map((sub) => (
-              <track
-                key={`${sub.lang}-${sub.src}`}
-                kind="subtitles"
-                src={sub.src}
-                srcLang={sub.lang}
-                label={sub.label}
-                default={sub.lang === selectedSubtitle}
-              />
-            ))}
+            {subtitles
+              .filter((sub) => selectedSubtitle !== 'off' && sub.lang === selectedSubtitle)
+              .map((sub) => (
+                <track
+                  key={`${sub.lang}-${sub.src}`}
+                  kind="subtitles"
+                  src={sub.src}
+                  srcLang={sub.lang}
+                  label={sub.label}
+                  default
+                />
+              ))}
           </video>
         )}
 

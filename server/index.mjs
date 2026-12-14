@@ -14,6 +14,12 @@ import {
   createApiHandler,
   isSafeMediaUrl,
 } from '../shared/apiHandlers.mjs';
+import {
+  buildLegacyAppBlockedHtmlResponse,
+  inspectCinovaAppRequest,
+  isUpdateEnforcementExemptPath,
+  shouldRedirectAppDownloadToChromeApk,
+} from '../shared/appUpdatePolicy.mjs';
 import { createLocalD1Database } from './sqliteD1.mjs';
 
 export {
@@ -361,7 +367,7 @@ function serveStatic(req, res, url) {
   const ext = path.extname(filePath).toLowerCase();
   const headers = { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' };
   if (ext === '.apk') {
-    headers['Content-Disposition'] = 'attachment; filename="CINOVA-v1.0.0.apk"';
+    headers['Content-Disposition'] = 'attachment; filename="CINOVA-v1.3.0.apk"';
     headers['X-Content-Type-Options'] = 'nosniff';
   }
   res.writeHead(200, headers);
@@ -472,6 +478,27 @@ export function createServer({
     }
 
     if (req.method === 'GET' || req.method === 'HEAD') {
+      if (shouldRedirectAppDownloadToChromeApk(req, url.pathname)) {
+        res.writeHead(302, {
+          Location: '/cinova.apk',
+          'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+        });
+        res.end();
+        return;
+      }
+      if (!isUpdateEnforcementExemptPath(url.pathname)) {
+        const appStatus = inspectCinovaAppRequest(req);
+        if (appStatus.isBlocked) {
+          const blockedRes = buildLegacyAppBlockedHtmlResponse({ appStatus });
+          const outHeaders = {};
+          blockedRes.headers.forEach((value, key) => {
+            outHeaders[key] = value;
+          });
+          res.writeHead(blockedRes.status, outHeaders);
+          res.end(req.method === 'HEAD' ? undefined : await blockedRes.text());
+          return;
+        }
+      }
       return serveStatic(req, res, url);
     }
 

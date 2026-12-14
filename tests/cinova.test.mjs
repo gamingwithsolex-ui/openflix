@@ -122,7 +122,13 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
     const statusJson = await statusRes.json();
     assert.equal(statusJson.provider, 'Server 1');
     assert.equal(statusJson.playbackAuthorized, true);
-    assert.deepEqual(statusJson.providers, ['Server 1', 'Server 2', 'Server 3']);
+    assert.deepEqual(statusJson.providers, [
+      'Server 1',
+      'Server 2',
+      'Server 3',
+      'Server 4',
+      'Server 5',
+    ]);
 
     const badPath = await fetch(`${baseUrl}/api/tmdb/..%2Fetc`);
     assert.equal(badPath.status, 400);
@@ -132,10 +138,12 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
     const movie = await movieRes.json();
     assert.equal(movie.authorized, true);
     assert.equal(movie.provider, 'Server 1');
-    assert.equal(movie.embedUrl, 'https://vidsrc.sh/embed/movie/447365');
+    assert.equal(movie.embedUrl, 'https://embed.vidrift.net/embed/movie/447365?brandColor=e50914');
     assert.deepEqual(movie.providers, [
-      { ...PROVIDER_CAPABILITIES.vidsrc, name: 'Server 1', url: 'https://vidsrc.sh/embed/movie/447365' },
-      { ...PROVIDER_CAPABILITIES.vidlink, name: 'Server 2', url: 'https://vidlink.pro/movie/447365' },
+      { ...PROVIDER_CAPABILITIES.vidrift, name: 'Server 1', url: 'https://embed.vidrift.net/embed/movie/447365?brandColor=e50914' },
+      { ...PROVIDER_CAPABILITIES.viduki, name: 'Server 2', url: 'https://www.viduki.net/1/movie/447365' },
+      { ...PROVIDER_CAPABILITIES.vidfast, name: 'Server 3', url: 'https://vidfast.pro/movie/447365' },
+      { ...PROVIDER_CAPABILITIES.vidbackup, name: 'Server 4', url: 'https://vidly.pro/movie/447365?color=e50914' },
     ]);
 
     const tvRes = await fetch(`${baseUrl}/api/streams/tv/114472?season=1&episode=2`);
@@ -143,10 +151,12 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
     const tv = await tvRes.json();
     assert.equal(tv.authorized, true);
     assert.equal(tv.provider, 'Server 1');
-    assert.equal(tv.embedUrl, 'https://vidsrc.sh/embed/tv/114472/1/2');
+    assert.equal(tv.embedUrl, 'https://embed.vidrift.net/embed/tv/114472/1/2?brandColor=e50914');
     assert.deepEqual(tv.providers, [
-      { ...PROVIDER_CAPABILITIES.vidsrc, name: 'Server 1', url: 'https://vidsrc.sh/embed/tv/114472/1/2' },
-      { ...PROVIDER_CAPABILITIES.vidlink, name: 'Server 2', url: 'https://vidlink.pro/tv/114472/1/2' },
+      { ...PROVIDER_CAPABILITIES.vidrift, name: 'Server 1', url: 'https://embed.vidrift.net/embed/tv/114472/1/2?brandColor=e50914' },
+      { ...PROVIDER_CAPABILITIES.viduki, name: 'Server 2', url: 'https://www.viduki.net/1/tv/114472/1/2' },
+      { ...PROVIDER_CAPABILITIES.vidfast, name: 'Server 3', url: 'https://vidfast.pro/tv/114472/1/2' },
+      { ...PROVIDER_CAPABILITIES.vidbackup, name: 'Server 4', url: 'https://vidsrc.su/embed/tv/114472/1/2' },
     ]);
 
     const badStream = await fetch(`${baseUrl}/api/streams/invalid/abc`);
@@ -166,18 +176,24 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
   }
 });
 
-test('buildEmbedProviders builds Server 1 and Server 2 URLs with capabilities and optional startAt', () => {
+test('buildEmbedProviders builds ad-free embed URLs cleanly for movies and TV', () => {
   assert.deepEqual(buildEmbedProviders({ mediaType: 'movie', id: 447365 }), [
-    { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/movie/447365' },
-    { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/movie/447365' },
+    { ...PROVIDER_CAPABILITIES.vidrift, url: 'https://embed.vidrift.net/embed/movie/447365?brandColor=e50914' },
+    { ...PROVIDER_CAPABILITIES.viduki, url: 'https://www.viduki.net/1/movie/447365' },
+    { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.pro/movie/447365' },
+    { ...PROVIDER_CAPABILITIES.vidbackup, url: 'https://vidly.pro/movie/447365?color=e50914' },
   ]);
   assert.deepEqual(buildEmbedProviders({ mediaType: 'tv', id: 114472, season: 1, episode: 2, startAt: 145 }), [
-    { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/tv/114472/1/2' },
-    { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/tv/114472/1/2?starttime=145' },
+    { ...PROVIDER_CAPABILITIES.vidrift, url: 'https://embed.vidrift.net/embed/tv/114472/1/2?brandColor=e50914' },
+    { ...PROVIDER_CAPABILITIES.viduki, url: 'https://www.viduki.net/1/tv/114472/1/2' },
+    { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.pro/tv/114472/1/2' },
+    { ...PROVIDER_CAPABILITIES.vidbackup, url: 'https://vidsrc.su/embed/tv/114472/1/2' },
   ]);
   assert.deepEqual(buildMovieEmbedFallbacks({ mediaType: 'movie', id: 927085 }), [
-    { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/movie/927085' },
-    { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/movie/927085' },
+    { ...PROVIDER_CAPABILITIES.vidrift, url: 'https://embed.vidrift.net/embed/movie/927085?brandColor=e50914' },
+    { ...PROVIDER_CAPABILITIES.viduki, url: 'https://www.viduki.net/1/movie/927085' },
+    { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.pro/movie/927085' },
+    { ...PROVIDER_CAPABILITIES.vidbackup, url: 'https://vidly.pro/movie/927085?color=e50914' },
   ]);
   assert.deepEqual(buildMovieEmbedFallbacks({ mediaType: 'tv', id: 1399 }), []);
   assert.deepEqual(buildEmbedProviders({ mediaType: 'movie', id: '../bad' }), []);
@@ -291,12 +307,36 @@ test('classifyVidsrcMessage and createServerFailoverWatchdog automatically switc
   s3.fireAll();
   assert.deepEqual(reasons3, []);
   wd3.dispose();
+
+  // Case 4: Sustained mid-playback buffering switches away automatically unless playback resumes
+  assert.equal(classifyVidsrcMessage({ type: 'PLAYER_EVENT', data: { player_status: 'buffering' } }).kind, 'buffering');
+  const s4 = makeScheduler();
+  const reasons4 = [];
+  const wd4 = createServerFailoverWatchdog({
+    onFailover: (r) => reasons4.push(r),
+    schedule: s4.schedule,
+    cancel: s4.cancel,
+  });
+  wd4.markPlaying();
+  wd4.markBuffering();
+  assert.equal(s4.timers.size, 1);
+  wd4.markPlaying(); // resume cancels buffering timer
+  s4.fireAll();
+  assert.deepEqual(reasons4, []);
+  wd4.markBuffering();
+  s4.fireAll();
+  assert.deepEqual(reasons4, ['Server 1 buffered for too long.']);
+  wd4.dispose();
 });
 
-test('TrailerPlayer embeds without sandbox so providers play and avoids brand leaks or NexStream', () => {
+test('TrailerPlayer only applies per-provider sandbox safely and avoids brand leaks or NexStream', () => {
   const trailerPlayerPath = path.resolve(process.cwd(), 'src', 'components', 'TrailerPlayer.jsx');
   const content = fs.readFileSync(trailerPlayerPath, 'utf8');
-  assert.ok(!/\bsandbox\b/.test(content), 'TrailerPlayer must not set iframe sandbox');
+  assert.match(
+    content,
+    /sandbox=\{activeEmbedProvider\.sandbox \|\| undefined\}/,
+    'TrailerPlayer must only set sandbox dynamically from provider capability (MoonFlix ad isolation)'
+  );
   assert.match(
     content,
     /src=\{activeEmbedProvider\.url\}[\s\S]*?allow="autoplay; fullscreen; encrypted-media; picture-in-picture"/,
@@ -472,7 +512,16 @@ test('MovieBox end-to-end integration resolves HTML5 Server 1, proxies Range med
     assert.ok(json.sources[0].url.startsWith('/api/streams/media?'));
     assert.equal(json.subtitles.length, 1);
     assert.ok(json.subtitles[0].src.startsWith('/api/streams/subtitle?'));
-    assert.deepEqual(json.providers.map((p) => p.name), ['Server 1', 'Server 2', 'Server 3']);
+    assert.deepEqual(
+      json.providers.map((p) => `${p.id}:${p.name}`),
+      [
+        'stream:Server 1',
+        'vidrift:Server 2',
+        'viduki:Server 3',
+        'vidfast:Server 4',
+        'vidbackup:Server 5',
+      ]
+    );
 
     // Verify Range + Cookie media proxy & CORS headers
     const mediaRes = await fetch(`${baseUrl}${json.sources[0].url}`, { headers: { Range: 'bytes=0-4' } });
@@ -493,14 +542,22 @@ test('MovieBox end-to-end integration resolves HTML5 Server 1, proxies Range med
     const ssrfSub = await fetch(`${baseUrl}/api/streams/subtitle?u=${encodeURIComponent('https://evil.example.com/a.srt')}`);
     assert.equal(ssrfSub.status, 403);
 
-    // When MovieBox returns only trap clips, server renumbers embed fallbacks cleanly so Server 1 (VidSrc) is active
+    // When MovieBox returns only trap clips, server renumbers embed fallbacks cleanly so Server 1 (VidRift) is active
     mode = 'trap-only';
     const fbRes = await fetch(`${baseUrl}/api/streams/movie/27205`);
     const fbJson = await fbRes.json();
     assert.equal(fbJson.authorized, true);
     assert.equal(fbJson.provider, 'Server 1');
-    assert.equal(fbJson.embedUrl, 'https://vidsrc.sh/embed/movie/27205');
-    assert.deepEqual(fbJson.providers.map((p) => p.name), ['Server 1', 'Server 2']);
+    assert.equal(fbJson.embedUrl, 'https://embed.vidrift.net/embed/movie/27205?brandColor=e50914');
+    assert.deepEqual(
+      fbJson.providers.map((p) => `${p.id}:${p.name}`),
+      [
+        'vidrift:Server 1',
+        'viduki:Server 2',
+        'vidfast:Server 3',
+        'vidbackup:Server 4',
+      ]
+    );
   } finally {
     if (prevTmdbToken === undefined) delete process.env.TMDB_ACCESS_TOKEN;
     else process.env.TMDB_ACCESS_TOKEN = prevTmdbToken;
@@ -1582,7 +1639,11 @@ test('VideoPlayer and TrailerPlayer auto-hide controls cleanly without iframe sa
     'utf8'
   );
   assert.match(trailerPlayerCode, /embedFsBtnVisible \? 'opacity-100' : 'opacity-0 pointer-events-none'/);
-  assert.ok(!/\bsandbox\b/.test(trailerPlayerCode), 'TrailerPlayer must stay sandbox-free');
+  assert.match(
+    trailerPlayerCode,
+    /sandbox=\{activeEmbedProvider\.sandbox \|\| undefined\}/,
+    'TrailerPlayer must apply per-provider sandbox only when specified by provider capabilities'
+  );
 });
 
 test('no private credentials or Skip Intro code appear in client src/ files', () => {
@@ -1866,7 +1927,9 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
 
   const dlPayload = buildSeoPayload({ pathname: '/download' });
   assert.equal(dlPayload.canonicalUrl, 'https://cinova.coderxx.workers.dev/download');
-  assert.ok(dlPayload.jsonLdGraph.some((n) => n['@type'] === 'SoftwareApplication'));
+  const appSchemaNode = dlPayload.jsonLdGraph.find((n) => n['@type'] === 'SoftwareApplication');
+  assert.ok(appSchemaNode);
+  assert.equal(appSchemaNode.softwareVersion, '1.3.0');
 
   const apkStat = fs.statSync(path.resolve(process.cwd(), 'public', 'cinova.apk'));
   assert.ok(apkStat.size > 100_000, 'public/cinova.apk should contain the built release APK');
@@ -1906,8 +1969,208 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   assert.equal(workerApkRes.headers.get('Content-Type'), 'application/vnd.android.package-archive');
   assert.equal(
     workerApkRes.headers.get('Content-Disposition'),
-    'attachment; filename="CINOVA-v1.0.0.apk"'
+    'attachment; filename="CINOVA-v1.3.0.apk"'
   );
+
+  // Legacy APK (v1.0.0 / v1.1.0 / v1.2.0 / custom OEM WebView) update banner, Android v1.3.0 detection, & external browser opener
+  const {
+    detectLegacyCinovaAndroidApp,
+    getCinovaAppUpdateState,
+    LATEST_ANDROID_APP_VERSION,
+    openDownloadPageInBrowser,
+  } = await import('../src/utils/appVersion.js');
+  assert.equal(LATEST_ANDROID_APP_VERSION, '1.3.0');
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: { matchMedia: () => ({ matches: false }) },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+      },
+    }),
+    true
+  );
+  // Detects v1.0.0 WebView via Client Hints "Android WebView" even if Notification exists and "; wv)" was stripped
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: { Notification: function Notification() {}, matchMedia: () => ({ matches: false }) },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
+        userAgentData: {
+          brands: [
+            { brand: 'Android WebView', version: '134' },
+            { brand: 'Chromium', version: '134' },
+          ],
+        },
+      },
+    }),
+    true
+  );
+  // Detects v1.0.0 WebView via missing PushManager on HTTPS even if OEM WebView defines Notification
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: {
+        isSecureContext: true,
+        Notification: function Notification() {},
+        matchMedia: () => ({ matches: false }),
+      },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+      },
+    }),
+    true
+  );
+  // Real Android Chrome browser (Google Chrome brand + Notification + PushManager) stays false
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: {
+        isSecureContext: true,
+        Notification: function Notification() {},
+        PushManager: function PushManager() {},
+        matchMedia: () => ({ matches: false }),
+      },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+        userAgentData: {
+          brands: [
+            { brand: 'Google Chrome', version: '131' },
+            { brand: 'Chromium', version: '131' },
+          ],
+        },
+      },
+    }),
+    false
+  );
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: { Notification: function Notification() {}, matchMedia: () => ({ matches: false }) },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+      },
+    }),
+    true
+  );
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: { Notification: function Notification() {}, matchMedia: () => ({ matches: false }) },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+      },
+    }),
+    false
+  );
+  const v11State = getCinovaAppUpdateState({
+    win: {
+      CinovaApp: { getVersionCode: () => 2, getVersionName: () => '1.1.0' },
+      matchMedia: () => ({ matches: false }),
+    },
+    nav: {
+      userAgent:
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.1.0',
+    },
+  });
+  assert.equal(v11State.isApp, true);
+  assert.equal(v11State.isLegacy, true);
+  assert.equal(v11State.currentVersion, '1.1.0');
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: {
+        CinovaApp: { getVersionCode: () => 3, getVersionName: () => '1.2.0' },
+        matchMedia: () => ({ matches: false }),
+      },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.2.0',
+      },
+    }),
+    true
+  );
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: {
+        CinovaApp: { getVersionCode: () => 4, getVersionName: () => '1.3.0' },
+        matchMedia: () => ({ matches: false }),
+      },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.3.0',
+      },
+    }),
+    false
+  );
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: { matchMedia: () => ({ matches: false }) },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+      },
+    }),
+    false
+  );
+
+  let openedUrl = null;
+  assert.equal(
+    openDownloadPageInBrowser({
+      win: {
+        CinovaApp: {
+          openInBrowser: (u) => {
+            openedUrl = u;
+            return true;
+          },
+        },
+      },
+      downloadUrl: 'https://cinova.coderxx.workers.dev/download',
+      onInAppNavigate: () => {
+        throw new Error('Should prefer external CinovaApp bridge');
+      },
+    }),
+    'external-bridge'
+  );
+  assert.equal(openedUrl, 'https://cinova.coderxx.workers.dev/download');
+
+  let inAppTab = null;
+  assert.equal(
+    openDownloadPageInBrowser({
+      win: {},
+      downloadUrl: 'https://cinova.coderxx.workers.dev/download',
+      onInAppNavigate: (tab) => {
+        inAppTab = tab;
+      },
+    }),
+    'in-app'
+  );
+  assert.equal(inAppTab, 'download');
+
+  const appJsx = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.jsx'), 'utf8');
+  assert.match(appJsx, /detectLegacyCinovaAndroidApp/);
+  assert.match(appJsx, /getCinovaAppUpdateState/);
+  assert.match(appJsx, /openDownloadPageInBrowser/);
+  assert.match(appJsx, /top-16 sm:top-\[70px\]/);
+  assert.match(appJsx, /href="\/download"/);
+  assert.match(appJsx, /Update to the latest available version/i);
+
+  const mainActivityKt = fs.readFileSync(
+    path.resolve(process.cwd(), 'android', 'app', 'src', 'main', 'kotlin', 'com', 'cinova', 'app', 'MainActivity.kt'),
+    'utf8'
+  );
+  assert.match(mainActivityKt, /CinovaApp/);
+  assert.match(mainActivityKt, /setDownloadListener/);
+  assert.match(mainActivityKt, /openInBrowser/);
+  assert.match(mainActivityKt, /isDownloadOrUpdateUri/);
+  assert.match(mainActivityKt, /com\.android\.chrome/);
+
+  const manifestXml = fs.readFileSync(
+    path.resolve(process.cwd(), 'android', 'app', 'src', 'main', 'AndroidManifest.xml'),
+    'utf8'
+  );
+  assert.match(manifestXml, /<queries>/);
+  assert.match(manifestXml, /android\.intent\.category\.BROWSABLE/);
 });
 
 test('TMDB image proxy, expanded KV/Edge caching, getImageUrl, and Worker scheduled warmup work cleanly', async () => {
@@ -2033,65 +2296,87 @@ test('TMDB image proxy, expanded KV/Edge caching, getImageUrl, and Worker schedu
   }
 });
 
-test('Server 4 (NetMirror) provider routing and local/HTTPS filtering', async () => {
-  assert.deepEqual(
-    buildEmbedProviders({
-      mediaType: 'movie',
-      id: 27205,
-      netmirrorBaseUrl: 'https://cinova-moviebox-relay.onrender.com/',
-    }),
-    [
-      { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/movie/27205' },
-      { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/movie/27205' },
-      {
-        ...PROVIDER_CAPABILITIES.netmirror,
-        url: 'https://cinova-moviebox-relay.onrender.com/netmirror/watch-tmdb/27205?type=movie',
-      },
-    ]
-  );
-
-  assert.deepEqual(
-    buildEmbedProviders({
-      mediaType: 'tv',
-      id: 5920,
-      season: 2,
-      episode: 5,
-      netmirrorBaseUrl: 'http://127.0.0.1:8080',
-    }),
-    [
-      { ...PROVIDER_CAPABILITIES.vidsrc, url: 'https://vidsrc.sh/embed/tv/5920/2/5' },
-      { ...PROVIDER_CAPABILITIES.vidlink, url: 'https://vidlink.pro/tv/5920/2/5' },
-      {
-        ...PROVIDER_CAPABILITIES.netmirror,
-        url: 'http://127.0.0.1:8080/netmirror/watch-tmdb/5920?type=tv&se=2&ep=5',
-      },
-    ]
-  );
-
-  // Reject unsafe non-HTTPS / non-localhost bases
-  assert.equal(
-    buildEmbedProviders({
-      mediaType: 'movie',
-      id: 27205,
-      netmirrorBaseUrl: 'http://evil.example',
-    }).length,
-    2
-  );
-
-  // Backend /api/streams/* includes Server 4 when NETMIRROR_PROXY_URL is configured
+test('Server 1-4 place all ad-free embeds upfront and MovieBox HTML5 last as Server 5', async () => {
   const { createApiHandler } = await import('../shared/apiHandlers.mjs');
-  const apiHandler = createApiHandler({
-    secrets: {
-      MOVIEBOX_ENABLED: 'false',
-      NETMIRROR_PROXY_URL: 'http://127.0.0.1:8080',
-    },
-  });
-  const statusRes = await apiHandler(new Request('https://cinova.example/api/streams/status'));
-  const statusJson = await statusRes.json();
-  assert.equal(statusJson.netmirrorEnabled, true);
-  assert.deepEqual(statusJson.providers, ['Server 1', 'Server 2', 'Server 3', 'Server 4']);
 
-  // streamingService keeps local loopback Server 4 URLs while blocking arbitrary http://
+  // Fallback when HTML5 stream is unavailable: Server 1 VidGold, Server 2 VidRift, Server 3 Vumeto, Server 4 MoonFlix (sandboxed)
+  const fallbackHandler = createApiHandler({
+    secrets: { MOVIEBOX_ENABLED: 'false' },
+  });
+  const statusJson = await (
+    await fallbackHandler(new Request('https://cinova.example/api/streams/status'))
+  ).json();
+  assert.equal(statusJson.directNetMirrorEmbeds, true);
+  assert.deepEqual(statusJson.providers, [
+    'Server 1',
+    'Server 2',
+    'Server 3',
+    'Server 4',
+    'Server 5',
+  ]);
+
+  const fallbackMovie = await (
+    await fallbackHandler(new Request('https://cinova.example/api/streams/movie/27205'))
+  ).json();
+  assert.equal(fallbackMovie.provider, 'Server 1');
+  assert.equal(fallbackMovie.embedUrl, 'https://embed.vidrift.net/embed/movie/27205?brandColor=e50914');
+  assert.deepEqual(
+    fallbackMovie.providers.map((p) => `${p.id}:${p.name}`),
+    ['vidrift:Server 1', 'viduki:Server 2', 'vidfast:Server 3', 'vidbackup:Server 4']
+  );
+
+  // When HTML5 stream sources exist: Server 1 MovieBox HTML5 default, Server 2 VidRift, Server 3 Viduki, Server 4 VidFast, Server 5 Backup
+  const fullHandler = createApiHandler({
+    secrets: { STREAM_PROVIDER_URL: 'https://stream.example/resolve' },
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          authorized: true,
+          sources: [{ label: '720p', url: 'https://cdn.example/video.mp4', type: 'video/mp4' }],
+          subtitles: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      ),
+  });
+  const fullMovie = await (
+    await fullHandler(new Request('https://cinova.example/api/streams/movie/27205'))
+  ).json();
+  assert.equal(fullMovie.provider, 'Server 1');
+  assert.equal(fullMovie.capabilities.id, 'stream');
+  assert.deepEqual(
+    fullMovie.providers.map((p) => `${p.id}:${p.name}`),
+    [
+      'stream:Server 1',
+      'vidrift:Server 2',
+      'viduki:Server 3',
+      'vidfast:Server 4',
+      'vidbackup:Server 5',
+    ]
+  );
+  for (const embedId of ['vidrift', 'viduki', 'vidfast', 'vidbackup']) {
+    assert.equal(fullMovie.providers.find((p) => p.id === embedId)?.sandbox, undefined);
+  }
+
+  // TrailerPlayer forces empty selectedEmbedProvider (always Server 1) and wires VidRift/Viduki/VidFast unavailable & buffering watchdog
+  const trailerPlayerContent = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'TrailerPlayer.jsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(trailerPlayerContent, /preferredProvider\s*===\s*'vidlink'/);
+  assert.match(trailerPlayerContent, /embed\.vidrift\.net/);
+  assert.match(trailerPlayerContent, /viduki\.net/);
+  assert.match(trailerPlayerContent, /supportsPlaybackEvents/);
+  assert.match(trailerPlayerContent, /markBuffering/);
+  assert.equal(
+    classifyVidsrcMessage({ type: 'PLAYER_EVENT', data: { event: 'unavailable', reason: 'notfound' } }, 'Server 1').kind,
+    'fail'
+  );
+  assert.equal(
+    classifyVidsrcMessage({ type: 'PLAYER_EVENT', data: { event: 'play', currentTime: 1, duration: 120 } }, 'Server 1').kind,
+    'playing'
+  );
+
+  // streamingService preserves Server 1-5 ad-free URLs while blocking unsafe http:// URLs
   const prevFetch = globalThis.fetch;
   clearStreamingCache();
   globalThis.fetch = async () =>
@@ -2102,9 +2387,10 @@ test('Server 4 (NetMirror) provider routing and local/HTTPS filtering', async ()
         sources: [{ label: '1080p', url: '/api/streams/media?u=https%3A%2F%2Fcdn.example%2Fv.mp4', type: 'video/mp4' }],
         providers: [
           { id: 'stream', name: 'Server 1', mode: 'html5' },
-          { id: 'vidsrc', name: 'Server 2', url: 'https://vidsrc.sh/embed/movie/27205' },
-          { id: 'vidlink', name: 'Server 3', url: 'https://vidlink.pro/movie/27205' },
-          { id: 'netmirror', name: 'Server 4', url: 'http://127.0.0.1:8080/netmirror/watch-tmdb/27205?type=movie' },
+          { id: 'vidrift', name: 'Server 2', url: 'https://embed.vidrift.net/embed/movie/27205?brandColor=e50914' },
+          { id: 'viduki', name: 'Server 3', url: 'https://www.viduki.net/1/movie/27205' },
+          { id: 'vidfast', name: 'Server 4', url: 'https://vidfast.pro/movie/27205' },
+          { id: 'vidbackup', name: 'Server 5', url: 'https://vidly.pro/movie/27205?color=e50914' },
           { id: 'badhttp', name: 'BadHttp', url: 'http://evil.example/embed/27205' },
         ],
       }),
@@ -2115,7 +2401,13 @@ test('Server 4 (NetMirror) provider routing and local/HTTPS filtering', async ()
     const resolved = await resolveStreamingSources({ mediaType: 'movie', id: 27205, forceRefresh: true });
     assert.deepEqual(
       resolved.providers.map((p) => `${p.id}:${p.name}`),
-      ['stream:Server 1', 'vidsrc:Server 2', 'vidlink:Server 3', 'netmirror:Server 4']
+      [
+        'stream:Server 1',
+        'vidrift:Server 2',
+        'viduki:Server 3',
+        'vidfast:Server 4',
+        'vidbackup:Server 5',
+      ]
     );
   } finally {
     globalThis.fetch = prevFetch;
@@ -2275,4 +2567,513 @@ test('relay/server.mjs reverse proxies /netmirror/*, rewrites paths, strips ad s
   } finally {
     await new Promise((resolve) => nmServer.close(resolve));
   }
+});
+
+test('VERTEXX sponsored carousel slide config, Hero integration, external link safety, and assets work cleanly', async () => {
+  const {
+    SPONSORED_CAROUSEL_CONFIG,
+    buildHeroCarouselSlides,
+    handleSponsoredLinkClick,
+    isSafeExternalAdUrl,
+  } = await import('../src/config/sponsoredSlides.js');
+
+  assert.equal(SPONSORED_CAROUSEL_CONFIG.enabled, true);
+  assert.equal(SPONSORED_CAROUSEL_CONFIG.brandName, 'VERTEXX');
+  assert.equal(SPONSORED_CAROUSEL_CONFIG.tagline, 'BEYOND BASIC');
+  assert.equal(SPONSORED_CAROUSEL_CONFIG.badgeLabel, 'SPONSORED');
+  assert.equal(SPONSORED_CAROUSEL_CONFIG.headline, 'BEYOND THE ORDINARY.');
+  assert.equal(SPONSORED_CAROUSEL_CONFIG.description, 'Technology. Designed with intent.');
+  assert.equal(SPONSORED_CAROUSEL_CONFIG.destinationUrl, 'https://vertexx-shop.shopsz.workers.dev/');
+  assert.equal(SPONSORED_CAROUSEL_CONFIG.placement.slotIndex, 1);
+
+  const sampleMovies = Array.from({ length: 6 }, (_, i) => ({
+    id: 100 + i,
+    mediaType: 'movie',
+    title: `Film ${i + 1}`,
+    backdropPath: `/bg-${i + 1}.jpg`,
+  }));
+
+  // Dedicated sponsored slot inserted once on Home carousel at slotIndex 1
+  const homeSlides = buildHeroCarouselSlides(sampleMovies, { activeTab: 'home' });
+  assert.equal(homeSlides.length, 6);
+  assert.equal(homeSlides[0].id, 100);
+  assert.equal(homeSlides[1].isSponsored, true);
+  assert.equal(homeSlides[1].brandName, 'VERTEXX');
+  assert.equal(homeSlides.filter((s) => s.isSponsored).length, 1);
+
+  // Other category tabs keep pure film carousels when configured for home only
+  const moviesTabSlides = buildHeroCarouselSlides(sampleMovies, { activeTab: 'movies' });
+  assert.equal(moviesTabSlides.length, 5);
+  assert.equal(moviesTabSlides.some((s) => s.isSponsored), false);
+
+  // Disabling sponsored config cleanly removes it
+  const disabledSlides = buildHeroCarouselSlides(sampleMovies, {
+    config: { ...SPONSORED_CAROUSEL_CONFIG, enabled: false },
+    activeTab: 'home',
+  });
+  assert.equal(disabledSlides.length, 5);
+  assert.equal(disabledSlides.some((s) => s.isSponsored), false);
+
+  // Rejects unsafe non-http(s) external URLs
+  assert.equal(isSafeExternalAdUrl('https://vertexx-shop.shopsz.workers.dev/'), true);
+  assert.equal(isSafeExternalAdUrl('javascript:alert(1)'), false);
+  const unsafeSlides = buildHeroCarouselSlides(sampleMovies, {
+    config: { ...SPONSORED_CAROUSEL_CONFIG, destinationUrl: 'javascript:alert(1)' },
+    activeTab: 'home',
+  });
+  assert.equal(unsafeSlides.some((s) => s.isSponsored), false);
+
+  // External link handler uses native bridge safely when available and blocks invalid URLs
+  let openedAdUrl = null;
+  let prevented = false;
+  assert.equal(
+    handleSponsoredLinkClick(
+      { preventDefault: () => { prevented = true; } },
+      'https://vertexx-shop.shopsz.workers.dev/',
+      { win: { CinovaApp: { openInBrowser: (u) => { openedAdUrl = u; return true; } } } }
+    ),
+    true
+  );
+  assert.equal(openedAdUrl, 'https://vertexx-shop.shopsz.workers.dev/');
+  assert.equal(prevented, true);
+
+  let blockedPrevented = false;
+  assert.equal(
+    handleSponsoredLinkClick(
+      { preventDefault: () => { blockedPrevented = true; } },
+      'javascript:alert(1)',
+      { win: {} }
+    ),
+    false
+  );
+  assert.equal(blockedPrevented, true);
+
+  // Verify local artwork assets exist cleanly
+  for (const file of ['vertexx-logo.svg', 'vertexx-hero-desktop.jpg', 'vertexx-hero-mobile.jpg']) {
+    const assetPath = path.resolve(process.cwd(), 'public', 'ads', file);
+    assert.equal(fs.existsSync(assetPath), true, `Missing asset ${file}`);
+  }
+
+  // Verify Hero.jsx & Android MainActivity.kt wiring
+  const heroCode = fs.readFileSync(path.resolve(process.cwd(), 'src', 'components', 'Hero.jsx'), 'utf8');
+  assert.match(heroCode, /buildHeroCarouselSlides/);
+  assert.match(heroCode, /onTouchStart/);
+  assert.match(heroCode, /onTouchEnd/);
+  assert.match(heroCode, /rel="noopener noreferrer"/);
+  assert.match(heroCode, /if \(!currentItem \|\| currentItem\.isSponsored\)/);
+
+  const mainActivityKt = fs.readFileSync(
+    path.resolve(process.cwd(), 'android', 'app', 'src', 'main', 'kotlin', 'com', 'cinova', 'app', 'MainActivity.kt'),
+    'utf8'
+  );
+  assert.match(mainActivityKt, /vertexx-shop\.shopsz\.workers\.dev/);
+
+  const appCode = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.jsx'), 'utf8');
+  assert.match(appCode, /<Hero[\s\S]*activeTab=\{activeTab\}/);
+  assert.match(appCode, /<ContinueWatchingRow/);
+});
+
+test('Server 1 media proxy bounds open-ended MP4 ranges and VideoPlayer avoids eager subtitle stalls & fails over cleanly', async () => {
+  const { createApiHandler } = await import('../shared/apiHandlers.mjs');
+  const seenRanges = [];
+  const handler = createApiHandler({
+    secrets: {},
+    fetchImpl: async (target, init = {}) => {
+      const urlStr = typeof target === 'string' ? target : target.toString();
+      if (urlStr.startsWith('https://macdn.hakunaymatata.com/')) {
+        seenRanges.push({ url: urlStr, range: init.headers?.Range || '' });
+        return new Response('PARTIAL', {
+          status: 206,
+          headers: {
+            'Content-Type': 'video/mp4',
+            'Content-Range': 'bytes 0-6/100',
+          },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+
+  // Open-ended MP4 Range: bytes=0- is bounded to 1 MB chunk (bytes=0-1048575) for fast startup
+  const openRes = await handler(
+    new Request('https://cinova.example/api/streams/media?u=' + encodeURIComponent('https://macdn.hakunaymatata.com/movie.mp4'), {
+      headers: { Range: 'bytes=0-' },
+    })
+  );
+  assert.equal(openRes.status, 206);
+  assert.equal(seenRanges[0].range, 'bytes=0-1048575');
+
+  // Explicit closed Range stays untouched
+  await handler(
+    new Request('https://cinova.example/api/streams/media?u=' + encodeURIComponent('https://macdn.hakunaymatata.com/movie.mp4'), {
+      headers: { Range: 'bytes=0-12' },
+    })
+  );
+  assert.equal(seenRanges[1].range, 'bytes=0-12');
+
+  // HLS .m3u8 stays untouched
+  await handler(
+    new Request('https://cinova.example/api/streams/media?u=' + encodeURIComponent('https://macdn.hakunaymatata.com/master.m3u8'), {
+      headers: { Range: 'bytes=0-' },
+    })
+  );
+  assert.equal(seenRanges[2].range, 'bytes=0-');
+
+  const videoPlayerCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'VideoPlayer.jsx'),
+    'utf8'
+  );
+  assert.match(videoPlayerCode, /BUFFER_STALL_FAILOVER_MS/);
+  assert.match(videoPlayerCode, /selectedSubtitle !== 'off' && sub\.lang === selectedSubtitle/);
+  assert.match(videoPlayerCode, /hvc1\.1\.6\.L93\.B0/);
+
+  const rankedH264 = extractStreamsFromSubjectData({
+    playStreams: [
+      { resolutions: 360, codec: 'h264', url: 'https://bcdnxw.hakunaymatata.com/v360.mp4' },
+      { resolutions: 2160, codec: 'h264', url: 'https://bcdnxw.hakunaymatata.com/v2160.mp4' },
+      { resolutions: 480, codec: 'h264', url: 'https://bcdnxw.hakunaymatata.com/v480.mp4' },
+      { resolutions: 720, codec: 'h264', url: 'https://bcdnxw.hakunaymatata.com/v720.mp4' },
+    ],
+  });
+  assert.deepEqual(
+    rankedH264.map((s) => s.label),
+    ['2160p', '720p', '480p', '360p']
+  );
+});
+
+test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQUIRED while allowing v1.3.0, browsers, and /download', async () => {
+  const { createApiHandler } = await import('../shared/apiHandlers.mjs');
+  const { inspectCinovaAppRequest } = await import('../shared/appUpdatePolicy.mjs');
+  const { default: workerModule } = await import('../worker/index.mjs');
+
+  // Policy unit checks
+  assert.equal(
+    inspectCinovaAppRequest({
+      'user-agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.2.0',
+    }).isBlocked,
+    true
+  );
+  assert.equal(
+    inspectCinovaAppRequest({
+      'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36',
+      'sec-ch-ua': '"Android WebView";v="131", "Chromium";v="131"',
+    }).isBlocked,
+    true
+  );
+  assert.equal(
+    inspectCinovaAppRequest({
+      'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.3.0',
+    }).isBlocked,
+    false
+  );
+  assert.equal(
+    inspectCinovaAppRequest({
+      'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36',
+      'sec-ch-ua': '"Google Chrome";v="131", "Chromium";v="131"',
+    }).isBlocked,
+    false
+  );
+
+  const handler = createApiHandler({
+    secrets: { MOVIEBOX_ENABLED: 'false' },
+  });
+
+  // Older app v1.2.0 blocked on streams, TMDB, and auth APIs
+  for (const pathUrl of ['/api/streams/movie/27205', '/api/tmdb/trending/all/day', '/api/auth/me']) {
+    const blockedApi = await handler(
+      new Request(`https://cinova.example${pathUrl}`, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.2.0',
+        },
+      })
+    );
+    assert.equal(blockedApi.status, 426, `${pathUrl} must return 426 for CinovaApp/1.2.0`);
+    const body = await blockedApi.json();
+    assert.equal(body.code, 'APP_UPDATE_REQUIRED');
+    assert.equal(body.updateRequired, true);
+    assert.equal(body.minVersion, '1.3.0');
+  }
+
+  // Legacy client JS signal (v1.0.0 unbranded WebView) is also rejected by backend with 426
+  const blockedV10Api = await handler(
+    new Request('https://cinova.example/api/streams/status', {
+      headers: { 'X-Cinova-Legacy-App': '1' },
+    })
+  );
+  assert.equal(blockedV10Api.status, 426);
+
+  // /api/app/version and /api/health stay reachable for blocked legacy clients
+  const versionRes = await handler(
+    new Request('https://cinova.example/api/app/version', {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.1.0',
+      },
+    })
+  );
+  assert.equal(versionRes.status, 200);
+  const versionJson = await versionRes.json();
+  assert.equal(versionJson.minVersion, '1.3.0');
+  assert.equal(versionJson.client.isBlocked, true);
+
+  const healthRes = await handler(
+    new Request('https://cinova.example/api/health', {
+      headers: { 'User-Agent': 'CinovaApp/1.1.0' },
+    })
+  );
+  assert.equal(healthRes.status, 200);
+
+  // Worker HTML enforcement: legacy CinovaApp/1.1.0 gets 426 Update Required HTML on /, while /download & /cinova.apk stay 200
+  const env = {
+    ASSETS: {
+      fetch: async (req) => {
+        const p = new URL(req.url).pathname;
+        if (p === '/cinova.apk') {
+          return new Response('APK', { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+        }
+        return new Response('<!doctype html><html><head><title>CINOVA</title></head><body><div id="root"></div></body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      },
+    },
+  };
+  const ctx = { waitUntil: () => {} };
+
+  const blockedHome = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.1.0' },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(blockedHome.status, 426);
+  const blockedHtml = await blockedHome.text();
+  assert.match(blockedHtml, /Update Required/i);
+  assert.match(blockedHtml, /\/cinova\.apk/);
+  assert.ok(!blockedHtml.includes('href="/download"'), '426 screen must not link in-app /download');
+
+  // Legacy APK (v1.1.0 / v1.2.0) hitting /download gets redirected to /cinova.apk so DownloadListener launches Chrome
+  const redirectedDownload = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/download', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.1.0' },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(redirectedDownload.status, 302);
+  assert.equal(redirectedDownload.headers.get('Location'), 'https://cinova.coderxx.workers.dev/cinova.apk');
+
+  // Desktop Chrome visiting /download still gets 200 HTML page
+  const browserDownload = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/download', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36' },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(browserDownload.status, 200);
+
+  // openDownloadPageInBrowser routes v1.1/v1.2 to /cinova.apk (Chrome via DownloadListener) instead of in-app download screen
+  const { openDownloadPageInBrowser } = await import('../src/utils/appVersion.js');
+  let assignedApkUrl = null;
+  const v12NavRes = openDownloadPageInBrowser({
+    win: {
+      CinovaApp: { getVersionCode: () => 3, getVersionName: () => '1.2.0' },
+      location: { assign: (u) => { assignedApkUrl = u; } },
+    },
+    nav: { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.2.0' },
+    downloadUrl: 'https://cinova.coderxx.workers.dev/download',
+    apkUrl: 'https://cinova.coderxx.workers.dev/cinova.apk',
+    onInAppNavigate: () => {
+      throw new Error('Must not open /download screen inside CinovaApp');
+    },
+  });
+  assert.equal(v12NavRes, 'external-apk');
+  assert.equal(assignedApkUrl, 'https://cinova.coderxx.workers.dev/cinova.apk');
+
+  const allowedLatestHome = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.3.0' },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(allowedLatestHome.status, 200);
+  assert.match(allowedLatestHome.headers.get('Accept-CH') || '', /Sec-CH-UA/);
+
+  // Frontend ForceUpdateGate verification
+  const appJsx = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.jsx'), 'utf8');
+  assert.match(appJsx, /force-update-gate/);
+  assert.match(appJsx, /installAppUpdateFetchGuard/);
+  assert.match(appJsx, /isLegacyUpdateBlocked && activeTab !== 'download'/);
+});
+
+test('Server 1 optimizations sort external relay streams, resolve H5-first for movies, cache /resolve in relay, avoid 2160p auto-selection, and mount stream player without waiting on TMDB metadata', async () => {
+  const { resolveMovieBoxForTmdb, resolveMovieBoxDirect } = await import('../shared/movieboxProvider.mjs');
+  const sorted = await resolveMovieBoxForTmdb({
+    mediaType: 'movie',
+    id: '155',
+    secrets: {
+      TMDB_ACCESS_TOKEN: 'test-tok',
+      MOVIEBOX_API_URL: 'https://relay.example',
+    },
+    tmdbFetch: async () => ({
+      status: 200,
+      text: JSON.stringify({ title: 'The Dark Knight', release_date: '2008-07-18' }),
+    }),
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          sources: [
+            { label: '720p', url: 'https://bcdnxw.hakunaymatata.com/v720.mp4', codec: 'h264' },
+            { label: '480p', url: 'https://bcdnxw.hakunaymatata.com/v480.mp4', codec: 'h264' },
+            { label: '2160p', url: 'https://bcdnxw.hakunaymatata.com/v2160.mp4', codec: 'h264' },
+            { label: '360p', url: 'https://bcdnxw.hakunaymatata.com/v360.mp4', codec: 'h264' },
+          ],
+          subtitles: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      ),
+  });
+  assert.deepEqual(
+    sorted.sources.map((s) => s.label),
+    ['2160p', '720p', '480p', '360p']
+  );
+
+  // Verify H5-first movie lookup skips Mobile BFF 406 delays and caches /resolve in relay/server.mjs
+  const calledHosts = [];
+  let h5SearchCalls = 0;
+  const kvStore = new Map();
+  const mockKv = {
+    get: async (k) => kvStore.get(k) ?? null,
+    put: async (k, v) => { kvStore.set(k, v); },
+  };
+  const relayH5MockFetch = async (url) => {
+    const parsed = new URL(String(url));
+    calledHosts.push(parsed.hostname);
+    if (parsed.hostname === 'h5-api.aoneroom.com') {
+      if (parsed.pathname.endsWith('/home')) {
+        return new Response('{"code":0}', {
+          status: 200,
+          headers: { 'x-user': JSON.stringify({ token: 'h5-fast-tok' }) },
+        });
+      }
+      if (parsed.pathname.endsWith('/media-player/get-domain')) {
+        return new Response(JSON.stringify({ code: 0, data: 'https://mzfi.me/' }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/subject/search')) {
+        h5SearchCalls += 1;
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: {
+              items: [
+                {
+                  subjectId: '991122',
+                  detailPath: 'tenet-991122',
+                  title: 'Tenet',
+                  subjectType: 1,
+                  releaseDate: '2020-08-26',
+                  hasResource: true,
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (parsed.pathname.endsWith('/subject/play')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: {
+              streams: [
+                { id: '1', resolutions: '720', url: 'https://bcdnxw.hakunaymatata.com/tenet-720.mp4', codecName: 'h264' },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const directMovie = await resolveMovieBoxDirect({
+    titles: ['Tenet'],
+    year: '2020',
+    mediaType: 'movie',
+    kvCache: mockKv,
+    fetchImpl: relayH5MockFetch,
+    proxyUrls: false,
+  });
+  assert.equal(directMovie.gateway, 'h5-api.aoneroom.com');
+  assert.equal(directMovie.sources.length, 1);
+  assert.ok(!calledHosts.includes('apig.inmoviebox.com'), 'H5-first movie lookup should not hit Mobile BFF first');
+  assert.equal(kvStore.get('moviebox:h5-domain:v1'), 'https://mzfi.me');
+
+  h5SearchCalls = 0;
+  const relayServer = createRelayServer({ fetchImpl: relayH5MockFetch, region: 'singapore' });
+  await new Promise((resolve) => relayServer.listen(0, '127.0.0.1', resolve));
+  const relayBaseUrl = `http://127.0.0.1:${relayServer.address().port}`;
+  try {
+    const r1 = await fetch(`${relayBaseUrl}/resolve?title=Tenet&year=2020&mediaType=movie`);
+    const r2 = await fetch(`${relayBaseUrl}/resolve?title=Tenet&year=2020&mediaType=movie`);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    const j1 = await r1.json();
+    const j2 = await r2.json();
+    assert.equal(j1.sources.length, 1);
+    assert.equal(j2.sources.length, 1);
+    assert.equal(h5SearchCalls, 1, 'Second /resolve call should hit relay memory cache');
+  } finally {
+    await new Promise((resolve) => relayServer.close(resolve));
+  }
+
+  const videoPlayerCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'VideoPlayer.jsx'),
+    'utf8'
+  );
+  assert.match(videoPlayerCode, /idxNon4k/);
+  assert.match(videoPlayerCode, /isHighResInitial/);
+
+  const trailerPlayerCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'TrailerPlayer.jsx'),
+    'utf8'
+  );
+  assert.match(trailerPlayerCode, /streamData\?\.authorized &&\s*playbackMode === 'stream' &&\s*!streamLoading/);
+  assert.match(trailerPlayerCode, /activeEmbedProvider\?\.mode === 'iframe'\s*&&\s*Boolean\(activeEmbedProvider\?\.supportsPlaybackEvents\)/);
+});
+
+test('Cinema Motion animations and original cinova-logo.png branding are wired across UI surfaces', () => {
+  const read = (...parts) => fs.readFileSync(path.resolve(process.cwd(), ...parts), 'utf8');
+  const css = read('src', 'index.css');
+  const hero = read('src', 'components', 'Hero.jsx');
+  const cwRow = read('src', 'components', 'ContinueWatchingRow.jsx');
+  const movieRow = read('src', 'components', 'MovieRow.jsx');
+  const movieCard = read('src', 'components', 'MovieCard.jsx');
+  const authModal = read('src', 'components', 'AuthModal.jsx');
+  const downloadPage = read('src', 'components', 'DownloadAppPage.jsx');
+  const appJsx = read('src', 'App.jsx');
+
+  // Cinema Motion keyframes + reduced-motion coverage
+  assert.match(css, /@keyframes cinovaHeroZoom/);
+  assert.match(css, /@keyframes cinovaStaggerIn/);
+  assert.match(css, /@keyframes cinovaProgressGrow/);
+  assert.match(css, /@keyframes cinovaBarSlide/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce[\s\S]*\.animate-cinova-stagger/);
+
+  // Animated Hero, Continue Watching, and Poster rows
+  assert.match(hero, /cinova-hero-zoom/);
+  assert.match(hero, /animate-cinova-stagger/);
+  assert.match(cwRow, /animate-cinova-stagger/);
+  assert.match(cwRow, /animate-cinova-progress/);
+  assert.match(movieRow, /staggerIndex=\{idx\}/);
+  assert.match(movieCard, /animate-cinova-stagger/);
+
+  // Original /cinova-logo.png branding across AuthModal, Download mockup, and Force Update Gate
+  assert.match(authModal, /<CinovaWordmark/);
+  assert.doesNotMatch(downloadPage, /<span>CINOVA<\/span>/);
+  assert.match(appJsx, /force-update-gate[\s\S]*src="\/cinova-logo\.png"/);
 });

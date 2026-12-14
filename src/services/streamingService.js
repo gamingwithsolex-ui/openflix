@@ -175,9 +175,10 @@ export async function resolveStreamingSources({
 
 export const SERVER1_BOOT_TIMEOUT_MS = 8500;
 export const SERVER1_PLAYBACK_TIMEOUT_MS = 11000;
+export const SERVER1_BUFFERING_TIMEOUT_MS = 12000;
 
 /**
- * Classifies postMessage payloads emitted by Server 1 (vidsrc.sh and nested player frame).
+ * Classifies postMessage payloads emitted by iframe embed servers (`vidrift`, `viduki`, `vidfast`, `vidbackup`).
  */
 export function classifyVidsrcMessage(payload, serverLabel = 'Server 1') {
   if (!payload || typeof payload !== 'object') return { kind: 'ignore' };
@@ -193,10 +194,24 @@ export function classifyVidsrcMessage(payload, serverLabel = 'Server 1') {
     const status = String(payload.data?.player_status || payload.data?.event || '').toLowerCase();
     const currentTime = Number(payload.data?.player_progress ?? payload.data?.currentTime ?? 0);
     const duration = Number(payload.data?.player_duration ?? payload.data?.duration ?? 0);
-    if (status === 'error' || status === 'failed') {
+    if (
+      status === 'error' ||
+      status === 'failed' ||
+      status === 'unavailable' ||
+      status === 'blocked'
+    ) {
       return { kind: 'fail', reason: `${serverLabel} encountered a playback error.` };
     }
-    if (status === 'playing' || currentTime > 0 || duration > 0) {
+    if (status === 'buffering' || status === 'waiting' || status === 'stalled') {
+      return { kind: 'buffering' };
+    }
+    if (
+      status === 'playing' ||
+      status === 'play' ||
+      status === 'timeupdate' ||
+      currentTime > 0 ||
+      duration > 0
+    ) {
       return {
         kind: 'playing',
         currentTime: Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0,
@@ -221,19 +236,21 @@ export function classifyVidsrcMessage(payload, serverLabel = 'Server 1') {
 }
 
 /**
- * Coordinates two-phase automatic failover from an iframe server when the embed never boots
- * or when video playback fails to start after user interaction / inner player load.
+ * Coordinates automatic failover from an iframe server when the embed never boots,
+ * fails to start playback, or remains stalled buffering too long.
  */
 export function createServerFailoverWatchdog({
   onFailover,
   serverLabel = 'Server 1',
   bootTimeoutMs = SERVER1_BOOT_TIMEOUT_MS,
   playbackTimeoutMs = SERVER1_PLAYBACK_TIMEOUT_MS,
+  bufferingTimeoutMs = SERVER1_BUFFERING_TIMEOUT_MS,
   schedule = setTimeout,
   cancel = clearTimeout,
 } = {}) {
   let bootTimer = null;
   let playbackTimer = null;
+  let bufferingTimer = null;
   let booted = false;
   let playing = false;
   let failedOver = false;
@@ -248,10 +265,14 @@ export function createServerFailoverWatchdog({
       cancel(playbackTimer);
       playbackTimer = null;
     }
+    if (bufferingTimer !== null) {
+      cancel(bufferingTimer);
+      bufferingTimer = null;
+    }
   };
 
-  const trigger = (reason) => {
-    if (disposed || playing || failedOver) return false;
+  const trigger = (reason, { allowAfterPlaying = false } = {}) => {
+    if (disposed || failedOver || (playing && !allowAfterPlaying)) return false;
     failedOver = true;
     clearTimers();
     onFailover?.(reason);
@@ -282,6 +303,13 @@ export function createServerFailoverWatchdog({
     markInteraction() {
       armPlaybackCheck();
     },
+    markBuffering() {
+      if (disposed || failedOver || bufferingTimer !== null) return;
+      booted = true;
+      bufferingTimer = schedule(() => {
+        trigger(`${serverLabel} buffered for too long.`, { allowAfterPlaying: true });
+      }, bufferingTimeoutMs);
+    },
     markPlaying() {
       if (disposed || failedOver) return;
       booted = true;
@@ -289,7 +317,9 @@ export function createServerFailoverWatchdog({
       clearTimers();
     },
     failNow(reason) {
-      return trigger(reason || `${serverLabel} reported media unavailable.`);
+      return trigger(reason || `${serverLabel} reported media unavailable.`, {
+        allowAfterPlaying: true,
+      });
     },
     dispose() {
       disposed = true;
