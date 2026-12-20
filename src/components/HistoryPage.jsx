@@ -98,22 +98,25 @@ export default function HistoryPage({
   }, [baseItems, filter]);
 
   return (
-    <main className="min-h-screen pt-24 pb-16 max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14">
+    <main className="min-h-screen pt-24 pb-24 md:pb-16 max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-14">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
         <div>
-          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#E50914] mb-1">
+          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#E50914] mb-1.5">
             <Clock className="w-3.5 h-3.5" />
             Viewing Activity
           </div>
-          <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
+          <h1
+            style={{ fontFamily: 'var(--font-display)' }}
+            className="text-2xl sm:text-4xl font-bold text-white tracking-tight"
+          >
             Recently Watched
           </h1>
-          <p className="text-sm text-[#B3B3B3] mt-1">
+          <p className="text-sm text-[#A1A1AA] mt-1">
             {user ? `${total || visibleItems.length} recorded entries in your account` : `${localItems.length} entries saved locally`}
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-[#181818] border border-white/10 rounded-lg p-1 self-start sm:self-auto">
+        <div className="flex items-center gap-1 bg-[#17171B] border border-white/[0.08] rounded-full p-1 self-start sm:self-auto">
           {[
             { id: 'all', label: 'All' },
             { id: 'movie', label: 'Movies' },
@@ -123,10 +126,10 @@ export default function HistoryPage({
               key={tab.id}
               type="button"
               onClick={() => setFilter(tab.id)}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
                 filter === tab.id
-                  ? 'bg-[#E50914] text-white'
-                  : 'text-[#B3B3B3] hover:text-white'
+                  ? 'bg-[#F4F4F5] text-[#0B0B0D]'
+                  : 'text-[#D4D4D8] hover:text-white'
               }`}
             >
               {tab.label}
@@ -136,20 +139,23 @@ export default function HistoryPage({
       </div>
 
       {visibleItems.length === 0 && !loading ? (
-        <div className="rounded-2xl bg-[#181818] border border-white/10 px-6 py-16 text-center max-w-2xl mx-auto">
-          <div className="w-16 h-16 rounded-full bg-white/5 border border-white/10 flex items-center justify-center mx-auto mb-5">
+        <div className="rounded-3xl bg-[#141418] border border-white/[0.08] px-6 py-16 text-center max-w-2xl mx-auto">
+          <div className="w-16 h-16 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center mx-auto mb-5">
             <Clock className="w-7 h-7 text-[#E50914]" />
           </div>
-          <h2 className="text-xl sm:text-2xl font-bold text-white mb-2">
+          <h2
+            style={{ fontFamily: 'var(--font-display)' }}
+            className="text-xl sm:text-2xl font-bold text-white mb-2"
+          >
             No viewing history yet
           </h2>
-          <p className="text-sm text-[#B3B3B3] max-w-md mx-auto mb-6 leading-relaxed">
+          <p className="text-sm text-[#A1A1AA] max-w-md mx-auto mb-6 leading-relaxed">
             Titles and episodes you start watching appear here with their most recent viewing time. Removing an item here will not affect Continue Watching.
           </p>
           <button
             type="button"
             onClick={onExploreHome}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white shadow-[0_8px_24px_rgba(229,9,20,0.35)] transition cursor-pointer"
           >
             <Compass className="w-4 h-4" />
             Explore Catalog
@@ -170,13 +176,13 @@ export default function HistoryPage({
             return (
               <div
                 key={key}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 rounded-xl bg-[#181818] border border-white/10 hover:border-white/25 transition"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 rounded-2xl bg-[#141418] ring-1 ring-white/[0.08] hover:ring-white/25 transition"
               >
                 <div className="flex items-center gap-4 min-w-0">
                   <button
                     type="button"
                     onClick={() => onPlay(entry)}
-                    className="relative w-32 sm:w-40 aspect-video rounded-lg overflow-hidden bg-[#101010] shrink-0 group cursor-pointer"
+                    className="relative w-32 sm:w-40 aspect-video rounded-xl overflow-hidden bg-[#1C1C22] shrink-0 group cursor-pointer"
                   >
                     {artUrl ? (
                       <img src={artUrl} alt={entry.title} className="w-full h-full object-cover" />
@@ -219,7 +225,7 @@ export default function HistoryPage({
                   <button
                     type="button"
                     onClick={() => onPlay(entry)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#E50914] hover:bg-[#F40612] text-xs font-semibold text-white transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E50914] hover:bg-[#F40612] text-xs font-semibold text-white transition cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
                     Watch
@@ -232,7 +238,7 @@ export default function HistoryPage({
                       onRemove(entry);
                     }}
                     aria-label={`Remove ${entry.title} from Recently Watched`}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-[#B3B3B3] hover:text-white transition cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/15 text-xs font-semibold text-[#D4D4D8] hover:text-white transition cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Remove

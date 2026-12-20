@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 import Navbar from './components/Navbar';
+import MobileBottomNav from './components/MobileBottomNav';
 import {
   detectLegacyCinovaAndroidApp,
   getCinovaAppUpdateState,
@@ -15,6 +16,12 @@ import ContinueWatchingRow from './components/ContinueWatchingRow';
 import RecentlyWatchedRow from './components/RecentlyWatchedRow';
 import Footer from './components/Footer';
 import ErrorState from './components/ErrorState';
+import {
+  GenreChipExplorer,
+  MobileCategoryRail,
+  SegmentedTabToggle,
+  TopRatedRankedSection,
+} from './components/HomeRedesignSections';
 import { GridSkeleton } from './components/LoadingSkeleton';
 import { useUserLibrary } from './hooks/useUserLibrary';
 
@@ -26,6 +33,7 @@ const MyListPage = lazy(() => import('./components/MyListPage'));
 const HistoryPage = lazy(() => import('./components/HistoryPage'));
 const DownloadAppPage = lazy(() => import('./components/DownloadAppPage'));
 const AuthModal = lazy(() => import('./components/AuthModal'));
+const AccountSecurityModal = lazy(() => import('./components/AccountSecurityModal'));
 import {
   discoverTitles,
   getAnimeSeries,
@@ -66,15 +74,13 @@ const CATALOG_KEYS = [
   'upcomingMovies',
   'nowPlaying',
   'actionMovies',
-  'sciFiMovies',
-  'thrillerMovies',
-  'comedyMovies',
   'koreanDramas',
   'animeSeries',
-  'tvSciFi',
 ];
 
 const TAB_EXTRA_KEYS = {
+  movies: ['sciFiMovies', 'thrillerMovies', 'comedyMovies'],
+  tv: ['tvSciFi'],
   kdrama: ['kdramaTopRated', 'kdramaRomance', 'kdramaThriller', 'koreanMovies'],
   anime: ['animeTopRated', 'animeAction', 'animeMovies', 'animeSciFi'],
 };
@@ -110,6 +116,10 @@ export default function App() {
   const [personTarget, setPersonTarget] = useState(null);
   const [trailerTarget, setTrailerTarget] = useState(null);
   const [authOpen, setAuthOpen] = useState(false);
+  const [accountSecurityOpen, setAccountSecurityOpen] = useState(false);
+  const [popularMediaTab, setPopularMediaTab] = useState('movies');
+  const [topRatedMediaTab, setTopRatedMediaTab] = useState('movies');
+  const [selectedGenreKey, setSelectedGenreKey] = useState('actionMovies');
   const [readNotifIds, setReadNotifIds] = useState(() => getReadNotifications());
   const [appUpdateState, setAppUpdateState] = useState(() => getCinovaAppUpdateState());
   const [forcedUpdatePayload, setForcedUpdatePayload] = useState(null);
@@ -150,9 +160,23 @@ export default function App() {
 
   const {
     user,
+    firebaseConfig,
     syncStatus,
+    appHandoffState,
+    continueChromeAppGoogleHandoff,
+    dismissChromeAppHandoff,
+    pendingAppRecoveryCodes,
+    clearPendingAppRecoveryCodes,
     login,
     register,
+    loginWithGoogle,
+    sendPasswordReset,
+    resetWithRecoveryCode,
+    refreshAccountUser,
+    resendVerificationEmail,
+    changePassword,
+    regenerateRecoveryCodes,
+    revokeOtherSessions,
     logout,
     myList,
     likedIds,
@@ -408,6 +432,7 @@ export default function App() {
       setPersonTarget(null);
       setTrailerTarget(null);
       setAuthOpen(false);
+      setAccountSecurityOpen(false);
       if (tab !== 'search') {
         setPreviousTab(tab);
       }
@@ -543,7 +568,7 @@ export default function App() {
     onOpenDetails: openTitleDetails,
   };
 
-  const renderRow = (key, title, subtitle) => (
+  const renderRow = (key, title, subtitle, extraProps = {}) => (
     <MovieRow
       key={key}
       title={title}
@@ -552,6 +577,7 @@ export default function App() {
       loading={catalog[key].loading}
       error={catalog[key].error}
       onRetry={() => loadSection(key, sectionFetchers[key])}
+      {...extraProps}
       {...sharedCardProps}
     />
   );
@@ -594,7 +620,7 @@ export default function App() {
   }, [catalog]);
 
   return (
-    <div className="min-h-screen bg-[#141414] text-white flex flex-col">
+    <div className="min-h-screen bg-[#0B0B0D] text-[#F4F4F5] flex flex-col">
       <Navbar
         activeTab={activeTab}
         onNavigate={handleNavigate}
@@ -612,6 +638,7 @@ export default function App() {
         user={user}
         syncStatus={syncStatus}
         onOpenAuth={() => setAuthOpen(true)}
+        onOpenAccountSecurity={() => setAccountSecurityOpen(true)}
         onLogout={logout}
       />
 
@@ -743,9 +770,10 @@ export default function App() {
           <DownloadAppPage onNavigate={handleNavigate} />
         </Suspense>
       ) : (
-        <main className="flex-1">
+        <main className="flex-1 pt-[68px] md:pt-0">
+          <MobileCategoryRail activeTab={activeTab} onNavigate={handleNavigate} />
           {allMajorFailed ? (
-            <div className="pt-24">
+            <div className="pt-10 md:pt-24">
               <ErrorState
                 title="Unable to reach TMDB catalog"
                 message={
@@ -769,7 +797,7 @@ export default function App() {
                 onOpenDetails={openTitleDetails}
               />
 
-              <div className="-mt-6 sm:-mt-10 relative z-20 space-y-1 sm:space-y-2 pb-6">
+              <div className="mt-3 sm:-mt-14 relative z-20 space-y-1 sm:space-y-3 pb-6 sm:pb-10">
                 {activeTab === 'home' && (
                   <>
                     <ContinueWatchingRow
@@ -789,6 +817,15 @@ export default function App() {
                         title="My List"
                         subtitle={`${myList.length} saved`}
                         items={myList}
+                        headerRight={
+                          <button
+                            type="button"
+                            onClick={() => handleNavigate('mylist')}
+                            className="text-xs sm:text-[13px] font-medium text-[#A1A1AA] hover:text-white transition cursor-pointer"
+                          >
+                            See all →
+                          </button>
+                        }
                         {...sharedCardProps}
                       />
                     )}
@@ -805,23 +842,100 @@ export default function App() {
                       onViewAll={() => handleNavigate('history')}
                     />
                     <TopTenRow
-                      title="Top 10 Trending Today"
+                      title="Trending Today"
                       items={catalog.trendingAll.items}
                       loading={catalog.trendingAll.loading}
                       onOpenDetails={openTitleDetails}
                     />
-                    {renderRow('trendingAll', 'Trending Today', 'Movies & Series')}
-                    {renderRow('popularMovies', 'Popular Movies')}
-                    {renderRow('popularTv', 'Popular TV Shows')}
-                    {renderRow('topRatedMovies', 'Top Rated Movies')}
-                    {renderRow('topRatedTv', 'Top Rated TV Shows')}
-                    {renderRow('upcomingMovies', 'Upcoming Movies', 'Coming soon to theaters')}
-                    {renderRow('actionMovies', 'Action')}
-                    {renderRow('sciFiMovies', 'Sci-Fi')}
-                    {renderRow('thrillerMovies', 'Thriller')}
-                    {renderRow('comedyMovies', 'Comedy')}
-                    {renderRow('koreanDramas', 'Korean Dramas')}
-                    {renderRow('animeSeries', 'Anime')}
+                    {renderRow('trendingAll', 'Trending Now', 'Movies & Series', {
+                      headerRight: (
+                        <button
+                          type="button"
+                          onClick={() => handleNavigate('trending')}
+                          className="text-xs sm:text-[13px] font-medium text-[#A1A1AA] hover:text-white transition cursor-pointer"
+                        >
+                          See all →
+                        </button>
+                      ),
+                    })}
+                    {renderRow(
+                      popularMediaTab === 'tv' ? 'popularTv' : 'popularMovies',
+                      'Popular',
+                      undefined,
+                      {
+                        headerRight: (
+                          <SegmentedTabToggle
+                            value={popularMediaTab}
+                            onChange={setPopularMediaTab}
+                            ariaLabel="Popular media type"
+                          />
+                        ),
+                      }
+                    )}
+                    <TopRatedRankedSection
+                      activeMediaTab={topRatedMediaTab}
+                      onMediaTabChange={setTopRatedMediaTab}
+                      moviesSection={catalog.topRatedMovies}
+                      tvSection={catalog.topRatedTv}
+                      genreMap={genreMap}
+                      onRetryMovies={() =>
+                        loadSection('topRatedMovies', sectionFetchers.topRatedMovies)
+                      }
+                      onRetryTv={() =>
+                        loadSection('topRatedTv', sectionFetchers.topRatedTv)
+                      }
+                      onOpenDetails={openTitleDetails}
+                    />
+                    {renderRow('upcomingMovies', 'Coming Soon', 'Upcoming releases', {
+                      cardVariant: 'upcoming',
+                      headerRight: (
+                        <button
+                          type="button"
+                          onClick={() => handleNavigate('movies')}
+                          className="text-xs sm:text-[13px] font-medium text-[#A1A1AA] hover:text-white transition cursor-pointer"
+                        >
+                          See all →
+                        </button>
+                      ),
+                    })}
+                    <GenreChipExplorer
+                      selectedKey={selectedGenreKey}
+                      onSelectKey={(nextKey) => {
+                        setSelectedGenreKey(nextKey);
+                        if (!requestedExtraKeysRef.current.has(nextKey) && catalog[nextKey]?.items?.length === 0) {
+                          requestedExtraKeysRef.current.add(nextKey);
+                          loadSection(nextKey, sectionFetchers[nextKey]).then((ok) => {
+                            if (!ok) requestedExtraKeysRef.current.delete(nextKey);
+                          });
+                        }
+                      }}
+                      catalog={catalog}
+                      onRetry={(key) => loadSection(key, sectionFetchers[key])}
+                      sharedCardProps={sharedCardProps}
+                    />
+                    {renderRow('koreanDramas', 'Korean Dramas', undefined, {
+                      cardVariant: 'landscape',
+                      headerRight: (
+                        <button
+                          type="button"
+                          onClick={() => handleNavigate('kdrama')}
+                          className="text-xs sm:text-[13px] font-medium text-[#A1A1AA] hover:text-white transition cursor-pointer"
+                        >
+                          See all →
+                        </button>
+                      ),
+                    })}
+                    {renderRow('animeSeries', 'Anime', undefined, {
+                      headerRight: (
+                        <button
+                          type="button"
+                          onClick={() => handleNavigate('anime')}
+                          className="text-xs sm:text-[13px] font-medium text-[#A1A1AA] hover:text-white transition cursor-pointer"
+                        >
+                          See all →
+                        </button>
+                      ),
+                    })}
                     <MovieRow
                       title="Recommended for You"
                       subtitle={
@@ -900,6 +1014,16 @@ export default function App() {
 
       <Footer onNavigate={handleNavigate} />
 
+      <MobileBottomNav
+        activeTab={activeTab}
+        onNavigate={handleNavigate}
+        myListCount={myList.length}
+        hidden={
+          isLegacyUpdateBlocked ||
+          Boolean(detailsTarget || personTarget || trailerTarget || authOpen || accountSecurityOpen)
+        }
+      />
+
       <Suspense
         fallback={
           !isLegacyUpdateBlocked && (detailsTarget || personTarget || trailerTarget || authOpen) ? (
@@ -964,11 +1088,114 @@ export default function App() {
           />
         )}
 
-        {!isLegacyUpdateBlocked && authOpen && (
+        {!isLegacyUpdateBlocked && (authOpen || pendingAppRecoveryCodes.length > 0) && (
           <AuthModal
+            firebaseConfig={firebaseConfig}
+            initialRecoveryCodes={pendingAppRecoveryCodes}
+            initialIdentifier={user?.email || user?.identifier || ''}
             onLogin={login}
             onRegister={register}
-            onClose={() => setAuthOpen(false)}
+            onGoogleLogin={loginWithGoogle}
+            onSendPasswordReset={sendPasswordReset}
+            onResetWithRecoveryCode={resetWithRecoveryCode}
+            onClose={() => {
+              setAuthOpen(false);
+              clearPendingAppRecoveryCodes();
+            }}
+          />
+        )}
+
+        {appHandoffState && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="CINOVA App Google Sign-In"
+          >
+            <div className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 shadow-2xl p-6 text-center space-y-4">
+              <img
+                src="/cinova-logo.png"
+                alt="CINOVA"
+                className="h-7 w-auto mx-auto object-contain"
+              />
+              <h2 className="text-lg font-bold text-white">
+                {appHandoffState.status === 'ready'
+                  ? 'Google Sign-In Complete'
+                  : 'Sign In to CINOVA App'}
+              </h2>
+              <p className="text-xs text-[#B3B3B3] leading-relaxed">
+                {appHandoffState.status === 'ready'
+                  ? `Signed in${appHandoffState.email ? ` as ${appHandoffState.email}` : ''}. Tap below if the CINOVA app does not open automatically.`
+                  : appHandoffState.status === 'choose'
+                  ? `Continue with your signed-in Google account (${appHandoffState.email || appHandoffState.displayName || 'Google'}) or switch accounts.`
+                  : appHandoffState.message || 'Connecting your Google account...'}
+              </p>
+
+              {appHandoffState.status === 'ready' && appHandoffState.intentUrl && (
+                <a
+                  href={appHandoffState.intentUrl}
+                  className="w-full inline-flex items-center justify-center py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition"
+                >
+                  Open CINOVA App
+                </a>
+              )}
+
+              {appHandoffState.status === 'choose' && (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => continueChromeAppGoogleHandoff({ switchAccount: false })}
+                    className="w-full py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition cursor-pointer"
+                  >
+                    Continue as {appHandoffState.email || 'Google User'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => continueChromeAppGoogleHandoff({ switchAccount: true })}
+                    className="w-full py-2 px-4 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition cursor-pointer"
+                  >
+                    Use Another Google Account
+                  </button>
+                </div>
+              )}
+
+              {(appHandoffState.status === 'prompt' || appHandoffState.status === 'error') && (
+                <button
+                  type="button"
+                  onClick={() => continueChromeAppGoogleHandoff({ switchAccount: true })}
+                  className="w-full py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition cursor-pointer"
+                >
+                  Continue with Google
+                </button>
+              )}
+
+              {(appHandoffState.status === 'checking' || appHandoffState.status === 'redirecting') && (
+                <div className="flex justify-center py-2">
+                  <Loader2 className="w-6 h-6 text-[#E50914] animate-spin" />
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={dismissChromeAppHandoff}
+                className="text-xs text-[#808080] hover:text-white underline cursor-pointer"
+              >
+                Stay in Chrome Instead
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isLegacyUpdateBlocked && accountSecurityOpen && user && (
+          <AccountSecurityModal
+            user={user}
+            firebaseConfig={firebaseConfig}
+            onResendVerification={resendVerificationEmail}
+            onRefreshUser={refreshAccountUser}
+            onChangePassword={changePassword}
+            onRegenerateRecoveryCodes={regenerateRecoveryCodes}
+            onRevokeOtherSessions={revokeOtherSessions}
+            onClose={() => setAccountSecurityOpen(false)}
           />
         )}
       </Suspense>

@@ -1,0 +1,17 @@
+{
+  "auth": {
+    "providers": {
+      "anonymous": false,
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "CINOVA",
+        "supportEmail": "userclaude859@gmail.com",
+        "authorizedRedirectUris": [
+          "https://cinova-stream-auth.firebaseapp.com/__/auth/handler",
+          "https://cinova.coderxx.workers.dev/__/auth/handler",
+          "http://localhost:5173"
+        ]
+      }
+    }
+  }
+}

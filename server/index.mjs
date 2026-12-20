@@ -18,6 +18,7 @@ import {
   buildLegacyAppBlockedHtmlResponse,
   inspectCinovaAppRequest,
   isUpdateEnforcementExemptPath,
+  LATEST_ANDROID_APP_VERSION,
   shouldRedirectAppDownloadToChromeApk,
 } from '../shared/appUpdatePolicy.mjs';
 import { createLocalD1Database } from './sqliteD1.mjs';
@@ -367,7 +368,7 @@ function serveStatic(req, res, url) {
   const ext = path.extname(filePath).toLowerCase();
   const headers = { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' };
   if (ext === '.apk') {
-    headers['Content-Disposition'] = 'attachment; filename="CINOVA-v1.3.0.apk"';
+    headers['Content-Disposition'] = `attachment; filename="CINOVA-v${LATEST_ANDROID_APP_VERSION}.apk"`;
     headers['X-Content-Type-Options'] = 'nosniff';
   }
   res.writeHead(200, headers);

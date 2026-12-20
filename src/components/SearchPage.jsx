@@ -167,12 +167,15 @@ export default function SearchPage({
   }, [genres]);
 
   return (
-    <main className="min-h-screen pt-24 pb-16 max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14">
+    <main className="min-h-screen pt-24 pb-24 md:pb-16 max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-14">
       <div className="max-w-3xl mb-8">
-        <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight mb-4">
-          Discover Movies, Series, People & Genres
+        <h1
+          style={{ fontFamily: 'var(--font-display)' }}
+          className="text-2xl sm:text-4xl font-bold text-white tracking-tight mb-4"
+        >
+          Discover Movies, Series, People &amp; Genres
         </h1>
-        <div className="relative flex items-center rounded-xl bg-[#181818] border border-white/15 focus-within:border-[#E50914] transition px-4 py-3 shadow-lg">
+        <div className="relative flex items-center rounded-2xl bg-[#141418] border border-white/15 focus-within:border-[#E50914] transition px-4 py-3.5 shadow-lg">
           <Search className="w-5 h-5 text-[#808080] shrink-0" />
           <input
             type="text"
@@ -331,10 +334,10 @@ export default function SearchPage({
                   key={tab.id}
                   type="button"
                   onClick={() => setFilterType(tab.id)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+                  className={`px-4 py-2 rounded-full text-xs sm:text-sm font-semibold border transition cursor-pointer ${
                     filterType === tab.id
-                      ? 'bg-[#E50914] border-[#E50914] text-white'
-                      : 'bg-[#181818] border-white/15 text-[#B3B3B3] hover:text-white'
+                      ? 'bg-[#F4F4F5] border-transparent text-[#0B0B0D]'
+                      : 'bg-[#141418] border-white/15 text-[#D4D4D8] hover:text-white'
                   }`}
                 >
                   {tab.label}

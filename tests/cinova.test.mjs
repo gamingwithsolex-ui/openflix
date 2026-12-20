@@ -1332,6 +1332,12 @@ test('Cloudflare Worker entrypoint handles API routes and delegates static asset
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
+    if (String(url).startsWith('https://cinova-stream-auth.firebaseapp.com/__/auth/')) {
+      return new Response('<html><body>Firebase Auth Handler</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }
     return new Response('{}', { status: 404 });
   };
 
@@ -1340,6 +1346,7 @@ test('Cloudflare Worker entrypoint handles API routes and delegates static asset
     TMDB_ACCESS_TOKEN: 'worker-token',
     ENVIRONMENT: 'production',
     AUTH_SECRET: 'super-secure-32-character-secret-key',
+    FIREBASE_PROJECT_ID: 'cinova-stream-auth',
     ASSETS: {
       fetch: async () => {
         assetFetched = true;
@@ -1369,7 +1376,7 @@ test('Cloudflare Worker entrypoint handles API routes and delegates static asset
     );
     assert.equal(pageRes.status, 200);
     assert.equal(assetFetched, true);
-    assert.equal(pageRes.headers.get('Cross-Origin-Opener-Policy'), 'same-origin');
+    assert.equal(pageRes.headers.get('Cross-Origin-Opener-Policy'), 'same-origin-allow-popups');
     assert.match(pageRes.headers.get('Permissions-Policy') || '', /browsing-topics=\(\)/);
 
     const sitemapRes = await workerModule.fetch(
@@ -1386,6 +1393,15 @@ test('Cloudflare Worker entrypoint handles API routes and delegates static asset
       { waitUntil: () => {} }
     );
     assert.equal(notFoundRes.status, 404);
+
+    const authProxyRes = await workerModule.fetch(
+      new Request('https://cinova.example/__/auth/handler?apiKey=test'),
+      mockEnv,
+      { waitUntil: () => {} }
+    );
+    assert.equal(authProxyRes.status, 200);
+    assert.equal(authProxyRes.headers.get('Cross-Origin-Opener-Policy'), 'same-origin-allow-popups');
+    assert.match(await authProxyRes.text(), /Firebase Auth Handler/);
     const notFoundHtml = await notFoundRes.text();
     assert.match(notFoundHtml, /content="noindex, nofollow"/);
     assert.equal(notFoundRes.headers.get('Cache-Control'), 'no-store');
@@ -1684,7 +1700,7 @@ test('App closes active modals on navigation, syncs SearchPage ?q= URL, and chec
   assert.match(navBlock, /setTrailerTarget\(null\)/);
 
   const apiCode = fs.readFileSync(path.resolve(process.cwd(), 'shared', 'apiHandlers.mjs'), 'utf8');
-  assert.match(apiCode, /SELECT id, auth_identifier, display_name FROM users WHERE id = \?/);
+  assert.match(apiCode, /SELECT id, auth_identifier, display_name[\s\S]*FROM users WHERE id = \?/);
 });
 
 test('MovieBox H5 TV resolver handles season-suffixed search titles, player Referer forwarding, and invalid rf sanitization', async () => {
@@ -1933,7 +1949,7 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   assert.equal(dlPayload.canonicalUrl, 'https://cinova.coderxx.workers.dev/download');
   const appSchemaNode = dlPayload.jsonLdGraph.find((n) => n['@type'] === 'SoftwareApplication');
   assert.ok(appSchemaNode);
-  assert.equal(appSchemaNode.softwareVersion, '1.3.0');
+  assert.equal(appSchemaNode.softwareVersion, '1.4.0');
 
   const apkStat = fs.statSync(path.resolve(process.cwd(), 'public', 'cinova.apk'));
   assert.ok(apkStat.size > 100_000, 'public/cinova.apk should contain the built release APK');
@@ -1973,17 +1989,17 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   assert.equal(workerApkRes.headers.get('Content-Type'), 'application/vnd.android.package-archive');
   assert.equal(
     workerApkRes.headers.get('Content-Disposition'),
-    'attachment; filename="CINOVA-v1.3.0.apk"'
+    'attachment; filename="CINOVA-v1.4.0.apk"'
   );
 
-  // Legacy APK (v1.0.0 / v1.1.0 / v1.2.0 / custom OEM WebView) update banner, Android v1.3.0 detection, & external browser opener
+  // Legacy APK (v1.0.0 / v1.1.0 / v1.2.0 / v1.3.0 / custom OEM WebView) update banner, Android v1.4.0 detection, & external browser opener
   const {
     detectLegacyCinovaAndroidApp,
     getCinovaAppUpdateState,
     LATEST_ANDROID_APP_VERSION,
     openDownloadPageInBrowser,
   } = await import('../src/utils/appVersion.js');
-  assert.equal(LATEST_ANDROID_APP_VERSION, '1.3.0');
+  assert.equal(LATEST_ANDROID_APP_VERSION, '1.4.0');
   assert.equal(
     detectLegacyCinovaAndroidApp({
       win: { matchMedia: () => ({ matches: false }) },
@@ -2103,6 +2119,19 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
       nav: {
         userAgent:
           'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.3.0',
+      },
+    }),
+    true
+  );
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: {
+        CinovaApp: { getVersionCode: () => 5, getVersionName: () => '1.4.0' },
+        matchMedia: () => ({ matches: false }),
+      },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.4.0',
       },
     }),
     false
@@ -2745,7 +2774,7 @@ test('Server 1 media proxy bounds open-ended MP4 ranges and VideoPlayer avoids e
   );
 });
 
-test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQUIRED while allowing v1.3.0, browsers, and /download', async () => {
+test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQUIRED while allowing v1.4.0, browsers, and /download', async () => {
   const { createApiHandler } = await import('../shared/apiHandlers.mjs');
   const { inspectCinovaAppRequest } = await import('../shared/appUpdatePolicy.mjs');
   const { default: workerModule } = await import('../worker/index.mjs');
@@ -2767,6 +2796,12 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   assert.equal(
     inspectCinovaAppRequest({
       'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.3.0',
+    }).isBlocked,
+    true
+  );
+  assert.equal(
+    inspectCinovaAppRequest({
+      'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.4.0',
     }).isBlocked,
     false
   );
@@ -2795,7 +2830,7 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
     const body = await blockedApi.json();
     assert.equal(body.code, 'APP_UPDATE_REQUIRED');
     assert.equal(body.updateRequired, true);
-    assert.equal(body.minVersion, '1.3.0');
+    assert.equal(body.minVersion, '1.4.0');
   }
 
   // Legacy client JS signal (v1.0.0 unbranded WebView) is also rejected by backend with 426
@@ -2816,7 +2851,7 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   );
   assert.equal(versionRes.status, 200);
   const versionJson = await versionRes.json();
-  assert.equal(versionJson.minVersion, '1.3.0');
+  assert.equal(versionJson.minVersion, '1.4.0');
   assert.equal(versionJson.client.isBlocked, true);
 
   const healthRes = await handler(
@@ -2897,13 +2932,32 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
 
   const allowedLatestHome = await workerModule.fetch(
     new Request('https://cinova.coderxx.workers.dev/', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.3.0' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.4.0' },
     }),
     env,
     ctx
   );
   assert.equal(allowedLatestHome.status, 200);
   assert.match(allowedLatestHome.headers.get('Accept-CH') || '', /Sec-CH-UA/);
+
+  // CinovaApp/1.3.0 gets 426 on / and 302 -> /cinova.apk on /download
+  const blockedV13Home = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.3.0' },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(blockedV13Home.status, 426);
+  const redirectedV13Download = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/download', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.3.0' },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(redirectedV13Download.status, 302);
+  assert.equal(redirectedV13Download.headers.get('Location'), 'https://cinova.coderxx.workers.dev/cinova.apk');
 
   // Frontend ForceUpdateGate verification
   const appJsx = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.jsx'), 'utf8');
@@ -3082,4 +3136,524 @@ test('Cinema Motion animations and original cinova-logo.png branding are wired a
   assert.match(authModal, /<CinovaWordmark/);
   assert.doesNotMatch(downloadPage, /<span>CINOVA<\/span>/);
   assert.match(appJsx, /force-update-gate[\s\S]*src="\/cinova-logo\.png"/);
+});
+
+test('Firebase Web Crypto JWT verifier, D1 backup recovery codes, session revocation, and Account Security UI work end-to-end', async () => {
+  const { verifyFirebaseIdToken, clearFirebaseJwksCache } = await import(
+    '../shared/firebaseAuthVerifier.mjs'
+  );
+  const { createLocalD1Database } = await import('../server/sqliteD1.mjs');
+  const { createApiHandler } = await import('../shared/apiHandlers.mjs');
+
+  clearFirebaseJwksCache();
+  const kp = await crypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['sign', 'verify']
+  );
+  const publicJwk = await crypto.subtle.exportKey('jwk', kp.publicKey);
+  const kid = 'test-key-1';
+  const jwksPayload = { keys: [{ ...publicJwk, kid, alg: 'RS256', use: 'sig' }] };
+
+  const toB64Url = (input) => {
+    const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : new Uint8Array(input);
+    return Buffer.from(bytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  };
+
+  async function signTestJwt(payloadOverrides = {}, headerOverrides = {}) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = { alg: 'RS256', typ: 'JWT', kid, ...headerOverrides };
+    const payload = {
+      iss: 'https://securetoken.google.com/cinova-test-proj',
+      aud: 'cinova-test-proj',
+      sub: 'fb-uid-123',
+      email: 'alice@cinova.test',
+      email_verified: true,
+      name: 'Alice Firebase',
+      picture: 'https://lh3.googleusercontent.com/a/alice-avatar=s96-c',
+      iat: nowSec - 10,
+      auth_time: nowSec - 10,
+      exp: nowSec + 3600,
+      firebase: { sign_in_provider: 'google.com' },
+      ...payloadOverrides,
+    };
+    const signingInput = `${toB64Url(JSON.stringify(header))}.${toB64Url(JSON.stringify(payload))}`;
+    const sig = await crypto.subtle.sign(
+      'RSASSA-PKCS1-v1_5',
+      kp.privateKey,
+      new TextEncoder().encode(signingInput)
+    );
+    return `${signingInput}.${toB64Url(sig)}`;
+  }
+
+  const jwksFetch = async () =>
+    new Response(JSON.stringify(jwksPayload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
+    });
+
+  const validJwt = await signTestJwt();
+  const decoded = await verifyFirebaseIdToken(validJwt, {
+    projectId: 'cinova-test-proj',
+    fetchImpl: jwksFetch,
+  });
+  assert.equal(decoded.uid, 'fb-uid-123');
+  assert.equal(decoded.email, 'alice@cinova.test');
+  assert.equal(decoded.emailVerified, true);
+
+  // Reject wrong audience, expired tokens, and tampered signatures
+  await assert.rejects(
+    verifyFirebaseIdToken(await signTestJwt({ aud: 'other-project' }), {
+      projectId: 'cinova-test-proj',
+      fetchImpl: jwksFetch,
+    }),
+    /audience/i
+  );
+  await assert.rejects(
+    verifyFirebaseIdToken(await signTestJwt({ exp: Math.floor(Date.now() / 1000) - 60 }), {
+      projectId: 'cinova-test-proj',
+      fetchImpl: jwksFetch,
+    }),
+    /expired/i
+  );
+  const tamperedParts = validJwt.split('.');
+  tamperedParts[1] = toB64Url(JSON.stringify({ iss: 'https://securetoken.google.com/cinova-test-proj', aud: 'cinova-test-proj', sub: 'attacker' }));
+  await assert.rejects(
+    verifyFirebaseIdToken(tamperedParts.join('.'), {
+      projectId: 'cinova-test-proj',
+      fetchImpl: jwksFetch,
+    }),
+    /signature/i
+  );
+
+  // Full D1 integration (0001_init.sql + 0002_firebase_account_security.sql)
+  const db = createLocalD1Database(':memory:', path.resolve(process.cwd(), 'migrations'));
+  const kvStore = new Map();
+  const mockKv = {
+    async get(k) {
+      return kvStore.has(k) ? kvStore.get(k) : null;
+    },
+    async put(k, v) {
+      kvStore.set(k, v);
+    },
+    async delete(k) {
+      kvStore.delete(k);
+    },
+  };
+  try {
+    const handler = createApiHandler({
+      db,
+      kv: mockKv,
+      secrets: {
+        ENVIRONMENT: 'production',
+        AUTH_SECRET: 'super-secure-32-character-secret-key',
+        FIREBASE_PROJECT_ID: 'cinova-test-proj',
+        FIREBASE_API_KEY: 'AIzaTestPublicBrowserKey',
+        FIREBASE_AUTH_DOMAIN: 'cinova-test-proj.firebaseapp.com',
+      },
+      fetchImpl: jwksFetch,
+    });
+
+    const cfgRes = await handler(new Request('https://cinova.example/api/auth/config'));
+    assert.equal(cfgRes.status, 200);
+    const cfgJson = await cfgRes.json();
+    assert.equal(cfgJson.firebase.enabled, true);
+    assert.equal(cfgJson.firebase.projectId, 'cinova-test-proj');
+
+    // Local signup creates 8 hashed backup recovery codes (never stored plaintext)
+    const regRes = await handler(
+      new Request('https://cinova.example/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'alice@cinova.test',
+          password: 'InitialPassword123',
+          displayName: 'Alice',
+        }),
+      })
+    );
+    assert.equal(regRes.status, 201);
+    const regCookie = (regRes.headers.get('set-cookie') || '').split(';')[0];
+    const regJson = await regRes.json();
+    assert.equal(regJson.recoveryCodes.length, 8);
+    assert.match(regJson.recoveryCodes[0], /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+    const storedCodes = await db.prepare('SELECT code_hash FROM user_recovery_codes WHERE user_id = ?').bind(regJson.user.id).all();
+    assert.equal(storedCodes.results.length, 8);
+    assert.ok(!storedCodes.results.some((r) => regJson.recoveryCodes.includes(r.code_hash)));
+
+    // Verified Firebase token links seamlessly to existing D1 account instead of creating a duplicate
+    const fbRes = await handler(
+      new Request('https://cinova.example/api/auth/firebase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: validJwt }),
+      })
+    );
+    assert.equal(fbRes.status, 200);
+    const fbJson = await fbRes.json();
+    assert.equal(fbJson.isNewAccount, false);
+    assert.equal(fbJson.user.id, regJson.user.id);
+    assert.equal(fbJson.user.emailVerified, true);
+    assert.equal(
+      fbJson.user.avatarUrl,
+      'https://lh3.googleusercontent.com/a/alice-avatar=s96-c'
+    );
+
+    // Subsequent /api/auth/me must return the Google avatarUrl from the signed session cookie
+    const fbCookie = (fbRes.headers.get('set-cookie') || '').split(';')[0];
+    const fbMeRes = await handler(
+      new Request('https://cinova.example/api/auth/me', {
+        headers: { Cookie: fbCookie },
+      })
+    );
+    const fbMeJson = await fbMeRes.json();
+    assert.equal(
+      fbMeJson.user.avatarUrl,
+      'https://lh3.googleusercontent.com/a/alice-avatar=s96-c'
+    );
+
+    // Backup code reset rotates token_version and revokes old pre-reset session cookies
+    const resetRes = await handler(
+      new Request('https://cinova.example/api/auth/recovery/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'alice@cinova.test',
+          recoveryCode: regJson.recoveryCodes[0],
+          newPassword: 'RecoveredPassword456',
+        }),
+      })
+    );
+    assert.equal(resetRes.status, 200);
+    const postResetCookie = (resetRes.headers.get('set-cookie') || '').split(';')[0];
+
+    const staleStateRes = await handler(
+      new Request('https://cinova.example/api/user/state', {
+        headers: { Cookie: regCookie },
+      })
+    );
+    assert.equal(staleStateRes.status, 401, 'Pre-reset cookie must be rejected after token_version bump');
+
+    const freshStateRes = await handler(
+      new Request('https://cinova.example/api/user/state', {
+        headers: { Cookie: postResetCookie },
+      })
+    );
+    assert.equal(freshStateRes.status, 200);
+
+    // Used recovery code cannot be reused
+    const reuseRes = await handler(
+      new Request('https://cinova.example/api/auth/recovery/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'alice@cinova.test',
+          recoveryCode: regJson.recoveryCodes[0],
+          newPassword: 'AnotherPassword789',
+        }),
+      })
+    );
+    assert.equal(reuseRes.status, 401);
+
+    // Revoke other devices keeps active session valid and rejects older cookies
+    const revokeRes = await handler(
+      new Request('https://cinova.example/api/auth/sessions/revoke', {
+        method: 'POST',
+        headers: { Cookie: postResetCookie },
+      })
+    );
+    assert.equal(revokeRes.status, 200);
+    const revokedOldRes = await handler(
+      new Request('https://cinova.example/api/user/state', {
+        headers: { Cookie: postResetCookie },
+      })
+    );
+    assert.equal(revokedOldRes.status, 401);
+
+    // Chrome-to-CinovaApp single-use OAuth ticket handoff
+    const badTicketRes = await handler(
+      new Request('https://cinova.example/api/auth/app-ticket/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticket: 'not-hex' }),
+      })
+    );
+    assert.equal(badTicketRes.status, 400);
+
+    const ticketRes = await handler(
+      new Request('https://cinova.example/api/auth/app-ticket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: validJwt }),
+      })
+    );
+    assert.equal(ticketRes.status, 201);
+    const ticketJson = await ticketRes.json();
+    assert.match(ticketJson.ticket, /^[a-f0-9]{64}$/);
+    assert.ok(kvStore.has(`auth:app-ticket:${ticketJson.ticket}`));
+
+    const redeemRes = await handler(
+      new Request('https://cinova.example/api/auth/app-ticket/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticket: ticketJson.ticket }),
+      })
+    );
+    assert.equal(redeemRes.status, 200);
+    const redeemCookie = (redeemRes.headers.get('set-cookie') || '').split(';')[0];
+    assert.ok(redeemCookie.startsWith('cinova_session='));
+    const redeemJson = await redeemRes.json();
+    assert.equal(redeemJson.user.id, regJson.user.id);
+    assert.equal(
+      redeemJson.user.avatarUrl,
+      'https://lh3.googleusercontent.com/a/alice-avatar=s96-c'
+    );
+    assert.equal(kvStore.has(`auth:app-ticket:${ticketJson.ticket}`), false);
+
+    // Single-use ticket cannot be redeemed twice
+    const replayTicketRes = await handler(
+      new Request('https://cinova.example/api/auth/app-ticket/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticket: ticketJson.ticket }),
+      })
+    );
+    assert.equal(replayTicketRes.status, 401);
+  } finally {
+    db.close();
+  }
+
+  // Client UI + Android WebView guard checks + same-origin redirect fallback
+  const firebaseClientCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'services', 'firebaseClient.js'),
+    'utf8'
+  );
+  assert.match(firebaseClientCode, /isEmbeddedAndroidWebView/);
+  assert.match(firebaseClientCode, /sendPasswordResetEmail/);
+  assert.match(firebaseClientCode, /sendEmailVerification/);
+  assert.match(firebaseClientCode, /signInWithRedirect/);
+  assert.match(firebaseClientCode, /getRedirectResult/);
+  assert.match(firebaseClientCode, /authDomain = window\.location\.host/);
+
+  const authModalCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'AuthModal.jsx'),
+    'utf8'
+  );
+  assert.match(authModalCode, /Use Same-Tab Google Sign-In/);
+
+  // Runtime test of setRuntimeFirebaseConfig under HTTPS window (guards against Assignment to constant variable bugs)
+  const prevWin = globalThis.window;
+  globalThis.window = {
+    location: { protocol: 'https:', host: 'cinova.coderxx.workers.dev', hostname: 'cinova.coderxx.workers.dev' },
+    innerWidth: 1280,
+  };
+  try {
+    const fbClient = await import('../src/services/firebaseClient.js');
+    fbClient.setRuntimeFirebaseConfig({
+      apiKey: 'AIzaTestRuntimeKey',
+      projectId: 'cinova-stream-auth',
+      authDomain: 'cinova-stream-auth.firebaseapp.com',
+      appId: '1:123:web:abc',
+    });
+    assert.equal(fbClient.isFirebaseAuthConfigured(), true);
+    assert.equal(fbClient.isGoogleSignInSupported(), true);
+    assert.equal(fbClient.getRuntimeFirebaseConfig().authDomain, 'cinova.coderxx.workers.dev');
+
+    // CinovaApp v1.3.0 WebView uses native Chrome handoff instead of hiding Google Sign-In
+    const openedUrls = [];
+    globalThis.window.CinovaApp = {
+      openInBrowser(url) {
+        openedUrls.push(url);
+        return true;
+      },
+    };
+    assert.equal(fbClient.getGoogleSignInMode(), 'native_chrome_handoff');
+    assert.equal(fbClient.isGoogleSignInSupported(), true);
+    assert.equal(fbClient.launchAppGoogleSignInInChrome(), true);
+    assert.deepEqual(openedUrls, ['https://cinova.coderxx.workers.dev/?app_google_login=1']);
+    assert.equal(
+      fbClient.buildAppReturnIntentUrl('abc123'),
+      'intent://cinova.coderxx.workers.dev/?app_auth_ticket=abc123#Intent;scheme=https;package=com.cinova.app;end'
+    );
+  } finally {
+    globalThis.window = prevWin;
+  }
+
+  const navbarCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'Navbar.jsx'),
+    'utf8'
+  );
+  assert.match(navbarCode, /Account & Recovery/);
+  assert.match(navbarCode, /user\?\.avatarUrl[\s\S]*referrerPolicy="no-referrer"/);
+
+  const secModalCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'AccountSecurityModal.jsx'),
+    'utf8'
+  );
+  assert.match(secModalCode, /Sign Out Others/);
+  assert.match(secModalCode, /Generate 8 New Codes/);
+});
+
+test('MobileBottomNav renders floating pill navigation and auto-hides on scroll down / reveals on scroll up', async () => {
+  const { resolveScrollNavVisibility } = await import('../src/utils/navScrollVisibility.js');
+
+  // Near top stays visible
+  assert.deepEqual(
+    resolveScrollNavVisibility({ currentY: 20, lastY: 120, currentlyVisible: false }),
+    { visible: true, nextLastY: 20 }
+  );
+
+  // Small scroll jitter within threshold does not toggle visibility
+  assert.deepEqual(
+    resolveScrollNavVisibility({ currentY: 105, lastY: 100, currentlyVisible: true }),
+    { visible: true, nextLastY: 100 }
+  );
+
+  // Scrolling down past threshold hides nav bar
+  assert.deepEqual(
+    resolveScrollNavVisibility({ currentY: 140, lastY: 100, currentlyVisible: true }),
+    { visible: false, nextLastY: 140 }
+  );
+
+  // Scrolling up reveals nav bar immediately once threshold is exceeded
+  assert.deepEqual(
+    resolveScrollNavVisibility({ currentY: 120, lastY: 140, currentlyVisible: false }),
+    { visible: true, nextLastY: 120 }
+  );
+
+  const navCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'MobileBottomNav.jsx'),
+    'utf8'
+  );
+  for (const label of ['Home', 'Movies', 'TV', 'Search', 'My List']) {
+    assert.ok(navCode.includes(`label: '${label}'`), `MobileBottomNav must include ${label}`);
+  }
+  assert.match(navCode, /rounded-full/);
+  assert.match(navCode, /backdrop-blur-2xl/);
+  assert.match(navCode, /translate-y-\[140%\]/);
+
+  const appCode = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.jsx'), 'utf8');
+  assert.match(appCode, /<MobileBottomNav/);
+});
+
+test('filterStrictlyUpcomingMovies excludes already-released titles and duplicates from Coming Soon', async () => {
+  const { filterStrictlyUpcomingMovies } = await import('../src/services/tmdbService.js');
+  const nowMs = Date.parse('2026-12-19T12:00:00Z');
+  const items = [
+    { id: 1, title: 'Already Out', releaseDate: '2026-12-18', popularity: 99 },
+    { id: 2, title: 'Today Release', releaseDate: '2026-12-19', popularity: 88 },
+    { id: 3, title: 'Missing Date', releaseDate: '', popularity: 77 },
+    { id: 4, title: 'Future One', releaseDate: '2026-12-25', popularity: 50 },
+    { id: 4, title: 'Future One Duplicate', releaseDate: '2026-12-25', popularity: 50 },
+    { id: 5, title: 'Next Year Film', releaseDate: '2027-03-10', popularity: 60 },
+  ];
+  const filtered = filterStrictlyUpcomingMovies(items, nowMs);
+  assert.deepEqual(
+    filtered.map((m) => m.id),
+    [4, 5]
+  );
+});
+
+test('CINOVA redesign surfaces wire mobile category rail, segmented Home sections, Footer accordion FAQ, Profile menu, and Auth sheet', () => {
+  const read = (...parts) => fs.readFileSync(path.resolve(process.cwd(), ...parts), 'utf8');
+
+  const homeSectionsCode = read('src', 'components', 'HomeRedesignSections.jsx');
+  assert.match(homeSectionsCode, /export function MobileCategoryRail/);
+  assert.match(homeSectionsCode, /export function SegmentedTabToggle/);
+  assert.match(homeSectionsCode, /export function TopRatedRankedSection/);
+  assert.match(homeSectionsCode, /export function GenreChipExplorer/);
+
+  const navbarCode = read('src', 'components', 'Navbar.jsx');
+  assert.match(navbarCode, /Watch provider region/);
+  assert.match(navbarCode, /Autoplay next episode/);
+  assert.match(navbarCode, /Sign In \/ Sync Account/);
+
+  const authCode = read('src', 'components', 'AuthModal.jsx');
+  assert.match(authCode, /Welcome back/);
+  assert.match(authCode, /Continue as guest/);
+  assert.match(authCode, /Show password/);
+
+  const footerCode = read('src', 'components', 'Footer.jsx');
+  assert.match(footerCode, /Get the CINOVA app/);
+  assert.match(footerCode, /aria-expanded=\{isOpen\}/);
+  assert.match(footerCode, /--font-serif-editorial/);
+
+  const appCode = read('src', 'App.jsx');
+  assert.match(appCode, /<MobileCategoryRail/);
+  assert.match(appCode, /<TopRatedRankedSection/);
+  assert.match(appCode, /<GenreChipExplorer/);
+
+  const heroCode = read('src', 'components', 'Hero.jsx');
+  assert.match(heroCode, /sm:h-\[82vh\]/);
+  assert.match(heroCode, /whitespace-nowrap/);
+  assert.match(homeSectionsCode, /xl:grid-cols-3/);
+});
+
+test('TMDB JSON/image proxies retry transient upstream errors cleanly and MovieCard/Hero never trap cached posters invisible', async () => {
+  const { buildTmdbImageTarget, createApiHandler } = await import('../shared/apiHandlers.mjs');
+  assert.equal(
+    buildTmdbImageTarget('/api/tmdb-image/w342/Poster1.JPG')?.targetUrl,
+    'https://image.tmdb.org/t/p/w342/Poster1.JPG'
+  );
+
+  let jsonAttempts = 0;
+  let imgAttempts = 0;
+  const handler = createApiHandler({
+    secrets: {
+      ENVIRONMENT: 'production',
+      TMDB_ACCESS_TOKEN: 'test-token',
+    },
+    tmdbFetch: async () => {
+      jsonAttempts += 1;
+      if (jsonAttempts === 1) {
+        return { status: 503, headers: {}, text: '{"status_message":"Upstream busy"}' };
+      }
+      return { status: 200, headers: {}, text: JSON.stringify({ page: 1, results: [{ id: 10 }] }) };
+    },
+    fetchImpl: async (url) => {
+      if (String(url).includes('image.tmdb.org')) {
+        imgAttempts += 1;
+        if (imgAttempts === 1) {
+          return new Response('bad gateway', { status: 502 });
+        }
+        return new Response(new Uint8Array([1, 2, 3]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+
+  const apiRes = await handler(new Request('https://cinova.example/api/tmdb/movie/popular?page=777'));
+  assert.equal(apiRes.status, 200);
+  assert.equal(jsonAttempts, 2);
+
+  const imgRes = await handler(new Request('https://cinova.example/api/tmdb-image/w342/RetryPoster.jpg'));
+  assert.equal(imgRes.status, 200);
+  assert.equal(imgAttempts, 2);
+
+  const movieCardCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'MovieCard.jsx'),
+    'utf8'
+  );
+  assert.match(movieCardCode, /el\.complete && el\.naturalWidth > 0/);
+  assert.match(movieCardCode, /staggerIndex < 6 \? 'eager' : 'lazy'/);
+  assert.ok(!movieCardCode.includes("imgLoaded ? 'opacity-100' : 'opacity-0'"));
+
+  const heroCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'Hero.jsx'),
+    'utf8'
+  );
+  assert.match(heroCode, /el\.complete && el\.naturalWidth > 0/);
 });

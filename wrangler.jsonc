@@ -22,7 +22,11 @@
     ]
   },
   "vars": {
-    "ENVIRONMENT": "production"
+    "ENVIRONMENT": "production",
+    "FIREBASE_PROJECT_ID": "cinova-stream-auth",
+    "FIREBASE_AUTH_DOMAIN": "cinova-stream-auth.firebaseapp.com",
+    "FIREBASE_API_KEY": "AIzaSyBrnrTio1mxUuLw-26c5pgRyaPMIHcBuF8",
+    "FIREBASE_APP_ID": "1:6823640001:web:b4e055dd77914a74af4d40"
   },
   "triggers": {
     "crons": [

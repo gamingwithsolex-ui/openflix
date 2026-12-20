@@ -37,6 +37,54 @@ export function loginAccount({ identifier, password }) {
   });
 }
 
+export function exchangeFirebaseToken({ idToken, displayName = '' }) {
+  return requestJson('/api/auth/firebase', {
+    method: 'POST',
+    body: JSON.stringify({ idToken, displayName }),
+  });
+}
+
+export function createAppAuthTicket({ idToken, displayName = '' }) {
+  return requestJson('/api/auth/app-ticket', {
+    method: 'POST',
+    body: JSON.stringify({ idToken, displayName }),
+  });
+}
+
+export function redeemAppAuthTicket({ ticket }) {
+  return requestJson('/api/auth/app-ticket/redeem', {
+    method: 'POST',
+    body: JSON.stringify({ ticket }),
+  });
+}
+
+export function resetPasswordWithRecovery({ identifier, recoveryCode, newPassword }) {
+  return requestJson('/api/auth/recovery/reset', {
+    method: 'POST',
+    body: JSON.stringify({ identifier, recoveryCode, newPassword }),
+  });
+}
+
+export function regenerateAccountRecoveryCodes({ idToken = '', currentPassword = '' }) {
+  return requestJson('/api/auth/recovery-codes/regenerate', {
+    method: 'POST',
+    body: JSON.stringify({ idToken, currentPassword }),
+  });
+}
+
+export function changeAccountPassword({ currentPassword, newPassword }) {
+  return requestJson('/api/auth/password/change', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+export function revokeOtherAccountSessions() {
+  return requestJson('/api/auth/sessions/revoke', {
+    method: 'POST',
+  });
+}
+
 export function logoutAccount() {
   return requestJson('/api/auth/logout', { method: 'POST' });
 }

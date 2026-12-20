@@ -197,14 +197,14 @@ export default function MovieDetailsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl rounded-2xl bg-[#181818] border border-white/15 shadow-[0_30px_90px_rgba(0,0,0,0.9)] overflow-hidden my-auto animate-modal-enter"
+        className="relative w-full max-w-4xl rounded-3xl bg-[#141418] border border-white/15 shadow-[0_30px_90px_rgba(0,0,0,0.9)] overflow-hidden my-auto animate-modal-enter"
       >
         {/* Close button */}
         <button
           type="button"
           onClick={onClose}
           aria-label="Close modal"
-          className="absolute top-4 right-4 z-30 w-9 h-9 rounded-full bg-[#080808]/85 hover:bg-[#E50914] border border-white/20 text-white flex items-center justify-center transition cursor-pointer"
+          className="absolute top-4 right-4 z-30 w-9 h-9 rounded-full bg-[#0B0B0D]/85 hover:bg-[#E50914] border border-white/20 text-white flex items-center justify-center transition cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -236,11 +236,11 @@ export default function MovieDetailsModal({
                   )}
                 </div>
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/45 to-black/30" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#141418] via-[#141418]/45 to-black/30" />
 
               <div className="absolute bottom-5 left-5 right-5 sm:left-8 sm:right-8">
                 <div className="flex flex-wrap items-center gap-2 mb-2">
-                  <span className="px-2 py-0.5 rounded bg-[#E50914] text-[10px] font-extrabold uppercase tracking-wider text-white">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#E50914] text-[10px] font-extrabold uppercase tracking-wider text-white">
                     {details.mediaType === 'tv' ? 'TV Series' : 'Movie'}
                   </span>
                   {details.certification && (
@@ -249,13 +249,16 @@ export default function MovieDetailsModal({
                     </span>
                   )}
                   {details.status && (
-                    <span className="px-2 py-0.5 rounded bg-black/50 text-[11px] text-[#B3B3B3]">
+                    <span className="px-2 py-0.5 rounded bg-black/50 text-[11px] text-[#B4B4BC]">
                       {details.status}
                     </span>
                   )}
                 </div>
 
-                <h2 className="text-2xl sm:text-4xl font-black text-white tracking-tight drop-shadow-md">
+                <h2
+                  style={{ fontFamily: 'var(--font-display)' }}
+                  className="text-2xl sm:text-4xl font-bold text-white tracking-tight drop-shadow-md"
+                >
                   {details.title}
                 </h2>
                 {details.tagline && (

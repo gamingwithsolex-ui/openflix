@@ -7,6 +7,8 @@ import ErrorState from './ErrorState';
 export default function MovieRow({
   title,
   subtitle,
+  headerRight = null,
+  cardVariant = 'poster',
   items = [],
   genreMap = {},
   loading = false,
@@ -52,17 +54,21 @@ export default function MovieRow({
 
   return (
     <section className="relative py-4 sm:py-5 group/row" aria-label={title}>
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14 mb-3 flex items-baseline justify-between gap-4">
+      <div className="max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-14 mb-3.5 flex items-center justify-between gap-4">
         <div className="flex items-baseline gap-3 min-w-0">
-          <h2 className="text-base sm:text-xl font-bold text-white tracking-tight truncate">
+          <h2
+            style={{ fontFamily: 'var(--font-display)' }}
+            className="text-lg sm:text-xl font-bold text-white tracking-tight truncate"
+          >
             {title}
           </h2>
           {subtitle && (
-            <span className="hidden sm:inline text-xs font-medium text-[#808080]">
+            <span className="hidden sm:inline text-xs font-medium text-[#8E8E98]">
               {subtitle}
             </span>
           )}
         </div>
+        {headerRight && <div className="shrink-0">{headerRight}</div>}
       </div>
 
       <div className="relative max-w-[1440px] mx-auto">
@@ -72,9 +78,9 @@ export default function MovieRow({
             type="button"
             onClick={() => scrollByAmount('left')}
             aria-label={`Scroll ${title} left`}
-            className="hidden md:flex absolute left-2 top-[42%] -translate-y-1/2 z-20 w-10 h-20 rounded-lg bg-[#080808]/80 hover:bg-[#080808] border border-white/15 text-white items-center justify-center opacity-0 group-hover/row:opacity-100 transition-opacity shadow-xl cursor-pointer"
+            className="hidden md:flex absolute left-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/row:opacity-100 transition shadow-2xl cursor-pointer"
           >
-            <ChevronLeft className="w-6 h-6" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
         )}
 
@@ -82,7 +88,7 @@ export default function MovieRow({
         <div
           ref={scrollerRef}
           onScroll={updateScrollButtons}
-          className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar scroll-smooth px-4 sm:px-8 lg:px-14 pb-2"
+          className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar scroll-smooth px-5 sm:px-8 lg:px-14 pb-2"
         >
           {items.map((item, idx) => (
             <MovieCard
@@ -95,6 +101,7 @@ export default function MovieRow({
               onToggleSave={onToggleSave}
               onToggleLike={onToggleLike}
               onOpenDetails={onOpenDetails}
+              variant={cardVariant}
               staggerIndex={idx}
             />
           ))}
@@ -106,9 +113,9 @@ export default function MovieRow({
             type="button"
             onClick={() => scrollByAmount('right')}
             aria-label={`Scroll ${title} right`}
-            className="hidden md:flex absolute right-2 top-[42%] -translate-y-1/2 z-20 w-10 h-20 rounded-lg bg-[#080808]/80 hover:bg-[#080808] border border-white/15 text-white items-center justify-center opacity-0 group-hover/row:opacity-100 transition-opacity shadow-xl cursor-pointer"
+            className="hidden md:flex absolute right-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/row:opacity-100 transition shadow-2xl cursor-pointer"
           >
-            <ChevronRight className="w-6 h-6" />
+            <ChevronRight className="w-5 h-5" />
           </button>
         )}
       </div>

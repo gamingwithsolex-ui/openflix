@@ -193,9 +193,58 @@ export async function getTopRatedTv(page = 1, options = {}) {
   return normalizeList(data, 'tv');
 }
 
+/**
+ * Keeps only normalized items whose primary release date is strictly in the future (`> today`),
+ * preventing already-released titles with delayed regional dates from appearing in Coming Soon.
+ */
+export function filterStrictlyUpcomingMovies(items = [], nowMs = Date.now()) {
+  const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+  const seen = new Set();
+  const filtered = [];
+
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || !item.id) continue;
+    const date = typeof item.releaseDate === 'string' ? item.releaseDate.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date <= todayIso) continue;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    filtered.push(item);
+  }
+
+  return filtered;
+}
+
 export async function getUpcomingMovies(page = 1, options = {}) {
-  const data = await fetchTmdb('movie/upcoming', { page }, options);
-  return normalizeList(data, 'movie');
+  const nowMs = Date.now();
+  const tomorrowIso = new Date(nowMs + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  const [discoverRes, upcomingRes] = await Promise.allSettled([
+    discoverTitles(
+      'movie',
+      {
+        page,
+        sort_by: 'popularity.desc',
+        'primary_release_date.gte': tomorrowIso,
+      },
+      options
+    ),
+    fetchTmdb('movie/upcoming', { page, region: 'US' }, options).then((data) =>
+      normalizeList(data, 'movie')
+    ),
+  ]);
+
+  if (discoverRes.status === 'rejected' && upcomingRes.status === 'rejected') {
+    throw discoverRes.reason || upcomingRes.reason;
+  }
+
+  const combined = [
+    ...(discoverRes.status === 'fulfilled' ? discoverRes.value : []),
+    ...(upcomingRes.status === 'fulfilled' ? upcomingRes.value : []),
+  ];
+
+  return filterStrictlyUpcomingMovies(combined, nowMs)
+    .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
+    .slice(0, 20);
 }
 
 export async function getNowPlayingMovies(page = 1, options = {}) {

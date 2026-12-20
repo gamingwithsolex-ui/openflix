@@ -17,6 +17,7 @@
     "cf:d1:migrate:remote": "wrangler d1 migrations apply DB --remote"
   },
   "dependencies": {
+    "firebase": "^13.5.1",
     "hls.js": "^1.7.4",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",

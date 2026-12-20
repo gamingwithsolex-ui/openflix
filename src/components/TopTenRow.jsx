@@ -36,16 +36,19 @@ export default function TopTenRow({
 
   return (
     <section className="relative py-5 sm:py-7 group/top10" aria-label={title}>
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14 mb-4 flex items-baseline justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="px-2 py-0.5 rounded bg-[#E50914] text-[11px] font-black uppercase tracking-wider text-white">
+      <div className="max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-14 mb-4 flex items-baseline justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <span className="px-2 py-1 rounded-md bg-[#E50914] text-[11px] font-bold uppercase tracking-wider text-white">
             TOP 10
           </span>
-          <h2 className="text-base sm:text-xl font-bold text-white tracking-tight">
+          <h2
+            style={{ fontFamily: 'var(--font-display)' }}
+            className="text-lg sm:text-xl font-bold text-white tracking-tight"
+          >
             {title}
           </h2>
         </div>
-        <span className="hidden sm:inline text-xs text-[#808080]">
+        <span className="hidden sm:inline text-xs text-[#8E8E98]">
           Based on live TMDB daily trending
         </span>
       </div>
@@ -56,9 +59,9 @@ export default function TopTenRow({
             type="button"
             onClick={() => scrollByAmount('left')}
             aria-label="Scroll Top 10 left"
-            className="hidden md:flex absolute left-2 top-1/2 -translate-y-1/2 z-20 w-10 h-20 rounded-lg bg-[#080808]/85 hover:bg-[#080808] border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition-opacity shadow-xl cursor-pointer"
+            className="hidden md:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
           >
-            <ChevronLeft className="w-6 h-6" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
         )}
 
@@ -87,12 +90,12 @@ export default function TopTenRow({
                   <text
                     x="4"
                     y="148"
-                    fill="#080808"
+                    fill="#0B0B0D"
                     stroke="#6B6B6B"
                     strokeWidth="4"
                     fontSize="152"
                     fontWeight="900"
-                    fontFamily="Inter, Arial, sans-serif"
+                    fontFamily="Space Grotesk, Inter, Arial, sans-serif"
                     letterSpacing="-10"
                   >
                     {rank}
@@ -100,7 +103,7 @@ export default function TopTenRow({
                 </svg>
 
                 {/* Overlapping poster */}
-                <div className="relative z-10 w-[124px] sm:w-[152px] aspect-[2/3] rounded-lg overflow-hidden bg-[#181818] border border-white/15 shadow-2xl transition-transform duration-300 group-hover:-translate-y-1.5 group-hover:border-white/40">
+                <div className="relative z-10 w-[126px] sm:w-[152px] aspect-[2/3] rounded-2xl overflow-hidden bg-[#141418] border border-white/10 shadow-2xl transition-transform duration-300 group-hover:-translate-y-1.5 group-hover:border-white/35">
                   {posterUrl ? (
                     <img
                       src={posterUrl}
@@ -113,17 +116,22 @@ export default function TopTenRow({
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center p-2 text-center text-xs text-[#B3B3B3]">
+                    <div className="w-full h-full flex items-center justify-center p-2 text-center text-xs text-[#B4B4BC]">
                       {item.title}
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-                  <div className="absolute bottom-2 left-2 right-2">
-                    <p className="text-xs font-bold text-white truncate">{item.title}</p>
-                    <div className="flex items-center gap-1.5 text-[10px] text-[#B3B3B3]">
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+                  <div className="absolute bottom-2.5 left-2.5 right-2.5">
+                    <p
+                      style={{ fontFamily: 'var(--font-display)' }}
+                      className="text-xs sm:text-[13px] font-semibold text-white truncate"
+                    >
+                      {item.title}
+                    </p>
+                    <div className="flex items-center gap-1.5 text-[11px] text-[#B4B4BC] mt-0.5">
                       {item.voteAverage > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[#46D369] font-semibold">
-                          <Star className="w-2.5 h-2.5 fill-current" />
+                        <span className="inline-flex items-center gap-1 text-[#FBBF24] font-semibold">
+                          <Star className="w-3 h-3 fill-current" />
                           {item.voteAverage.toFixed(1)}
                         </span>
                       )}
@@ -141,9 +149,9 @@ export default function TopTenRow({
             type="button"
             onClick={() => scrollByAmount('right')}
             aria-label="Scroll Top 10 right"
-            className="hidden md:flex absolute right-2 top-1/2 -translate-y-1/2 z-20 w-10 h-20 rounded-lg bg-[#080808]/85 hover:bg-[#080808] border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition-opacity shadow-xl cursor-pointer"
+            className="hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
           >
-            <ChevronRight className="w-6 h-6" />
+            <ChevronRight className="w-5 h-5" />
           </button>
         )}
       </div>

@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu,
   Search,
+  ShieldCheck,
   Sparkles,
   Tv,
   X,
@@ -52,6 +53,34 @@ export function CinovaWordmark({ className = '' }) {
   );
 }
 
+export function UserAvatar({ user, className = 'w-8 h-8 text-xs' }) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [user?.avatarUrl]);
+
+  if (user?.avatarUrl && !imgError) {
+    return (
+      <img
+        src={user.avatarUrl}
+        alt={user.displayName || user.identifier || 'Profile'}
+        referrerPolicy="no-referrer"
+        onError={() => setImgError(true)}
+        className={`${className} rounded-xl object-cover border border-white/20 shadow shrink-0 bg-[#141418]`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`${className} rounded-xl bg-gradient-to-br from-[#E50914] to-[#B00610] flex items-center justify-center font-extrabold text-white shadow shrink-0`}
+    >
+      {user?.displayName ? user.displayName.slice(0, 2).toUpperCase() : 'CN'}
+    </div>
+  );
+}
+
 export default function Navbar({
   activeTab,
   onNavigate,
@@ -69,6 +98,7 @@ export default function Navbar({
   user = null,
   syncStatus = 'idle',
   onOpenAuth,
+  onOpenAccountSecurity,
   onLogout,
 }) {
   const [scrolled, setScrolled] = useState(false);
@@ -138,9 +168,11 @@ export default function Navbar({
   return (
     <header
       className={`animate-cinova-bar-in fixed top-0 inset-x-0 z-40 transition-colors duration-300 ${
-        scrolled || mobileMenuOpen
-          ? 'bg-[#080808]/95 backdrop-blur-md border-b border-white/10 shadow-lg'
-          : 'bg-gradient-to-b from-[#080808]/90 via-[#080808]/50 to-transparent'
+        mobileMenuOpen
+          ? 'bg-[#0B0B0D]/92 backdrop-blur-xl border-b border-white/10 shadow-lg'
+          : scrolled
+          ? 'bg-[#0B0B0D]/68 backdrop-blur-xl border-b border-white/10 shadow-lg'
+          : 'bg-gradient-to-b from-[#0B0B0D]/72 via-[#0B0B0D]/35 to-transparent'
       }`}
     >
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14 h-16 sm:h-[70px] flex items-center justify-between gap-3">
@@ -159,7 +191,7 @@ export default function Navbar({
           </button>
 
           <nav
-            className="hidden md:flex items-center gap-3 lg:gap-4 xl:gap-6 min-w-0 overflow-x-auto no-scrollbar"
+            className="hidden md:flex items-center gap-1 p-1 rounded-full bg-[#141418]/78 backdrop-blur-xl border border-white/[0.08] min-w-0 overflow-x-auto no-scrollbar"
             aria-label="Primary navigation"
           >
             {NAV_ITEMS.map((item) => {
@@ -169,21 +201,24 @@ export default function Navbar({
                   key={item.id}
                   type="button"
                   onClick={() => onNavigate(item.id)}
-                  className={`relative shrink-0 whitespace-nowrap text-xs lg:text-sm font-medium transition-colors cursor-pointer py-1 ${
-                    isActive ? 'text-white font-semibold' : 'text-[#B3B3B3] hover:text-white'
+                  className={`relative shrink-0 whitespace-nowrap text-xs lg:text-[13px] transition-all cursor-pointer px-3.5 py-1.5 rounded-full ${
+                    isActive
+                      ? 'bg-[#F4F4F5] text-[#0B0B0D] font-semibold shadow-sm'
+                      : 'text-[#D4D4D8] hover:text-white hover:bg-white/[0.08] font-medium'
                   }`}
                 >
                   <span className="inline-flex items-center gap-1.5">
                     {item.label}
                     {item.id === 'mylist' && myListCount > 0 && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold leading-none rounded-full bg-[#E50914] text-white">
+                      <span
+                        className={`px-1.5 py-0.5 text-[10px] font-bold leading-none rounded-full ${
+                          isActive ? 'bg-[#E50914] text-white' : 'bg-[#E50914]/90 text-white'
+                        }`}
+                      >
                         {myListCount}
                       </span>
                     )}
                   </span>
-                  {isActive && (
-                    <span className="absolute -bottom-1 left-0 right-0 h-0.5 rounded-full bg-[#E50914]" />
-                  )}
                 </button>
               );
             })}
@@ -196,8 +231,8 @@ export default function Navbar({
           <div
             className={`hidden sm:flex items-center transition-all duration-300 rounded-full border ${
               searchOpen || searchQuery
-                ? 'w-44 lg:w-56 xl:w-64 bg-[#141414]/95 border-white/25 px-3 py-1.5'
-                : 'w-9 border-transparent bg-transparent justify-center'
+                ? 'w-44 lg:w-56 xl:w-64 bg-[#141418]/90 backdrop-blur-xl border-white/20 px-3.5 py-2'
+                : 'w-10 h-10 border-white/[0.08] bg-[#141418]/75 backdrop-blur-xl justify-center hover:bg-white/10'
             }`}
           >
             <button
@@ -253,16 +288,16 @@ export default function Navbar({
               type="button"
               onClick={handleToggleNotif}
               aria-label="Notifications"
-              className="relative p-2 rounded-full text-white/90 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              className="relative p-2 sm:w-10 sm:h-10 sm:flex sm:items-center sm:justify-center rounded-full text-white/90 hover:text-white hover:bg-white/10 sm:bg-[#141418]/75 sm:backdrop-blur-xl sm:border sm:border-white/[0.08] transition cursor-pointer"
             >
               <Bell className="w-5 h-5" />
               {unreadCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E50914] ring-2 ring-[#080808]" />
+                <span className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 w-2 h-2 rounded-full bg-[#E50914] ring-2 ring-[#0B0B0D]" />
               )}
             </button>
 
             {notifOpen && (
-              <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96 max-h-[75dvh] flex flex-col rounded-xl bg-[#181818]/98 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden z-50 animate-fade-up">
+              <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-3 sm:w-96 max-h-[75dvh] flex flex-col rounded-2xl bg-[#141418]/98 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden z-50 animate-fade-up">
                 <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
                   <span className="text-xs font-bold uppercase tracking-wider text-white">
                     New & Upcoming Spotlight
@@ -322,26 +357,38 @@ export default function Navbar({
                 setNotifOpen(false);
               }}
               aria-label="Profile and preferences"
-              className="flex items-center gap-1.5 p-1 rounded-full hover:bg-white/10 transition cursor-pointer"
+              aria-expanded={profileOpen}
+              className={`flex items-center gap-1.5 p-0.5 rounded-[14px] transition cursor-pointer ${
+                profileOpen
+                  ? 'ring-2 ring-white bg-white/10'
+                  : 'hover:bg-white/10'
+              }`}
             >
-              <div className="w-8 h-8 rounded-md bg-gradient-to-br from-[#E50914] to-[#8A040B] flex items-center justify-center text-xs font-extrabold text-white shadow">
-                {user?.displayName ? user.displayName.slice(0, 2).toUpperCase() : 'CN'}
-              </div>
+              <UserAvatar user={user} className="w-8 h-8 sm:w-9 sm:h-9 text-xs" />
               <ChevronDown
-                className={`hidden sm:block w-4 h-4 text-[#B3B3B3] transition-transform ${
-                  profileOpen ? 'rotate-180' : ''
+                className={`hidden sm:block w-4 h-4 text-[#B4B4BC] mr-1 transition-transform ${
+                  profileOpen ? 'rotate-180 text-white' : ''
                 }`}
               />
             </button>
 
             {profileOpen && (
-              <div className="absolute right-0 mt-2 w-68 rounded-xl bg-[#181818]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-3 z-50 animate-fade-up">
-                <div className="pb-2.5 mb-2.5 border-b border-white/10 flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-white truncate">
+              <div className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-3 sm:w-[336px] rounded-[22px] bg-[#141418]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-4 z-50 animate-fade-up">
+                <div
+                  aria-hidden="true"
+                  className="hidden sm:block absolute right-6 -top-1.5 w-3 h-3 rotate-45 bg-[#141418] border-l border-t border-white/15"
+                />
+
+                <div className="flex items-center gap-3 pb-3.5">
+                  <UserAvatar user={user} className="w-11 h-11 text-sm" />
+                  <div className="min-w-0 flex-1">
+                    <p
+                      style={{ fontFamily: 'var(--font-display)' }}
+                      className="text-base font-bold text-white truncate leading-tight"
+                    >
                       {user?.displayName || 'CINOVA Guest'}
                     </p>
-                    <p className="text-[11px] text-[#808080] truncate">
+                    <p className="text-xs text-[#8E8E98] truncate mt-0.5">
                       {user
                         ? `${user.identifier} · ${syncStatus === 'offline' ? 'Offline queued' : 'D1 synced'}`
                         : `Local profile · ${myListCount} saved`}
@@ -349,89 +396,137 @@ export default function Navbar({
                   </div>
                 </div>
 
-                <label className="block mb-3">
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#B3B3B3] mb-1.5">
-                    <Globe className="w-3.5 h-3.5" />
-                    Watch Provider Region
-                  </span>
-                  <select
-                    value={preferences?.region || 'US'}
-                    onChange={(e) => onUpdatePreferences?.({ region: e.target.value })}
-                    className="w-full rounded-md bg-[#141414] border border-white/15 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#E50914]"
-                  >
-                    {REGIONS.map((r) => (
-                      <option key={r.code} value={r.code}>
-                        {r.label} ({r.code})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="flex items-center justify-between gap-2 px-2.5 py-2 mb-2 rounded-md bg-[#141414] border border-white/10 cursor-pointer">
-                  <span className="text-xs text-[#E5E5E5]">Autoplay Next Episode</span>
-                  <input
-                    type="checkbox"
-                    checked={preferences?.autoplayNextEpisode !== false}
-                    onChange={(e) =>
-                      onUpdatePreferences?.({ autoplayNextEpisode: e.target.checked })
-                    }
-                    className="accent-[#E50914] cursor-pointer"
-                  />
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    onNavigate('mylist');
-                  }}
-                  className="w-full text-left px-2.5 py-2 rounded-md text-xs font-medium text-[#B3B3B3] hover:text-white hover:bg-white/10 transition flex items-center justify-between cursor-pointer"
-                >
-                  <span>Open My List</span>
-                  <span className="text-white font-semibold">{myListCount}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    onNavigate('history');
-                  }}
-                  className="w-full text-left px-2.5 py-2 rounded-md text-xs font-medium text-[#B3B3B3] hover:text-white hover:bg-white/10 transition flex items-center justify-between cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#E50914]" />
-                    Recently Watched
-                  </span>
-                  <span className="text-white font-semibold">{recentlyWatchedCount}</span>
-                </button>
-
-                <div className="mt-2 pt-2 border-t border-white/10">
-                  {user ? (
+                {user ? (
+                  <div className="mb-3 space-y-2 rounded-2xl bg-[#1A1A1F] border border-white/[0.08] p-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        onOpenAccountSecurity?.();
+                      }}
+                      className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold text-[#F4F4F5] hover:bg-white/10 transition flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-[#46D369]" />
+                        Account & Recovery
+                      </span>
+                      {!user.emailVerified && (
+                        <span
+                          className="w-2 h-2 rounded-full bg-amber-400"
+                          title="Email verification pending"
+                        />
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
                         setProfileOpen(false);
                         onLogout?.();
                       }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition cursor-pointer"
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.08] hover:bg-white/15 text-xs font-semibold text-white transition cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       Sign Out
                     </button>
-                  ) : (
+                  </div>
+                ) : (
+                  <div className="mb-3 rounded-2xl bg-[#E50914]/[0.09] border border-[#E50914]/25 p-3.5 space-y-3">
+                    <p className="text-xs text-[#E4E4E7] leading-relaxed">
+                      Sign in to sync your list and watch history across devices.
+                    </p>
                     <button
                       type="button"
                       onClick={() => {
                         setProfileOpen(false);
                         onOpenAuth?.();
                       }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-[#E50914] hover:bg-[#F40612] text-xs font-semibold text-white transition cursor-pointer"
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white shadow-[0_6px_18px_rgba(229,9,20,0.35)] transition cursor-pointer"
                     >
-                      <LogIn className="w-3.5 h-3.5" />
+                      <LogIn className="w-4 h-4" />
                       Sign In / Sync Account
                     </button>
-                  )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      onNavigate('mylist');
+                    }}
+                    className="rounded-2xl bg-[#1A1A1F] hover:bg-[#22222A] border border-white/[0.08] p-3.5 text-left transition cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span
+                        style={{ fontFamily: 'var(--font-display)' }}
+                        className="text-xl font-bold text-white leading-none"
+                      >
+                        {myListCount}
+                      </span>
+                      <Bookmark className="w-4 h-4 text-[#E50914]" />
+                    </div>
+                    <span className="block text-xs text-[#A1A1AA] mt-2">My List</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      onNavigate('history');
+                    }}
+                    className="rounded-2xl bg-[#1A1A1F] hover:bg-[#22222A] border border-white/[0.08] p-3.5 text-left transition cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span
+                        style={{ fontFamily: 'var(--font-display)' }}
+                        className="text-xl font-bold text-white leading-none"
+                      >
+                        {recentlyWatchedCount}
+                      </span>
+                      <Clock className="w-4 h-4 text-[#E50914]" />
+                    </div>
+                    <span className="block text-xs text-[#A1A1AA] mt-2 truncate">
+                      Recently Watched
+                    </span>
+                  </button>
+                </div>
+
+                <div className="rounded-2xl bg-[#1A1A1F] border border-white/[0.08] overflow-hidden">
+                  <label className="block p-3.5">
+                    <span className="flex items-center gap-2 text-xs font-medium text-[#A1A1AA] mb-2">
+                      <Globe className="w-3.5 h-3.5 text-[#8E8E98]" />
+                      Watch provider region
+                    </span>
+                    <select
+                      value={preferences?.region || 'US'}
+                      onChange={(e) => onUpdatePreferences?.({ region: e.target.value })}
+                      className="w-full rounded-xl bg-[#121216] border border-white/10 px-3 py-2 text-xs sm:text-sm font-medium text-white focus:outline-none focus:border-[#E50914]"
+                    >
+                      {REGIONS.map((r) => (
+                        <option key={r.code} value={r.code}>
+                          {r.label} ({r.code})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 px-3.5 py-3 border-t border-white/[0.08] cursor-pointer">
+                    <span className="text-xs sm:text-sm font-medium text-[#F4F4F5]">
+                      Autoplay next episode
+                    </span>
+                    <span className="relative inline-flex items-center shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={preferences?.autoplayNextEpisode !== false}
+                        onChange={(e) =>
+                          onUpdatePreferences?.({ autoplayNextEpisode: e.target.checked })
+                        }
+                        className="sr-only peer"
+                      />
+                      <span className="w-11 h-6 rounded-full bg-white/15 peer-checked:bg-[#E50914] transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-5" />
+                    </span>
+                  </label>
                 </div>
               </div>
             )}

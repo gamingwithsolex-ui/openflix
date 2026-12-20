@@ -23,10 +23,14 @@ import {
   Zap,
 } from 'lucide-react';
 import { SITE_URL } from '../../shared/seoMetadata.mjs';
+import {
+  LATEST_ANDROID_APP_VERSION,
+  LATEST_ANDROID_VERSION_CODE,
+} from '../../shared/appUpdatePolicy.mjs';
 import { detectLegacyCinovaAndroidApp } from '../utils/appVersion';
 
 const APK_DOWNLOAD_PATH = '/cinova.apk';
-const APK_FILENAME = 'CINOVA-v1.3.0.apk';
+const APK_FILENAME = `CINOVA-v${LATEST_ANDROID_APP_VERSION}.apk`;
 const APK_DIRECT_URL = `${SITE_URL}${APK_DOWNLOAD_PATH}`;
 const DOWNLOAD_PAGE_URL = `${SITE_URL}/download`;
 
@@ -79,8 +83,8 @@ const INSTALL_STEPS = [
   {
     step: '01',
     title: 'Download CINOVA APK',
-    summary: 'Tap "Download APK" to fetch the official 191 KB v1.3.0 release package directly from CINOVA.',
-    tip: 'File saved as CINOVA-v1.3.0.apk in your browser Downloads folder.',
+    summary: `Tap "Download APK" to fetch the official 191 KB v${LATEST_ANDROID_APP_VERSION} release package directly from CINOVA.`,
+    tip: `File saved as ${APK_FILENAME} in your browser Downloads folder.`,
   },
   {
     step: '02',
@@ -100,7 +104,7 @@ const INSTALL_STEPS = [
 
 const SECURITY_SPECS = [
   { label: 'Package ID', value: 'com.cinova.app' },
-  { label: 'Version', value: 'v1.3.0 (Build 4)' },
+  { label: 'Version', value: `v${LATEST_ANDROID_APP_VERSION} (Build ${LATEST_ANDROID_VERSION_CODE})` },
   { label: 'APK Size', value: '191 KB (Minified)' },
   { label: 'Min Android', value: 'Android 7.0+ (API 24)' },
   { label: 'Permissions', value: 'INTERNET, NETWORK_STATE' },
@@ -284,7 +288,7 @@ export default function DownloadAppPage({ onNavigate }) {
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#46D369] opacity-75" />
               <span className="relative inline-flex rounded-full h-2 w-2 bg-[#46D369]" />
             </span>
-            Direct APK · v1.3.0 Ready
+            Direct APK · v{LATEST_ANDROID_APP_VERSION} Ready
           </span>
         </div>
 
@@ -293,7 +297,7 @@ export default function DownloadAppPage({ onNavigate }) {
           <div className="lg:col-span-7 space-y-6 sm:space-y-7 animate-fade-up">
             <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#E50914]/15 border border-[#E50914]/35 text-xs font-semibold text-[#ff9ca1]">
               <Sparkles className="w-3.5 h-3.5 text-[#E50914]" />
-              <span>Official Android Release v1.3.0 · Zero Click Ads</span>
+              <span>Official Android Release v{LATEST_ANDROID_APP_VERSION} · Zero Click Ads</span>
             </div>
 
             <h1
@@ -320,7 +324,7 @@ export default function DownloadAppPage({ onNavigate }) {
                   Updating from an older CINOVA APK?
                 </p>
                 <p>
-                  Tap <strong>Download Android APK</strong> below — or copy this page link and open it in Chrome if your older app version blocks in-app APK downloads. Installing v1.3.0 updates seamlessly while keeping your account data and opens future updates straight in Chrome.
+                  Tap <strong>Download Android APK</strong> below — or copy this page link and open it in Chrome if your older app version blocks in-app APK downloads. Installing v{LATEST_ANDROID_APP_VERSION} updates seamlessly while keeping your account data and opens future updates straight in Chrome.
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
@@ -410,7 +414,7 @@ export default function DownloadAppPage({ onNavigate }) {
             {/* Quick Trust Pills */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
               {[
-                { label: 'Version', val: 'v1.3.0' },
+                { label: 'Version', val: `v${LATEST_ANDROID_APP_VERSION}` },
                 { label: 'Minimum OS', val: 'Android 7.0+' },
                 { label: 'Package', val: 'com.cinova.app' },
                 { label: 'Price', val: '100% Free' },

@@ -45,12 +45,15 @@ export default function ContinueWatchingRow({
 
   return (
     <section className="relative py-4 sm:py-5 group/cw" aria-label="Continue Watching">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14 mb-3 flex items-baseline justify-between gap-4">
+      <div className="max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-14 mb-3.5 flex items-baseline justify-between gap-4">
         <div className="flex items-baseline gap-3">
-          <h2 className="text-base sm:text-xl font-bold text-white tracking-tight">
+          <h2
+            style={{ fontFamily: 'var(--font-display)' }}
+            className="text-lg sm:text-xl font-bold text-white tracking-tight"
+          >
             Continue Watching
           </h2>
-          <span className="hidden sm:inline text-xs font-medium text-[#808080]">
+          <span className="hidden sm:inline text-xs font-medium text-[#8E8E98]">
             Pick up right where you left off
           </span>
         </div>
@@ -62,16 +65,16 @@ export default function ContinueWatchingRow({
             type="button"
             onClick={() => scrollByAmount('left')}
             aria-label="Scroll Continue Watching left"
-            className="hidden md:flex absolute left-2 top-[42%] -translate-y-1/2 z-20 w-10 h-20 rounded-lg bg-[#080808]/85 hover:bg-[#080808] border border-white/15 text-white items-center justify-center opacity-0 group-hover/cw:opacity-100 transition-opacity shadow-xl cursor-pointer"
+            className="hidden md:flex absolute left-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/cw:opacity-100 transition shadow-2xl cursor-pointer"
           >
-            <ChevronLeft className="w-6 h-6" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
         )}
 
         <div
           ref={scrollerRef}
           onScroll={updateScroll}
-          className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar scroll-smooth px-4 sm:px-8 lg:px-14 pb-2"
+          className="flex gap-3 sm:gap-4 overflow-x-auto no-scrollbar scroll-smooth px-5 sm:px-8 lg:px-14 pb-2"
         >
           {items.map((entry, idx) => {
             const artUrl = getImageUrl(
@@ -92,7 +95,7 @@ export default function ContinueWatchingRow({
               <article
                 key={key}
                 style={{ '--stagger-delay': staggerDelay }}
-                className="animate-cinova-stagger group/card relative shrink-0 w-[240px] sm:w-[276px] rounded-xl bg-[#181818] border border-white/10 hover:border-white/30 overflow-hidden transition shadow-lg"
+                className="animate-cinova-stagger group/card relative shrink-0 w-[272px] sm:w-[292px]"
               >
                 <div
                   onClick={() => onResume(entry)}
@@ -105,7 +108,7 @@ export default function ContinueWatchingRow({
                     }
                   }}
                   aria-label={`Resume ${entry.title}${entry.mediaType === 'tv' ? ` Season ${entry.season} Episode ${entry.episode}` : ''}`}
-                  className="relative aspect-video w-full bg-[#101010] cursor-pointer overflow-hidden"
+                  className="relative aspect-video w-full rounded-2xl bg-[#141418] ring-1 ring-white/10 group-hover/card:ring-white/30 cursor-pointer overflow-hidden shadow-lg transition"
                 >
                   {artUrl ? (
                     <img
@@ -115,26 +118,26 @@ export default function ContinueWatchingRow({
                       className="w-full h-full object-cover transition-transform duration-300 group-hover/card:scale-105"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[#808080]">
+                    <div className="w-full h-full flex items-center justify-center text-[#8E8E98]">
                       {entry.mediaType === 'tv' ? <Tv className="w-8 h-8" /> : <Film className="w-8 h-8" />}
                     </div>
                   )}
 
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/30" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-black/25" />
 
                   <div className="absolute inset-0 flex items-center justify-center">
-                    <span className="w-11 h-11 rounded-full bg-[#E50914]/90 group-hover/card:bg-[#F40612] text-white flex items-center justify-center shadow-xl transition transform group-hover/card:scale-110">
+                    <span className="w-12 h-12 rounded-full bg-white/95 group-hover/card:bg-white text-[#0B0B0D] flex items-center justify-center shadow-xl transition transform group-hover/card:scale-110">
                       <Play className="w-5 h-5 fill-current ml-0.5" />
                     </span>
                   </div>
 
                   {entry.mediaType === 'tv' && (
-                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/80 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-white">
+                    <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/65 backdrop-blur-sm text-[11px] font-semibold text-white">
                       S{entry.season || 1} · E{entry.episode || 1}
                     </span>
                   )}
 
-                  <div className="absolute inset-x-0 bottom-0 h-1.5 bg-white/20">
+                  <div className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
                     <div
                       className="h-full bg-[#E50914] transition-all animate-cinova-progress"
                       style={{ width: `${pct}%`, '--stagger-delay': `${Math.min(idx, 6) * 65 + 180}ms` }}
@@ -150,17 +153,20 @@ export default function ContinueWatchingRow({
                   }}
                   aria-label={`Remove ${entry.title} from Continue Watching`}
                   title="Remove from Continue Watching"
-                  className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/75 hover:bg-[#E50914] border border-white/20 text-white flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover/card:opacity-100 transition cursor-pointer"
+                  className="absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full bg-black/65 hover:bg-[#E50914] text-white flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover/card:opacity-100 transition cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
 
-                <div className="p-3 flex items-center justify-between gap-2">
+                <div className="pt-2.5 flex items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-xs sm:text-sm font-bold text-white truncate">
+                    <h3
+                      style={{ fontFamily: 'var(--font-display)' }}
+                      className="text-sm sm:text-[15px] font-semibold text-white truncate"
+                    >
                       {entry.title}
                     </h3>
-                    <p className="text-[11px] text-[#B3B3B3] truncate mt-0.5">
+                    <p className="text-xs text-[#A1A1AA] truncate mt-0.5">
                       {entry.mediaType === 'tv' && entry.episodeTitle
                         ? `${entry.episodeTitle} · `
                         : ''}
@@ -172,7 +178,7 @@ export default function ContinueWatchingRow({
                     onClick={() => onOpenDetails(entry)}
                     aria-label={`Details for ${entry.title}`}
                     title="More Info"
-                    className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white shrink-0 transition cursor-pointer"
+                    className="p-1.5 rounded-full bg-white/[0.07] hover:bg-white/15 text-[#D4D4D8] hover:text-white shrink-0 transition cursor-pointer"
                   >
                     <Info className="w-3.5 h-3.5" />
                   </button>
@@ -187,9 +193,9 @@ export default function ContinueWatchingRow({
             type="button"
             onClick={() => scrollByAmount('right')}
             aria-label="Scroll Continue Watching right"
-            className="hidden md:flex absolute right-2 top-[42%] -translate-y-1/2 z-20 w-10 h-20 rounded-lg bg-[#080808]/85 hover:bg-[#080808] border border-white/15 text-white items-center justify-center opacity-0 group-hover/cw:opacity-100 transition-opacity shadow-xl cursor-pointer"
+            className="hidden md:flex absolute right-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/cw:opacity-100 transition shadow-2xl cursor-pointer"
           >
-            <ChevronRight className="w-6 h-6" />
+            <ChevronRight className="w-5 h-5" />
           </button>
         )}
       </div>

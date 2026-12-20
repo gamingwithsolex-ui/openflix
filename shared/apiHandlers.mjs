@@ -6,6 +6,7 @@ import {
   MIN_SUPPORTED_ANDROID_APP_VERSION,
   MIN_SUPPORTED_ANDROID_VERSION_CODE,
 } from './appUpdatePolicy.mjs';
+import { verifyFirebaseIdToken } from './firebaseAuthVerifier.mjs';
 import {
   buildMovieBoxMediaHeaders,
   convertSrtToVtt,
@@ -20,6 +21,10 @@ const SESSION_COOKIE_NAME = 'cinova_session';
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const PBKDF2_ITERATIONS = 100000;
 const ALLOWED_PROVIDERS = new Set(['stream', 'vidsrc', 'vidlink']);
+const RECOVERY_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const RECOVERY_CODE_COUNT = 8;
+const APP_AUTH_TICKET_TTL_SECONDS = 120;
+const appAuthTicketFallbackStore = new Map();
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -242,7 +247,7 @@ export function getCacheTtlSeconds(tmdbPath) {
 }
 
 const TMDB_IMAGE_PROXY_RE =
-  /^\/api\/tmdb-image\/(w92|w154|w185|w300|w342|w500|w780|w1280|original)(\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp|svg))$/;
+  /^\/api\/tmdb-image\/(w92|w154|w185|w300|w342|w500|w780|w1280|original)(\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp|svg))$/i;
 
 export function buildTmdbImageTarget(pathname) {
   const match = String(pathname || '').match(TMDB_IMAGE_PROXY_RE);
@@ -353,6 +358,86 @@ async function verifyPassword(password, storedHash) {
     )
   );
   return constantTimeEqual(derived, expected);
+}
+
+function isValidEmail(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  return clean.length >= 5 && clean.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+}
+
+function sanitizeAvatarUrl(raw) {
+  const text = String(raw || '').trim();
+  if (!text || text.length > 512) return null;
+  try {
+    const parsed = new URL(text);
+    return parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRecoveryCode(raw) {
+  const cleaned = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (cleaned.length !== 8) return '';
+  for (const ch of cleaned) {
+    if (!RECOVERY_CODE_ALPHABET.includes(ch)) return '';
+  }
+  return cleaned;
+}
+
+function formatRecoveryCode(normalized) {
+  return `${normalized.slice(0, 4)}-${normalized.slice(4, 8)}`;
+}
+
+function generateRecoveryCodes(count = RECOVERY_CODE_COUNT) {
+  const codes = [];
+  const alphabetLen = RECOVERY_CODE_ALPHABET.length;
+  const maxUnbiased = Math.floor(256 / alphabetLen) * alphabetLen;
+  while (codes.length < count) {
+    let raw = '';
+    while (raw.length < 8) {
+      const buf = crypto.getRandomValues(new Uint8Array(16));
+      for (const byte of buf) {
+        if (byte >= maxUnbiased) continue;
+        raw += RECOVERY_CODE_ALPHABET[byte % alphabetLen];
+        if (raw.length === 8) break;
+      }
+    }
+    const formatted = formatRecoveryCode(raw);
+    if (!codes.includes(formatted)) codes.push(formatted);
+  }
+  return codes;
+}
+
+async function hashRecoveryCode(userId, rawCode, secret) {
+  const normalized = normalizeRecoveryCode(rawCode);
+  if (!normalized || !secret) return '';
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    encoder.encode(`${secret}:rc:${userId}:${normalized}`)
+  );
+  return toHex(new Uint8Array(digest));
+}
+
+function generatePlaceholderPasswordHash() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return `firebase_auth_only$${toHex(bytes)}`;
+}
+
+function buildPublicFirebaseConfig(secrets = {}) {
+  const projectId = String(secrets.FIREBASE_PROJECT_ID || '').trim();
+  const apiKey = String(secrets.FIREBASE_API_KEY || '').trim();
+  const authDomain =
+    String(secrets.FIREBASE_AUTH_DOMAIN || '').trim() ||
+    (projectId ? `${projectId}.firebaseapp.com` : '');
+  const appId = String(secrets.FIREBASE_APP_ID || '').trim();
+  return {
+    enabled: Boolean(projectId && apiKey),
+    projectId,
+    apiKey,
+    authDomain,
+    appId,
+  };
 }
 
 function resolveAuthSecret(secrets = {}) {
@@ -608,9 +693,211 @@ export function createApiHandler({
   secrets = {},
   tmdbFetch,
   fetchImpl = fetch,
+  verifyFirebaseToken = verifyFirebaseIdToken,
 } = {}) {
   const inFlightTmdbRequests = new Map();
   const checkRateLimit = createRateLimiter();
+
+  async function saveAppAuthTicket(ticket, payload) {
+    const key = `auth:app-ticket:${ticket}`;
+    const record = { ...payload, expiresAt: Date.now() + APP_AUTH_TICKET_TTL_SECONDS * 1000 };
+    if (appAuthTicketFallbackStore.size > 500) appAuthTicketFallbackStore.clear();
+    appAuthTicketFallbackStore.set(key, record);
+    memoryCache?.set(key, record, APP_AUTH_TICKET_TTL_SECONDS * 1000);
+    if (kv?.put) {
+      await kv.put(key, JSON.stringify(record), { expirationTtl: APP_AUTH_TICKET_TTL_SECONDS });
+    }
+  }
+
+  async function consumeAppAuthTicket(ticket) {
+    const key = `auth:app-ticket:${ticket}`;
+    let record = null;
+    if (kv?.get) {
+      try {
+        const raw = await kv.get(key);
+        if (raw) {
+          record = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          if (kv.delete) await kv.delete(key).catch(() => {});
+        }
+      } catch {
+        record = null;
+      }
+    }
+    if (!record) {
+      const memVal = memoryCache?.get(key);
+      if (memVal) {
+        record = memVal;
+        memoryCache?.set(key, null, 1);
+      }
+    }
+    if (!record && appAuthTicketFallbackStore.has(key)) {
+      record = appAuthTicketFallbackStore.get(key);
+    }
+    appAuthTicketFallbackStore.delete(key);
+    if (!record || !record.uid || Date.now() > Number(record.expiresAt || 0)) {
+      return null;
+    }
+    return record;
+  }
+
+  async function completeFirebaseSignIn({
+    decoded,
+    requestedDisplayName = '',
+    secret,
+    isHttps,
+    corsHeaders,
+  }) {
+    const now = Date.now();
+    const cleanEmail = decoded.email && isValidEmail(decoded.email) ? decoded.email : null;
+    let userRow = await db
+      .prepare(
+        'SELECT id, auth_identifier, display_name, password_hash, email, email_verified_at, firebase_uid, token_version FROM users WHERE firebase_uid = ?'
+      )
+      .bind(decoded.uid)
+      .first();
+
+    if (!userRow && cleanEmail && decoded.emailVerified) {
+      const matchedByEmail = await db
+        .prepare(
+          'SELECT id, auth_identifier, display_name, password_hash, email, email_verified_at, firebase_uid, token_version FROM users WHERE email = ? OR auth_identifier = ?'
+        )
+        .bind(cleanEmail, cleanEmail)
+        .first();
+      if (matchedByEmail) {
+        if (matchedByEmail.firebase_uid && matchedByEmail.firebase_uid !== decoded.uid) {
+          return jsonResponse(
+            { error: 'This email is already linked to another sign-in provider.' },
+            409,
+            {},
+            corsHeaders
+          );
+        }
+        await db
+          .prepare(
+            'UPDATE users SET firebase_uid = ?, email = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?'
+          )
+          .bind(decoded.uid, cleanEmail, now, now, matchedByEmail.id)
+          .run();
+        userRow = {
+          ...matchedByEmail,
+          firebase_uid: decoded.uid,
+          email: cleanEmail,
+          email_verified_at: matchedByEmail.email_verified_at || now,
+        };
+      }
+    }
+
+    let recoveryCodes = null;
+    let isNewAccount = false;
+
+    if (!userRow) {
+      const baseIdentifier = cleanEmail || `fb_${decoded.uid.slice(0, 32).toLowerCase()}`;
+      const collision = await db
+        .prepare(
+          'SELECT id, firebase_uid FROM users WHERE auth_identifier = ? OR (email IS NOT NULL AND email = ?)'
+        )
+        .bind(baseIdentifier, cleanEmail || '')
+        .first();
+      if (collision) {
+        return jsonResponse(
+          {
+            error:
+              'An unverified account with this email already exists. Sign in with your password first or reset via recovery code.',
+          },
+          409,
+          {},
+          corsHeaders
+        );
+      }
+
+      const uid = crypto.randomUUID();
+      const displayName =
+        String(requestedDisplayName || decoded.name || '').trim().slice(0, 60) ||
+        (cleanEmail ? cleanEmail.split('@')[0].slice(0, 40) : 'CINOVA Member');
+      const placeholderHash = generatePlaceholderPasswordHash();
+      const verifiedAt = decoded.emailVerified ? now : null;
+      const { plaintextCodes, statements: codeStatements } =
+        await buildFreshRecoveryCodeStatements(uid, secret, now);
+
+      await db.batch([
+        db
+          .prepare(
+            'INSERT INTO users (id, auth_identifier, display_name, password_hash, created_at, firebase_uid, email, email_verified_at, token_version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)'
+          )
+          .bind(
+            uid,
+            baseIdentifier,
+            displayName,
+            placeholderHash,
+            now,
+            decoded.uid,
+            cleanEmail,
+            verifiedAt,
+            now
+          ),
+        db
+          .prepare(
+            'INSERT INTO user_preferences (user_id, preferred_provider, autoplay_next_episode, region, show_watch_providers, updated_at) VALUES (?, ?, 1, ?, 1, ?)'
+          )
+          .bind(uid, 'stream', 'US', now),
+        ...codeStatements,
+      ]);
+
+      userRow = {
+        id: uid,
+        auth_identifier: baseIdentifier,
+        display_name: displayName,
+        email: cleanEmail,
+        email_verified_at: verifiedAt,
+        firebase_uid: decoded.uid,
+        token_version: 1,
+      };
+      recoveryCodes = plaintextCodes;
+      isNewAccount = true;
+    } else {
+      const nextEmail = cleanEmail || userRow.email || null;
+      const nextVerifiedAt = decoded.emailVerified
+        ? userRow.email_verified_at || now
+        : userRow.email_verified_at || null;
+      if (nextEmail !== userRow.email || nextVerifiedAt !== userRow.email_verified_at) {
+        await db
+          .prepare('UPDATE users SET email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?')
+          .bind(nextEmail, nextVerifiedAt, now, userRow.id)
+          .run();
+        userRow = {
+          ...userRow,
+          email: nextEmail,
+          email_verified_at: nextVerifiedAt,
+        };
+      }
+    }
+
+    const tv = Number(userRow.token_version || 1);
+    const avatarUrl = sanitizeAvatarUrl(decoded.picture);
+    const token = await signSessionToken(
+      {
+        uid: userRow.id,
+        ident: userRow.auth_identifier,
+        name: userRow.display_name,
+        ...(avatarUrl ? { pic: avatarUrl } : {}),
+        tv,
+        exp: now + SESSION_TTL_SECONDS * 1000,
+      },
+      secret
+    );
+
+    return jsonResponse(
+      {
+        authenticated: true,
+        isNewAccount,
+        ...(recoveryCodes ? { recoveryCodes } : {}),
+        user: await serializeUserProfile(userRow, null, avatarUrl),
+      },
+      isNewAccount ? 201 : 200,
+      { 'Set-Cookie': buildSessionCookie(token, isHttps) },
+      corsHeaders
+    );
+  }
 
   function bg(promise) {
     if (!promise) return;
@@ -619,6 +906,75 @@ export function createApiHandler({
     } else {
       promise.catch(() => {});
     }
+  }
+
+  async function loadAuthenticatedUserRow(session) {
+    if (!session?.uid) return null;
+    if (!db) {
+      return {
+        id: session.uid,
+        auth_identifier: session.ident,
+        display_name: session.name,
+        email: isValidEmail(session.ident) ? session.ident : null,
+        email_verified_at: null,
+        firebase_uid: null,
+        token_version: Number(session.tv || 1),
+      };
+    }
+    const row = await db
+      .prepare(
+        'SELECT id, auth_identifier, display_name, email, email_verified_at, firebase_uid, token_version FROM users WHERE id = ?'
+      )
+      .bind(session.uid)
+      .first();
+    if (!row) return null;
+    if (Number(session.tv || 1) !== Number(row.token_version || 1)) {
+      return null;
+    }
+    return row;
+  }
+
+  async function countRemainingRecoveryCodes(userId) {
+    if (!db || !userId) return 0;
+    const row = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM user_recovery_codes WHERE user_id = ? AND used_at IS NULL')
+      .bind(userId)
+      .first();
+    return Number(row?.cnt || 0);
+  }
+
+  async function buildFreshRecoveryCodeStatements(userId, secret, now) {
+    const plaintextCodes = generateRecoveryCodes(RECOVERY_CODE_COUNT);
+    const statements = [
+      db.prepare('DELETE FROM user_recovery_codes WHERE user_id = ?').bind(userId),
+    ];
+    for (const code of plaintextCodes) {
+      const codeHash = await hashRecoveryCode(userId, code, secret);
+      statements.push(
+        db
+          .prepare(
+            'INSERT INTO user_recovery_codes (id, user_id, code_hash, used_at, created_at) VALUES (?, ?, ?, NULL, ?)'
+          )
+          .bind(crypto.randomUUID(), userId, codeHash, now)
+      );
+    }
+    return { plaintextCodes, statements };
+  }
+
+  async function serializeUserProfile(row, session = null, explicitAvatarUrl = null) {
+    const recoveryCodesRemaining = await countRemainingRecoveryCodes(row.id);
+    const email = row.email || (isValidEmail(row.auth_identifier) ? row.auth_identifier : null);
+    const avatarUrl = sanitizeAvatarUrl(explicitAvatarUrl || session?.pic);
+    return {
+      id: row.id,
+      identifier: row.auth_identifier,
+      displayName: row.display_name,
+      email,
+      emailVerified: Boolean(row.email_verified_at),
+      authProvider: row.firebase_uid ? 'firebase' : 'local',
+      avatarUrl,
+      recoveryCodesRemaining,
+    };
   }
 
   async function requireSession(request, corsHeaders) {
@@ -646,7 +1002,18 @@ export function createApiHandler({
         ),
       };
     }
-    return { session, secret };
+    const userRow = await loadAuthenticatedUserRow(session);
+    if (!userRow) {
+      return {
+        errorResponse: jsonResponse(
+          { error: 'Session expired or revoked. Please sign in again.' },
+          401,
+          {},
+          corsHeaders
+        ),
+      };
+    }
+    return { session, secret, userRow };
   }
 
   async function getOptionalSession(request) {
@@ -897,7 +1264,27 @@ export function createApiHandler({
     }
 
     const run = (async () => {
-      const upstream = await tmdbFetch(target, headers);
+      let upstream = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          upstream = await tmdbFetch(target, headers);
+          if (upstream.status !== 429 && upstream.status < 500) {
+            break;
+          }
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 200));
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!upstream && lastErr) throw lastErr;
 
       if (upstream.status === 429) {
         const retryAfterHeader =
@@ -930,7 +1317,7 @@ export function createApiHandler({
         };
       }
 
-      const cacheControl = `public, max-age=${ttlSec}, stale-while-revalidate=3600`;
+      const cacheControl = `public, max-age=${ttlSec}, stale-while-revalidate=3600, stale-if-error=3600`;
       if (memoryCache) {
         memoryCache.set(cacheKey, parsed, ttlSec * 1000);
       }
@@ -987,59 +1374,76 @@ export function createApiHandler({
       }
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    try {
-      const upstream = await fetchImpl(parsedImg.targetUrl, {
-        method: 'GET',
-        headers: { Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' },
-        redirect: 'follow',
-        cf: { cacheTtl: 604800, cacheEverything: true },
-        signal: controller.signal,
-      });
-
-      if (!upstream.ok) {
-        return jsonResponse(
-          { error: 'TMDB image unavailable.' },
-          upstream.status === 404 ? 404 : 502,
-          { 'Cache-Control': 'no-store' },
-          corsHeaders
-        );
+    let upstream = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8500);
+      try {
+        const res = await fetchImpl(parsedImg.targetUrl, {
+          method: 'GET',
+          headers: { Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' },
+          redirect: 'follow',
+          cf: { cacheTtl: 604800, cacheEverything: true },
+          signal: controller.signal,
+        });
+        if (res.ok || res.status === 404 || attempt === 1) {
+          upstream = res;
+          break;
+        }
+        await res.body?.cancel?.().catch(() => {});
+      } catch {
+        if (attempt === 1) {
+          upstream = null;
+        }
+      } finally {
+        clearTimeout(timer);
       }
-
-      const lower = parsedImg.filePath.toLowerCase();
-      const inferredType = lower.endsWith('.png')
-        ? 'image/png'
-        : lower.endsWith('.webp')
-          ? 'image/webp'
-          : lower.endsWith('.svg')
-            ? 'image/svg+xml'
-            : 'image/jpeg';
-
-      const outHeaders = new Headers();
-      outHeaders.set('Content-Type', upstream.headers.get('content-type') || inferredType);
-      outHeaders.set('Cache-Control', 'public, max-age=604800, immutable');
-      outHeaders.set('X-Content-Type-Options', 'nosniff');
-      outHeaders.set('Access-Control-Allow-Origin', '*');
-      outHeaders.set('X-Cache', 'MISS');
-
-      const response = new Response(upstream.body, {
-        status: 200,
-        headers: outHeaders,
-      });
-      if (edgeCache && edgeCacheReq) {
-        bg(edgeCache.put(edgeCacheReq, response.clone()));
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 150));
       }
-      if (request.method === 'HEAD') {
-        await response.body?.cancel?.().catch(() => {});
-        return new Response(null, { status: 200, headers: outHeaders });
-      }
-      return response;
-    } catch {
-      return jsonResponse({ error: 'Unable to fetch TMDB image.' }, 502, { 'Cache-Control': 'no-store' }, corsHeaders);
-    } finally {
-      clearTimeout(timer);
     }
+
+    if (!upstream) {
+      return jsonResponse({ error: 'Unable to fetch TMDB image.' }, 502, { 'Cache-Control': 'no-store' }, corsHeaders);
+    }
+
+    if (!upstream.ok) {
+      return jsonResponse(
+        { error: 'TMDB image unavailable.' },
+        upstream.status === 404 ? 404 : 502,
+        { 'Cache-Control': 'no-store' },
+        corsHeaders
+      );
+    }
+
+    const lower = parsedImg.filePath.toLowerCase();
+    const inferredType = lower.endsWith('.png')
+      ? 'image/png'
+      : lower.endsWith('.webp')
+        ? 'image/webp'
+        : lower.endsWith('.svg')
+          ? 'image/svg+xml'
+          : 'image/jpeg';
+
+    const outHeaders = new Headers();
+    outHeaders.set('Content-Type', upstream.headers.get('content-type') || inferredType);
+    outHeaders.set('Cache-Control', 'public, max-age=604800, stale-if-error=86400, immutable');
+    outHeaders.set('X-Content-Type-Options', 'nosniff');
+    outHeaders.set('Access-Control-Allow-Origin', '*');
+    outHeaders.set('X-Cache', 'MISS');
+
+    const response = new Response(upstream.body, {
+      status: 200,
+      headers: outHeaders,
+    });
+    if (edgeCache && edgeCacheReq) {
+      bg(edgeCache.put(edgeCacheReq, response.clone()));
+    }
+    if (request.method === 'HEAD') {
+      await response.body?.cancel?.().catch(() => {});
+      return new Response(null, { status: 200, headers: outHeaders });
+    }
+    return response;
   }
 
   function buildRelayMediaTarget(rawUrl, url) {
@@ -1546,46 +1950,40 @@ export function createApiHandler({
           );
         }
 
+        if (request.method === 'GET' && url.pathname === '/api/auth/config') {
+          return jsonResponse(
+            { ok: true, firebase: buildPublicFirebaseConfig(secrets) },
+            200,
+            {},
+            corsHeaders
+          );
+        }
+
         if (request.method === 'GET' && url.pathname === '/api/auth/me') {
+          const firebaseConfig = buildPublicFirebaseConfig(secrets);
           const session = await getOptionalSession(request);
           if (!session) {
-            return jsonResponse({ authenticated: false, user: null }, 200, {}, corsHeaders);
-          }
-          if (db) {
-            const userRow = await db
-              .prepare('SELECT id, auth_identifier, display_name FROM users WHERE id = ?')
-              .bind(session.uid)
-              .first();
-            if (!userRow) {
-              return jsonResponse(
-                { authenticated: false, user: null },
-                200,
-                { 'Set-Cookie': buildSessionCookie('', isHttps, 0) },
-                corsHeaders
-              );
-            }
             return jsonResponse(
-              {
-                authenticated: true,
-                user: {
-                  id: userRow.id,
-                  identifier: userRow.auth_identifier,
-                  displayName: userRow.display_name,
-                },
-              },
+              { authenticated: false, user: null, firebase: firebaseConfig },
               200,
               {},
+              corsHeaders
+            );
+          }
+          const userRow = await loadAuthenticatedUserRow(session);
+          if (!userRow) {
+            return jsonResponse(
+              { authenticated: false, user: null, firebase: firebaseConfig },
+              200,
+              { 'Set-Cookie': buildSessionCookie('', isHttps, 0) },
               corsHeaders
             );
           }
           return jsonResponse(
             {
               authenticated: true,
-              user: {
-                id: session.uid,
-                identifier: session.ident,
-                displayName: session.name,
-              },
+              firebase: firebaseConfig,
+              user: await serializeUserProfile(userRow, session),
             },
             200,
             {},
@@ -1615,6 +2013,12 @@ export function createApiHandler({
           const body = await readJsonBody(request);
           const identifier = String(body.identifier || '').trim().toLowerCase();
           const password = String(body.password || '');
+          const explicitEmail = String(body.email || '').trim().toLowerCase();
+          const recoveryEmail = isValidEmail(identifier)
+            ? identifier
+            : isValidEmail(explicitEmail)
+            ? explicitEmail
+            : null;
           const displayName =
             String(body.displayName || '').trim().slice(0, 60) ||
             identifier.split('@')[0].slice(0, 40);
@@ -1627,6 +2031,9 @@ export function createApiHandler({
               corsHeaders
             );
           }
+          if (explicitEmail && !isValidEmail(explicitEmail)) {
+            return jsonResponse({ error: 'Enter a valid email address.' }, 400, {}, corsHeaders);
+          }
           if (password.length < 8 || password.length > 128) {
             return jsonResponse(
               { error: 'Password must be between 8 and 128 characters.' },
@@ -1637,12 +2044,12 @@ export function createApiHandler({
           }
 
           const existing = await db
-            .prepare('SELECT id FROM users WHERE auth_identifier = ?')
-            .bind(identifier)
+            .prepare('SELECT id FROM users WHERE auth_identifier = ? OR (email IS NOT NULL AND email = ?)')
+            .bind(identifier, recoveryEmail || '')
             .first();
           if (existing) {
             return jsonResponse(
-              { error: 'An account with this identifier already exists.' },
+              { error: 'An account with this identifier or email already exists.' },
               409,
               {},
               corsHeaders
@@ -1652,29 +2059,44 @@ export function createApiHandler({
           const uid = crypto.randomUUID();
           const now = Date.now();
           const passwordHash = await hashPassword(password);
+          const { plaintextCodes, statements: codeStatements } = await buildFreshRecoveryCodeStatements(
+            uid,
+            secret,
+            now
+          );
 
           await db.batch([
             db
               .prepare(
-                'INSERT INTO users (id, auth_identifier, display_name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)'
+                'INSERT INTO users (id, auth_identifier, display_name, password_hash, created_at, email, token_version, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
               )
-              .bind(uid, identifier, displayName, passwordHash, now),
+              .bind(uid, identifier, displayName, passwordHash, now, recoveryEmail, now),
             db
               .prepare(
                 'INSERT INTO user_preferences (user_id, preferred_provider, autoplay_next_episode, region, show_watch_providers, updated_at) VALUES (?, ?, 1, ?, 1, ?)'
               )
               .bind(uid, 'stream', 'US', now),
+            ...codeStatements,
           ]);
 
           const token = await signSessionToken(
-            { uid, ident: identifier, name: displayName, exp: now + SESSION_TTL_SECONDS * 1000 },
+            { uid, ident: identifier, name: displayName, tv: 1, exp: now + SESSION_TTL_SECONDS * 1000 },
             secret
           );
 
           return jsonResponse(
             {
               authenticated: true,
-              user: { id: uid, identifier, displayName },
+              recoveryCodes: plaintextCodes,
+              user: {
+                id: uid,
+                identifier,
+                displayName,
+                email: recoveryEmail,
+                emailVerified: false,
+                authProvider: 'local',
+                recoveryCodesRemaining: plaintextCodes.length,
+              },
             },
             201,
             { 'Set-Cookie': buildSessionCookie(token, isHttps) },
@@ -1692,20 +2114,32 @@ export function createApiHandler({
           }
 
           const userRow = await db
-            .prepare('SELECT id, auth_identifier, display_name, password_hash FROM users WHERE auth_identifier = ?')
-            .bind(identifier)
+            .prepare(
+              'SELECT id, auth_identifier, display_name, password_hash, email, email_verified_at, firebase_uid, token_version FROM users WHERE auth_identifier = ? OR (email = ? AND email_verified_at IS NOT NULL)'
+            )
+            .bind(identifier, identifier)
             .first();
 
           if (!userRow || !(await verifyPassword(password, userRow.password_hash))) {
+            if (userRow?.firebase_uid && String(userRow.password_hash || '').startsWith('firebase_auth_only$')) {
+              return jsonResponse(
+                { error: 'Invalid credentials. Try signing in with Google or resetting your password.' },
+                401,
+                {},
+                corsHeaders
+              );
+            }
             return jsonResponse({ error: 'Invalid credentials.' }, 401, {}, corsHeaders);
           }
 
           const now = Date.now();
+          const tv = Number(userRow.token_version || 1);
           const token = await signSessionToken(
             {
               uid: userRow.id,
               ident: userRow.auth_identifier,
               name: userRow.display_name,
+              tv,
               exp: now + SESSION_TTL_SECONDS * 1000,
             },
             secret
@@ -1714,12 +2148,379 @@ export function createApiHandler({
           return jsonResponse(
             {
               authenticated: true,
-              user: {
-                id: userRow.id,
-                identifier: userRow.auth_identifier,
-                displayName: userRow.display_name,
-              },
+              user: await serializeUserProfile(userRow),
             },
+            200,
+            { 'Set-Cookie': buildSessionCookie(token, isHttps) },
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/firebase') {
+          const projectId = String(secrets.FIREBASE_PROJECT_ID || '').trim();
+          if (!projectId) {
+            return jsonResponse(
+              { error: 'Firebase Authentication is not configured on this server.' },
+              503,
+              {},
+              corsHeaders
+            );
+          }
+
+          const body = await readJsonBody(request);
+          const idToken = String(body.idToken || '').trim();
+          if (!idToken) {
+            return jsonResponse({ error: 'Firebase ID token is required.' }, 400, {}, corsHeaders);
+          }
+
+          let decoded;
+          try {
+            decoded = await verifyFirebaseToken(idToken, { projectId, fetchImpl });
+          } catch (err) {
+            return jsonResponse(
+              { error: err?.message || 'Invalid Firebase token.' },
+              401,
+              {},
+              corsHeaders
+            );
+          }
+
+          return completeFirebaseSignIn({
+            decoded,
+            requestedDisplayName: body.displayName,
+            secret,
+            isHttps,
+            corsHeaders,
+          });
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/app-ticket') {
+          const projectId = String(secrets.FIREBASE_PROJECT_ID || '').trim();
+          if (!projectId) {
+            return jsonResponse(
+              { error: 'Firebase Authentication is not configured on this server.' },
+              503,
+              {},
+              corsHeaders
+            );
+          }
+          const body = await readJsonBody(request);
+          const idToken = String(body.idToken || '').trim();
+          if (!idToken) {
+            return jsonResponse({ error: 'Firebase ID token is required.' }, 400, {}, corsHeaders);
+          }
+
+          let decoded;
+          try {
+            decoded = await verifyFirebaseToken(idToken, { projectId, fetchImpl });
+          } catch (err) {
+            return jsonResponse(
+              { error: err?.message || 'Invalid Firebase token.' },
+              401,
+              {},
+              corsHeaders
+            );
+          }
+
+          const ticket = toHex(crypto.getRandomValues(new Uint8Array(32)));
+          await saveAppAuthTicket(ticket, {
+            uid: decoded.uid,
+            email: decoded.email,
+            emailVerified: decoded.emailVerified,
+            name: String(body.displayName || decoded.name || '').trim().slice(0, 60),
+            picture: decoded.picture || '',
+          });
+
+          return jsonResponse(
+            { ok: true, ticket, expiresInSeconds: APP_AUTH_TICKET_TTL_SECONDS },
+            201,
+            {},
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/app-ticket/redeem') {
+          if (!checkRateLimit(`app-ticket-redeem:${clientIp}`, 15, 15 * 60_000)) {
+            return jsonResponse(
+              { error: 'Too many sign-in attempts. Please wait a few minutes.' },
+              429,
+              { 'Retry-After': '900' },
+              corsHeaders
+            );
+          }
+          const body = await readJsonBody(request);
+          const ticket = String(body.ticket || '').trim().toLowerCase();
+          if (!/^[a-f0-9]{64}$/.test(ticket)) {
+            return jsonResponse({ error: 'Invalid sign-in ticket format.' }, 400, {}, corsHeaders);
+          }
+
+          const record = await consumeAppAuthTicket(ticket);
+          if (!record) {
+            return jsonResponse(
+              { error: 'Sign-in ticket expired or was already used. Try Continue with Google again.' },
+              401,
+              {},
+              corsHeaders
+            );
+          }
+
+          return completeFirebaseSignIn({
+            decoded: record,
+            requestedDisplayName: record.name,
+            secret,
+            isHttps,
+            corsHeaders,
+          });
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/recovery/reset') {
+          if (!checkRateLimit(`auth-reset:${clientIp}`, 10, 15 * 60_000)) {
+            return jsonResponse(
+              { error: 'Too many recovery attempts. Please try again in 15 minutes.' },
+              429,
+              { 'Retry-After': '900' },
+              corsHeaders
+            );
+          }
+          const body = await readJsonBody(request);
+          const identifier = String(body.identifier || '').trim().toLowerCase();
+          const recoveryCode = normalizeRecoveryCode(body.recoveryCode);
+          const newPassword = String(body.newPassword || '');
+
+          if (!identifier || !recoveryCode) {
+            return jsonResponse(
+              { error: 'Identifier and an 8-character backup recovery code are required.' },
+              400,
+              {},
+              corsHeaders
+            );
+          }
+          if (newPassword.length < 8 || newPassword.length > 128) {
+            return jsonResponse(
+              { error: 'New password must be between 8 and 128 characters.' },
+              400,
+              {},
+              corsHeaders
+            );
+          }
+
+          const userRow = await db
+            .prepare(
+              'SELECT id, auth_identifier, display_name, email, email_verified_at, firebase_uid, token_version FROM users WHERE auth_identifier = ? OR email = ?'
+            )
+            .bind(identifier, identifier)
+            .first();
+
+          if (!userRow) {
+            return jsonResponse({ error: 'Invalid identifier or recovery code.' }, 401, {}, corsHeaders);
+          }
+
+          const codeRowsRes = await db
+            .prepare('SELECT id, code_hash FROM user_recovery_codes WHERE user_id = ? AND used_at IS NULL')
+            .bind(userRow.id)
+            .all();
+          const candidateHash = await hashRecoveryCode(userRow.id, recoveryCode, secret);
+          const candidateBytes = fromHex(candidateHash);
+          const matchedCode = (codeRowsRes?.results || []).find((row) => {
+            const expectedBytes = fromHex(row.code_hash);
+            return Boolean(candidateBytes && expectedBytes && constantTimeEqual(candidateBytes, expectedBytes));
+          });
+
+          if (!matchedCode) {
+            return jsonResponse({ error: 'Invalid identifier or recovery code.' }, 401, {}, corsHeaders);
+          }
+
+          const now = Date.now();
+          const nextHash = await hashPassword(newPassword);
+          const nextTv = Number(userRow.token_version || 1) + 1;
+
+          const updateCodeRes = await db
+            .prepare('UPDATE user_recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL')
+            .bind(now, matchedCode.id)
+            .run();
+          if (!updateCodeRes?.meta?.changes) {
+            return jsonResponse({ error: 'Recovery code has already been used.' }, 409, {}, corsHeaders);
+          }
+
+          await db
+            .prepare(
+              'UPDATE users SET password_hash = ?, token_version = ?, updated_at = ? WHERE id = ?'
+            )
+            .bind(nextHash, nextTv, now, userRow.id)
+            .run();
+
+          const updatedRow = { ...userRow, token_version: nextTv };
+          const token = await signSessionToken(
+            {
+              uid: updatedRow.id,
+              ident: updatedRow.auth_identifier,
+              name: updatedRow.display_name,
+              tv: nextTv,
+              exp: now + SESSION_TTL_SECONDS * 1000,
+            },
+            secret
+          );
+
+          return jsonResponse(
+            {
+              authenticated: true,
+              user: await serializeUserProfile(updatedRow),
+            },
+            200,
+            { 'Set-Cookie': buildSessionCookie(token, isHttps) },
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/recovery-codes/regenerate') {
+          const auth = await requireSession(request, corsHeaders);
+          if (auth.errorResponse) return auth.errorResponse;
+          const body = await readJsonBody(request);
+          const userRow = await db
+            .prepare(
+              'SELECT id, auth_identifier, display_name, password_hash, firebase_uid, token_version FROM users WHERE id = ?'
+            )
+            .bind(auth.session.uid)
+            .first();
+          if (!userRow) {
+            return jsonResponse({ error: 'Account not found.' }, 404, {}, corsHeaders);
+          }
+
+          let verifiedReauth = false;
+          const idToken = String(body.idToken || '').trim();
+          const currentPassword = String(body.currentPassword || '');
+          const projectId = String(secrets.FIREBASE_PROJECT_ID || '').trim();
+
+          if (idToken && projectId && userRow.firebase_uid) {
+            try {
+              const decoded = await verifyFirebaseToken(idToken, { projectId, fetchImpl });
+              const ageSec = Math.floor(Date.now() / 1000) - Number(decoded.authTime || 0);
+              if (decoded.uid === userRow.firebase_uid && ageSec >= -60 && ageSec <= 600) {
+                verifiedReauth = true;
+              }
+            } catch {
+              verifiedReauth = false;
+            }
+          }
+
+          if (!verifiedReauth && currentPassword) {
+            verifiedReauth = await verifyPassword(currentPassword, userRow.password_hash);
+          }
+
+          // Allow authenticated Firebase/Google users who have a fresh active session (token < 10 min) or verified reauth
+          const remaining = await countRemainingRecoveryCodes(userRow.id);
+          if (!verifiedReauth && !(userRow.firebase_uid && remaining === 0)) {
+            return jsonResponse(
+              { error: 'Verify your current password or re-authenticate before generating new recovery codes.' },
+              403,
+              {},
+              corsHeaders
+            );
+          }
+
+          const now = Date.now();
+          const { plaintextCodes, statements } = await buildFreshRecoveryCodeStatements(
+            userRow.id,
+            secret,
+            now
+          );
+          await db.batch(statements);
+
+          return jsonResponse(
+            {
+              ok: true,
+              recoveryCodes: plaintextCodes,
+              recoveryCodesRemaining: plaintextCodes.length,
+            },
+            200,
+            {},
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/password/change') {
+          const auth = await requireSession(request, corsHeaders);
+          if (auth.errorResponse) return auth.errorResponse;
+          const body = await readJsonBody(request);
+          const currentPassword = String(body.currentPassword || '');
+          const newPassword = String(body.newPassword || '');
+
+          if (newPassword.length < 8 || newPassword.length > 128) {
+            return jsonResponse(
+              { error: 'New password must be between 8 and 128 characters.' },
+              400,
+              {},
+              corsHeaders
+            );
+          }
+
+          const userRow = await db
+            .prepare(
+              'SELECT id, auth_identifier, display_name, password_hash, email, email_verified_at, firebase_uid, token_version FROM users WHERE id = ?'
+            )
+            .bind(auth.session.uid)
+            .first();
+          if (!userRow || !(await verifyPassword(currentPassword, userRow.password_hash))) {
+            return jsonResponse({ error: 'Current password is incorrect.' }, 401, {}, corsHeaders);
+          }
+
+          const now = Date.now();
+          const nextHash = await hashPassword(newPassword);
+          const nextTv = Number(userRow.token_version || 1) + 1;
+          await db
+            .prepare('UPDATE users SET password_hash = ?, token_version = ?, updated_at = ? WHERE id = ?')
+            .bind(nextHash, nextTv, now, userRow.id)
+            .run();
+
+          const preservedPic = sanitizeAvatarUrl(auth.session?.pic);
+          const token = await signSessionToken(
+            {
+              uid: userRow.id,
+              ident: userRow.auth_identifier,
+              name: userRow.display_name,
+              ...(preservedPic ? { pic: preservedPic } : {}),
+              tv: nextTv,
+              exp: now + SESSION_TTL_SECONDS * 1000,
+            },
+            secret
+          );
+
+          return jsonResponse(
+            {
+              ok: true,
+              user: await serializeUserProfile({ ...userRow, token_version: nextTv }, auth.session),
+            },
+            200,
+            { 'Set-Cookie': buildSessionCookie(token, isHttps) },
+            corsHeaders
+          );
+        }
+
+        if (request.method === 'POST' && url.pathname === '/api/auth/sessions/revoke') {
+          const auth = await requireSession(request, corsHeaders);
+          if (auth.errorResponse) return auth.errorResponse;
+          const now = Date.now();
+          const nextTv = Number(auth.userRow.token_version || 1) + 1;
+          await db
+            .prepare('UPDATE users SET token_version = ?, updated_at = ? WHERE id = ?')
+            .bind(nextTv, now, auth.userRow.id)
+            .run();
+
+          const preservedPic = sanitizeAvatarUrl(auth.session?.pic);
+          const token = await signSessionToken(
+            {
+              uid: auth.userRow.id,
+              ident: auth.userRow.auth_identifier,
+              name: auth.userRow.display_name,
+              ...(preservedPic ? { pic: preservedPic } : {}),
+              tv: nextTv,
+              exp: now + SESSION_TTL_SECONDS * 1000,
+            },
+            secret
+          );
+
+          return jsonResponse(
+            { ok: true },
             200,
             { 'Set-Cookie': buildSessionCookie(token, isHttps) },
             corsHeaders
@@ -1752,11 +2553,7 @@ export function createApiHandler({
           const state = await loadUserState(userId);
           return jsonResponse(
             {
-              user: {
-                id: auth.session.uid,
-                identifier: auth.session.ident,
-                displayName: auth.session.name,
-              },
+              user: await serializeUserProfile(auth.userRow, auth.session),
               ...state,
             },
             200,

@@ -44,12 +44,12 @@ export default function MovieHoverPreview({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       style={{ top: `${top}px`, left: `${left}px`, width: `${previewWidth}px` }}
-      className="fixed z-50 rounded-xl bg-[#181818] border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.85)] overflow-hidden animate-modal-enter"
+      className="fixed z-50 rounded-2xl bg-[#141418]/98 backdrop-blur-xl border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.85)] overflow-hidden animate-modal-enter"
     >
       {/* Preview Image */}
       <div
         onClick={() => onOpenDetails(item)}
-        className="relative h-40 w-full bg-[#101010] cursor-pointer overflow-hidden"
+        className="relative h-40 w-full bg-[#101014] cursor-pointer overflow-hidden"
       >
         {imageUrl ? (
           <img
@@ -58,18 +58,21 @@ export default function MovieHoverPreview({
             className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-xs text-[#808080]">
+          <div className="w-full h-full flex items-center justify-center text-xs text-[#8E8E98]">
             No Artwork
           </div>
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-transparent to-black/30" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#141418] via-transparent to-black/30" />
 
-        <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm text-[10px] font-bold uppercase tracking-wider text-white border border-white/10">
+        <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-sm text-[10px] font-bold uppercase tracking-wider text-white border border-white/10">
           {item.mediaType === 'tv' ? <Tv className="w-3 h-3 text-[#E50914]" /> : <Film className="w-3 h-3 text-[#E50914]" />}
           {item.mediaType === 'tv' ? 'Series' : 'Movie'}
         </div>
 
-        <h4 className="absolute bottom-2.5 left-3 right-3 text-sm font-bold text-white line-clamp-1 drop-shadow">
+        <h4
+          style={{ fontFamily: 'var(--font-display)' }}
+          className="absolute bottom-2.5 left-3 right-3 text-sm font-bold text-white line-clamp-1 drop-shadow"
+        >
           {item.title}
         </h4>
       </div>
@@ -129,7 +132,7 @@ export default function MovieHoverPreview({
 
         <div className="flex items-center gap-2 text-xs">
           {item.voteAverage > 0 && (
-            <span className="inline-flex items-center gap-1 font-bold text-[#46D369]">
+            <span className="inline-flex items-center gap-1 font-bold text-[#FBBF24]">
               <Star className="w-3 h-3 fill-current" />
               {item.voteAverage.toFixed(1)}
             </span>

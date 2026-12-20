@@ -1,7 +1,7 @@
-export const LATEST_ANDROID_APP_VERSION = '1.3.0';
-export const LATEST_ANDROID_VERSION_CODE = 4;
-export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.3.0';
-export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 4;
+export const LATEST_ANDROID_APP_VERSION = '1.4.0';
+export const LATEST_ANDROID_VERSION_CODE = 5;
+export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.4.0';
+export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 5;
 
 export const THIRD_PARTY_ANDROID_BROWSER_RE =
   /EdgA|SamsungBrowser|OPR|Firefox|DuckDuckGo|Brave|UCBrowser|YaBrowser|Vivaldi|MiuiBrowser|Kiwi|XiaoMi|Puffin|Whale|Focus/i;
@@ -72,7 +72,7 @@ export function isUpdateEnforcementExemptPath(pathname = '/') {
 }
 
 /**
- * Returns true when an older APK shell with DownloadListener support (`CinovaApp/1.1.x` or `1.2.x`)
+ * Returns true when an older APK shell with DownloadListener support (`CinovaApp/1.1.x`, `1.2.x`, or `1.3.x`)
  * hits `/download` inside its WebView — redirecting to `/cinova.apk` triggers Android `DownloadListener`
  * (`openExternalBrowser`), launching Chrome directly instead of rendering `/download` inside the app.
  */
@@ -81,7 +81,7 @@ export function shouldRedirectAppDownloadToChromeApk(requestOrHeaders, pathname 
   const ua = readHeader(requestOrHeaders, 'user-agent');
   const match = ua.match(/\bCinovaApp\/(\d+\.\d+(?:\.\d+)?)/i);
   if (!match) return false;
-  const cmp = compareAppVersions(match[1], '1.3.0');
+  const cmp = compareAppVersions(match[1], MIN_SUPPORTED_ANDROID_APP_VERSION);
   return cmp !== null && cmp < 0;
 }
 

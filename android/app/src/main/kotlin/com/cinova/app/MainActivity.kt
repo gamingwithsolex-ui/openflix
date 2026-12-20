@@ -134,10 +134,10 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun buildViews() {
-    val bgPrimary = Color.parseColor("#080808")
-    val bgSurface = Color.parseColor("#141414")
+    val bgPrimary = Color.parseColor("#0B0B0D")
+    val bgSurface = Color.parseColor("#141418")
     val brandRed = Color.parseColor("#E50914")
-    val textSecondary = Color.parseColor("#B3B3B3")
+    val textSecondary = Color.parseColor("#B4B4BC")
 
     rootLayout = FrameLayout(this).apply {
       setBackgroundColor(bgPrimary)
@@ -541,8 +541,8 @@ class MainActivity : ComponentActivity() {
   }
 
   companion object {
-    private const val APP_VERSION_CODE = 4
-    private const val APP_VERSION_NAME = "1.3.0"
+    private const val APP_VERSION_CODE = 5
+    private const val APP_VERSION_NAME = "1.4.0"
   }
 
   private inner class CinovaAppBridge {

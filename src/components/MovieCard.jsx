@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Film, Play, Plus, Star, Tv } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Bell, Check, Film, Play, Plus, Star, Tv } from 'lucide-react';
 import { getImageUrl, IMAGE_SIZES } from '../services/tmdbService';
 import MovieHoverPreview from './MovieHoverPreview';
 
@@ -13,9 +13,11 @@ export default function MovieCard({
   onToggleLike,
   onOpenDetails,
   layout = 'carousel',
+  variant = 'poster',
   staggerIndex = null,
 }) {
   const cardRef = useRef(null);
+  const imgRef = useRef(null);
   const hoverTimerRef = useRef(null);
   const closeTimerRef = useRef(null);
 
@@ -24,11 +26,26 @@ export default function MovieCard({
   const [previewRect, setPreviewRect] = useState(null);
   const [isDesktop, setIsDesktop] = useState(false);
 
-  const rawPosterUrl = getImageUrl(item.posterPath, IMAGE_SIZES.posterSm);
+  const isLandscape = variant === 'landscape' || variant === 'upcoming';
+  const rawPosterUrl = isLandscape
+    ? getImageUrl(item.backdropPath || item.posterPath, item.backdropPath ? IMAGE_SIZES.backdropMd : IMAGE_SIZES.posterMd)
+    : getImageUrl(item.posterPath, IMAGE_SIZES.posterSm);
+
+  const setImgElementRef = useCallback((el) => {
+    imgRef.current = el;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setImgLoaded(true);
+    }
+  }, []);
 
   useEffect(() => {
     setImgError(false);
-    setImgLoaded(false);
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setImgLoaded(true);
+    } else {
+      setImgLoaded(false);
+    }
   }, [rawPosterUrl]);
 
   useEffect(() => {
@@ -69,7 +86,9 @@ export default function MovieCard({
   const sizeClass =
     layout === 'grid'
       ? 'w-full'
-      : 'shrink-0 w-[144px] sm:w-[174px] lg:w-[192px]';
+      : isLandscape
+      ? 'shrink-0 w-[272px] sm:w-[300px]'
+      : 'shrink-0 w-[142px] sm:w-[174px] lg:w-[192px]';
 
   const staggerStyle =
     Number.isFinite(staggerIndex) && staggerIndex >= 0 && staggerIndex < 8
@@ -100,65 +119,60 @@ export default function MovieCard({
             }
           }}
           aria-label={`${item.title}${item.year ? ` (${item.year})` : ''}`}
-          className="relative aspect-[2/3] w-full rounded-lg overflow-hidden bg-[#181818] border border-white/10 transition-transform duration-300 group-hover:scale-[1.03] group-hover:border-white/25 shadow-md cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]"
+          className={`relative ${
+            isLandscape ? 'aspect-video' : 'aspect-[2/3]'
+          } w-full rounded-2xl overflow-hidden bg-[#141418] ring-1 ring-white/[0.08] transition-transform duration-300 group-hover:scale-[1.03] group-hover:ring-white/30 shadow-md cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]`}
         >
           {posterUrl ? (
             <>
-              {!imgLoaded && <div className="absolute inset-0 skeleton-shimmer" />}
+              {!imgLoaded && (
+                <div className="absolute inset-0 skeleton-shimmer pointer-events-none" />
+              )}
               <img
+                ref={setImgElementRef}
                 src={posterUrl}
                 alt={item.title}
-                loading="lazy"
+                loading={staggerIndex !== null && staggerIndex < 6 ? 'eager' : 'lazy'}
                 decoding="async"
                 onLoad={() => setImgLoaded(true)}
                 onError={() => setImgError(true)}
-                className={`w-full h-full object-cover transition-opacity duration-300 ${
-                  imgLoaded ? 'opacity-100' : 'opacity-0'
-                }`}
+                className="relative z-[1] w-full h-full object-cover transition-opacity duration-200"
               />
             </>
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-gradient-to-br from-[#202020] to-[#111111]">
+            <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-gradient-to-br from-[#202026] to-[#111115]">
               {item.mediaType === 'tv' ? (
-                <Tv className="w-8 h-8 text-[#808080] mb-2" />
+                <Tv className="w-8 h-8 text-[#8E8E98] mb-2" />
               ) : (
-                <Film className="w-8 h-8 text-[#808080] mb-2" />
+                <Film className="w-8 h-8 text-[#8E8E98] mb-2" />
               )}
-              <span className="text-xs font-semibold text-[#B3B3B3] line-clamp-3">
+              <span className="text-xs font-semibold text-[#B4B4BC] line-clamp-3">
                 {item.title}
               </span>
             </div>
           )}
 
           {/* Subtle bottom gradient for metadata readability */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent opacity-90" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20 opacity-85" />
 
-          {/* Top-left media badge */}
-          <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-bold uppercase tracking-wider text-white">
-            {item.mediaType === 'tv' ? 'TV' : 'Movie'}
-          </span>
-
-          {/* Top-right rating pill */}
-          {item.voteAverage > 0 && (
-            <span className="absolute top-2 right-2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm text-[11px] font-bold text-[#46D369]">
-              <Star className="w-2.5 h-2.5 fill-current" />
+          {/* Top-left badge: Coming year OR Rating pill */}
+          {variant === 'upcoming' ? (
+            <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/65 backdrop-blur-sm text-[11px] font-semibold uppercase tracking-wider text-white">
+              COMING {item.year || 'SOON'}
+            </span>
+          ) : item.voteAverage > 0 ? (
+            <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/65 backdrop-blur-sm text-[11px] font-semibold text-white">
+              <Star className="w-3 h-3 fill-[#FBBF24] text-[#FBBF24]" />
               {item.voteAverage.toFixed(1)}
+            </span>
+          ) : (
+            <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/65 backdrop-blur-sm text-[10px] font-semibold uppercase tracking-wider text-white">
+              {item.mediaType === 'tv' ? 'TV' : 'Movie'}
             </span>
           )}
 
-          {/* Touch-friendly quick actions on mobile/tablet */}
-          <div className="lg:hidden absolute bottom-2 right-2 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onPlayTrailer(item);
-              }}
-              aria-label={`Play trailer for ${item.title}`}
-              className="w-7 h-7 rounded-full bg-[#E50914] text-white flex items-center justify-center shadow"
-            >
-              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-            </button>
+          {/* Top-right save button on mobile/tablet (and landscape cards) */}
+          {variant !== 'upcoming' && (
             <button
               type="button"
               onClick={(e) => {
@@ -166,28 +180,75 @@ export default function MovieCard({
                 onToggleSave(item);
               }}
               aria-label={saved ? 'Remove from My List' : 'Add to My List'}
-              className={`w-7 h-7 rounded-full flex items-center justify-center border ${
+              className={`lg:hidden absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center border transition cursor-pointer ${
                 saved
-                  ? 'bg-white text-[#080808] border-white'
-                  : 'bg-black/75 text-white border-white/30'
+                  ? 'bg-white text-[#0B0B0D] border-white'
+                  : 'bg-black/65 text-white border-white/25'
               }`}
             >
               {saved ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
             </button>
-          </div>
+          )}
+
+          {/* Touch-friendly trailer trigger on mobile/tablet */}
+          {variant !== 'upcoming' && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlayTrailer(item);
+              }}
+              aria-label={`Play trailer for ${item.title}`}
+              className="lg:hidden absolute bottom-2 right-2 w-7 h-7 rounded-full bg-[#E50914] text-white flex items-center justify-center shadow"
+            >
+              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+            </button>
+          )}
         </div>
 
-        {/* Clean footer metadata below poster (no layout shift on hover) */}
-        <div className="mt-2 px-0.5">
-          <h3 className="text-xs sm:text-sm font-semibold text-white truncate">
-            {item.title}
-          </h3>
-          <div className="flex items-center gap-1.5 text-[11px] text-[#808080] mt-0.5 truncate">
-            {item.year && <span>{item.year}</span>}
-            {item.year && genres.length > 0 && <span>·</span>}
-            {genres.length > 0 && <span className="truncate">{genres[0]}</span>}
+        {/* Clean footer metadata below poster */}
+        {variant === 'upcoming' ? (
+          <div className="mt-2.5 flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <h3
+                style={{ fontFamily: 'var(--font-display)' }}
+                className="text-sm font-semibold text-white truncate"
+              >
+                {item.title}
+              </h3>
+              <p className="text-xs text-[#A1A1AA] truncate mt-0.5">
+                {genres[0] || (item.mediaType === 'tv' ? 'TV Series' : 'Movie')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onToggleSave(item)}
+              aria-label={saved ? `Remove reminder for ${item.title}` : `Remind me about ${item.title}`}
+              className={`shrink-0 h-9 px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                saved
+                  ? 'bg-white text-[#0B0B0D] border-white'
+                  : 'border-white/20 text-[#F4F4F5] hover:bg-white/10'
+              }`}
+            >
+              {saved ? <Check className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+              <span>{saved ? 'Saved' : 'Remind me'}</span>
+            </button>
           </div>
-        </div>
+        ) : (
+          <div className="mt-2.5 px-0.5">
+            <h3
+              style={{ fontFamily: 'var(--font-display)' }}
+              className="text-sm font-semibold text-white truncate"
+            >
+              {item.title}
+            </h3>
+            <div className="flex items-center gap-1.5 text-xs text-[#A1A1AA] mt-0.5 truncate">
+              {item.year && <span>{item.year}</span>}
+              {item.year && genres.length > 0 && <span>·</span>}
+              {genres.length > 0 && <span className="truncate">{genres[0]}</span>}
+            </div>
+          </div>
+        )}
       </article>
 
       {previewRect && (

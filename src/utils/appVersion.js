@@ -143,7 +143,7 @@ export function detectLegacyCinovaAndroidApp(options = {}) {
 /**
  * Open the /download or APK update flow in Chrome when running inside any CINOVA Android APK:
  * - v1.3.0+: `window.CinovaApp.openInBrowser(downloadUrl)` opens Chrome on `/download`
- * - v1.1.0 / v1.2.0: navigating WebView to `/cinova.apk` triggers `DownloadListener` -> Chrome
+ * - v1.1.0 / v1.2.0 / v1.3.0 fallback: navigating WebView to `/cinova.apk` triggers `DownloadListener` -> Chrome
  * - v1.0.0 WebView (no CinovaApp bridge): never navigates in-app to `/download`; calls `onLegacyWebViewManualOpen` or copies link
  * - Standard web browsers: navigates SPA to `'download'`
  */
@@ -168,7 +168,7 @@ export function openDownloadPageInBrowser({
 
   const state = getCinovaAppUpdateState({ win, nav });
   const hasDownloadListenerApp =
-    Boolean(bridge) || /\bCinovaApp\/1\.[12](?:\.\d+)?\b/i.test(String(nav?.userAgent || ''));
+    Boolean(bridge) || /\bCinovaApp\/1\.[123](?:\.\d+)?\b/i.test(String(nav?.userAgent || ''));
   if (hasDownloadListenerApp) {
     if (win?.location?.assign) {
       win.location.assign(apkUrl);

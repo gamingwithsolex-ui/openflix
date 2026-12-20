@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Smartphone, X } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Smartphone, X } from 'lucide-react';
 import { FAQ_ITEMS, SITE_URL, TAB_TO_PATH } from '../../shared/seoMetadata.mjs';
 import { openDownloadPageInBrowser } from '../utils/appVersion';
 import { CinovaWordmark } from './Navbar';
@@ -11,8 +11,10 @@ const INFO_CONTENT = {
     body: 'CINOVA is a curated streaming discovery platform designed for exploring trending films, global series, cast details, official trailers, and lawful watch providers powered by The Movie Database (TMDB).',
   },
   contact: {
+    id: 'contact',
     title: 'Contact CINOVA',
-    body: 'For catalog inquiries, press, or technical feedback, reach the CINOVA product team at hello@cinova.example.',
+    email: 'amaljoe.dev@gmail.com',
+    body: 'For catalog inquiries, press, or technical feedback, reach out at amaljoe.dev@gmail.com.',
   },
   privacy: {
     title: 'Privacy Policy',
@@ -30,143 +32,144 @@ const INFO_CONTENT = {
 
 export default function Footer({ onNavigate } = {}) {
   const [activeDoc, setActiveDoc] = useState(null);
-
-  const browseLinks = [
-    { id: 'home', label: 'Home' },
-    { id: 'movies', label: 'Movies' },
-    { id: 'tv', label: 'TV Shows' },
-    { id: 'kdrama', label: 'K-Drama' },
-    { id: 'anime', label: 'Anime' },
-    { id: 'trending', label: 'Trending' },
-    { id: 'search', label: 'Search' },
-  ];
+  const [openFaqIndex, setOpenFaqIndex] = useState(0);
 
   const links = [
-    { id: 'about', label: 'About CINOVA' },
+    { id: 'about', label: 'About' },
     { id: 'contact', label: 'Contact' },
     { id: 'privacy', label: 'Privacy' },
     { id: 'terms', label: 'Terms' },
     { id: 'help', label: 'Help' },
   ];
 
+  const handleDownloadAppClick = (e) => {
+    if (!onNavigate) return;
+    e.preventDefault();
+    const res = openDownloadPageInBrowser({
+      downloadUrl: `${SITE_URL}/download`,
+      apkUrl: `${SITE_URL}/cinova.apk`,
+      onInAppNavigate: onNavigate,
+    });
+    if (res === 'none') onNavigate('download');
+  };
+
   return (
     <>
-      <footer className="border-t border-white/10 bg-[#080808] mt-12">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14 py-10 sm:py-12">
-          <section
-            aria-label="About CINOVA and Frequently Asked Questions"
-            className="mb-8 pb-8 border-b border-white/10"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
-              <div>
-                <h2 className="text-sm sm:text-base font-bold text-white">
-                  Explore Movies, TV Series, K-Drama &amp; Anime on CINOVA
-                </h2>
-                <p className="text-xs text-[#B3B3B3] mt-1 max-w-2xl">
-                  Discover trending titles, watch official trailers, explore cast filmographies, and sync your personal Watchlist and Continue Watching progress across devices.
-                </p>
-              </div>
-              <nav className="flex flex-wrap items-center gap-3" aria-label="Browse discovery sections">
-                {browseLinks.map((section) => (
-                  <a
-                    key={section.id}
-                    href={TAB_TO_PATH[section.id] || '/'}
-                    onClick={(e) => {
-                      if (onNavigate) {
-                        e.preventDefault();
-                        onNavigate(section.id);
-                      }
-                    }}
-                    className="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-xs text-[#E5E5E5] hover:text-white transition"
-                  >
-                    {section.label}
-                  </a>
-                ))}
-              </nav>
+      <footer className="border-t border-white/[0.08] bg-[#09090B] mt-10 pb-24 md:pb-8">
+        <div className="max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-14 py-9 sm:py-12">
+          {/* App Download Banner Card */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 p-4 sm:p-5 rounded-[20px] bg-[#141418] ring-1 ring-white/[0.08] mb-9">
+            <span
+              aria-hidden="true"
+              className="w-12 h-12 rounded-[14px] bg-[#E50914] text-white flex items-center justify-center shrink-0 shadow-[0_6px_18px_rgba(229,9,20,0.35)]"
+            >
+              <Smartphone className="w-6 h-6" />
+            </span>
+            <div className="flex-1 min-w-[160px]">
+              <h2
+                style={{ fontFamily: 'var(--font-display)' }}
+                className="text-base sm:text-lg font-semibold text-white leading-tight"
+              >
+                Get the CINOVA app
+              </h2>
+              <p className="text-xs sm:text-[13px] text-[#A1A1AA] mt-0.5">
+                Install it free, no subscription.
+              </p>
             </div>
+            <a
+              href={TAB_TO_PATH.download || '/download'}
+              onClick={handleDownloadAppClick}
+              aria-label="DOWNLOAD APP"
+              className="cinova-shine-btn shrink-0 h-11 px-4 sm:px-5 rounded-xl bg-[#F4F4F5] hover:bg-white text-[#0B0B0D] inline-flex items-center gap-1.5 text-xs font-bold tracking-wider uppercase transition"
+            >
+              <span>DOWNLOAD APP</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </a>
+          </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {FAQ_ITEMS.map((item) => (
-                <div
-                  key={item.question}
-                  className="rounded-xl bg-[#101010] border border-white/10 p-4"
-                >
-                  <h3 className="text-xs sm:text-sm font-semibold text-white">
-                    {item.question}
-                  </h3>
-                  <p className="text-xs text-[#B3B3B3] leading-relaxed mt-1.5">
-                    {item.answer}
-                  </p>
-                </div>
-              ))}
+          {/* About CINOVA & Collapsible FAQ */}
+          <section aria-label="About CINOVA and Frequently Asked Questions" className="mb-8">
+            <h2
+              style={{ fontFamily: 'var(--font-display)' }}
+              className="text-lg sm:text-xl font-semibold text-white tracking-tight"
+            >
+              About CINOVA
+            </h2>
+            <p className="text-sm text-[#A1A1AA] leading-relaxed mt-1.5 mb-4 max-w-2xl">
+              Discover trending titles, watch official trailers, explore cast filmographies and keep your Watchlist and Continue Watching in sync across devices.
+            </p>
+            <div className="border-b border-white/10">
+              {FAQ_ITEMS.map((item, idx) => {
+                const isOpen = openFaqIndex === idx;
+                return (
+                  <div key={item.question} className="border-t border-white/10">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenFaqIndex((prev) => (prev === idx ? -1 : idx))}
+                      className="w-full min-h-[54px] py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer group"
+                    >
+                      <span
+                        style={{ fontFamily: 'var(--font-display)' }}
+                        className="text-[15px] font-semibold text-[#F4F4F5] group-hover:text-white transition"
+                      >
+                        {item.question}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#A1A1AA] shrink-0 transition-transform duration-200 ${
+                          isOpen ? 'rotate-180 text-white' : ''
+                        }`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <p className="pb-4 text-sm text-[#B4B4BC] leading-relaxed">
+                        {item.answer}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </section>
 
-          <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
-            <div className="space-y-2 max-w-md">
-              <CinovaWordmark />
-              <p className="text-xs text-[#808080] leading-relaxed">
-                Cinematic discovery for films and series. Metadata and artwork powered by TMDB. Lawful streaming availability via JustWatch.
-              </p>
-            </div>
-
-            <div className="flex flex-col items-start md:items-end gap-3.5">
-              <nav className="flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Footer navigation">
-                {links.map((link) => (
-                  <button
-                    key={link.id}
-                    type="button"
-                    onClick={() => setActiveDoc(INFO_CONTENT[link.id])}
-                    className="text-xs sm:text-sm text-[#B3B3B3] hover:text-white transition cursor-pointer"
-                  >
-                    {link.label}
-                  </button>
-                ))}
-              </nav>
-
-              <a
-                href={TAB_TO_PATH.download || '/download'}
-                onClick={(e) => {
-                  if (onNavigate) {
-                    e.preventDefault();
-                    const res = openDownloadPageInBrowser({
-                      downloadUrl: `${SITE_URL}/download`,
-                      apkUrl: `${SITE_URL}/cinova.apk`,
-                      onInAppNavigate: onNavigate,
-                    });
-                    if (res === 'none') onNavigate('download');
-                  }
-                }}
-                className="cinova-shine-btn group inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#E50914]/15 hover:bg-[#E50914] border border-[#E50914]/45 hover:border-[#E50914] text-xs font-bold tracking-wider uppercase text-white shadow-[0_0_20px_rgba(229,9,20,0.2)] transition-all duration-300"
+          {/* Footer links & Wordmark */}
+          <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 mb-5" aria-label="Footer navigation">
+            {links.map((link) => (
+              <button
+                key={link.id}
+                type="button"
+                onClick={() => setActiveDoc(INFO_CONTENT[link.id])}
+                className="text-sm font-medium text-[#D4D4D8] hover:text-white transition cursor-pointer"
               >
-                <Smartphone className="w-3.5 h-3.5 text-[#ff6b72] group-hover:text-white transition-colors" />
-                <span>DOWNLOAD APP</span>
-                <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-              </a>
-            </div>
+                {link.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="space-y-2.5 max-w-2xl">
+            <CinovaWordmark />
+            <p className="text-xs text-[#A1A1AA] leading-relaxed">
+              Cinematic discovery for films and series. Metadata and artwork powered by TMDB. Lawful streaming availability via JustWatch.
+            </p>
+            <p className="text-xs text-[#8E8E98] leading-relaxed">
+              &copy; {new Date().getFullYear()} CINOVA Entertainment Discovery. All rights reserved. This product uses the TMDB API but is not endorsed or certified by TMDB.
+            </p>
           </div>
 
-          <div className="mt-8 pt-6 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#808080]">
-            <p>&copy; {new Date().getFullYear()} CINOVA Entertainment Discovery. All rights reserved.</p>
-            <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
-          </div>
-
-          <div className="mt-6 pt-5 border-t border-white/5 flex justify-center">
+          <div className="mt-6 flex justify-center sm:justify-start">
             <a
               href="https://amal42.pages.dev"
               target="_blank"
               rel="noopener noreferrer"
-              style={{ fontFamily: 'var(--font-display)' }}
-              className="group inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-[#E50914]/50 shadow-[0_0_24px_rgba(229,9,20,0.08)] hover:shadow-[0_0_28px_rgba(229,9,20,0.22)] text-sm sm:text-base font-medium tracking-wide transition-all duration-300"
+              style={{ fontFamily: 'var(--font-serif-editorial)' }}
+              className="group inline-flex items-center gap-2.5 px-6 h-12 rounded-full border border-white/15 hover:border-[#E50914]/50 bg-white/[0.02] hover:bg-white/[0.06] text-lg italic text-[#D4D4D8] hover:text-white transition"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-[#E50914] shadow-[0_0_8px_#E50914]" />
-              <span className="text-[#B3B3B3] group-hover:text-white transition-colors">
+              <span>
                 Designed and engineered by{' '}
-                <span className="font-bold bg-gradient-to-r from-white via-[#ffe5e7] to-[#ff4d57] bg-clip-text text-transparent">
-                  Amal
-                </span>
+                <strong className="not-italic font-normal text-white">Amal</strong>
               </span>
-              <ArrowUpRight className="w-4 h-4 text-[#E50914] transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              <ArrowUpRight className="w-4 h-4 text-[#E50914] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </a>
           </div>
         </div>
@@ -195,6 +198,17 @@ export default function Footer({ onNavigate } = {}) {
               </button>
             </div>
             <p className="text-sm text-[#B3B3B3] leading-relaxed">{activeDoc.body}</p>
+            {activeDoc.email && (
+              <div className="mt-4 pt-4 border-t border-white/10">
+                <a
+                  href={`mailto:${activeDoc.email}`}
+                  className="inline-flex items-center gap-2 text-sm font-semibold text-[#E50914] hover:text-[#ff4d57] transition break-all"
+                >
+                  <span>{activeDoc.email}</span>
+                  <ArrowUpRight className="w-4 h-4 shrink-0" />
+                </a>
+              </div>
+            )}
             {activeDoc.id === 'about' && (
               <div className="mt-5 pt-4 border-t border-white/10">
                 <a

@@ -3,6 +3,7 @@ import {
   buildLegacyAppBlockedHtmlResponse,
   inspectCinovaAppRequest,
   isUpdateEnforcementExemptPath,
+  LATEST_ANDROID_APP_VERSION,
   shouldRedirectAppDownloadToChromeApk,
 } from '../shared/appUpdatePolicy.mjs';
 import {
@@ -17,7 +18,7 @@ import {
 const SECURITY_HEADERS = {
   'Accept-CH': 'Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform',
   'Critical-CH': 'Sec-CH-UA',
-  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
   'Permissions-Policy':
     'accelerometer=(), bluetooth=(), browsing-topics=(), camera=(), clipboard-write=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), interest-cohort=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=()',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -160,6 +161,33 @@ export default {
     const url = new URL(request.url);
     const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
 
+    if (url.pathname.startsWith('/__/auth/') || url.pathname.startsWith('/__/firebase/')) {
+      const projectId = env?.FIREBASE_PROJECT_ID?.trim();
+      if (!projectId) {
+        return new Response('Firebase Hosting auth proxy is not configured.', { status: 404 });
+      }
+      const targetUrl = `https://${projectId}.firebaseapp.com${url.pathname}${url.search}`;
+      const fwdHeaders = new Headers();
+      for (const h of ['accept', 'accept-language', 'content-type', 'user-agent']) {
+        const val = request.headers.get(h);
+        if (val) fwdHeaders.set(h, val);
+      }
+      const upstream = await fetch(targetUrl, {
+        method: request.method,
+        headers: fwdHeaders,
+        body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+        redirect: 'manual',
+      });
+      const outHeaders = new Headers(upstream.headers);
+      outHeaders.delete('x-frame-options');
+      outHeaders.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+      return new Response(request.method === 'HEAD' ? null : upstream.body, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: outHeaders,
+      });
+    }
+
     if (url.pathname.startsWith('/api/')) {
       const apiHandler = createApiHandler({
         db: env.DB,
@@ -217,7 +245,7 @@ export default {
       if (url.pathname === '/cinova.apk' && assetResponse.ok) {
         const headers = new Headers(assetResponse.headers);
         headers.set('Content-Type', 'application/vnd.android.package-archive');
-        headers.set('Content-Disposition', 'attachment; filename="CINOVA-v1.3.0.apk"');
+        headers.set('Content-Disposition', `attachment; filename="CINOVA-v${LATEST_ANDROID_APP_VERSION}.apk"`);
         headers.set('X-Content-Type-Options', 'nosniff');
         headers.set('Cache-Control', 'public, max-age=3600');
         return new Response(request.method === 'HEAD' ? null : assetResponse.body, {
