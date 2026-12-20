@@ -3106,6 +3106,31 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
     false
   );
 
+  // Differential parity: gated Rust crate matches pure-JS appUpdatePolicyCore identically
+  const { createRequire } = await import('node:module');
+  const req = createRequire(import.meta.url);
+  const policyCore = await import('../shared/appUpdatePolicyCore.mjs');
+  const policyRs = req('../rust/app-update-policy-rs/index.cjs');
+  assert.equal(policyRs.compareAppVersions('1.4.0-beta', '1.4.0'), policyCore.compareAppVersions('1.4.0-beta', '1.4.0'));
+  assert.equal(policyRs.compareAppVersions('1.3.9', '1.4.0'), policyCore.compareAppVersions('1.3.9', '1.4.0'));
+  assert.equal(policyRs.isDownloadRoutePath('/DOWNLOAD?ref=app'), policyCore.isDownloadRoutePath('/DOWNLOAD?ref=app'));
+  assert.equal(
+    policyRs.isUpdateEnforcementExemptPath('/api/health'),
+    policyCore.isUpdateEnforcementExemptPath('/api/health')
+  );
+  assert.equal(
+    policyRs.shouldRedirectDownloadUa('CinovaApp/1.3.0', '/download', '1.4.0'),
+    policyCore.shouldRedirectDownloadUa('CinovaApp/1.3.0', '/download', '1.4.0')
+  );
+  assert.deepEqual(
+    policyRs.classifyCinovaAppHeaders('Mozilla/5.0 CinovaApp/1.2.0', '', '', '5', '', '1.4.0', 5),
+    policyCore.classifyCinovaAppHeaders('Mozilla/5.0 CinovaApp/1.2.0', '', '', '5', '', '1.4.0', 5)
+  );
+  assert.deepEqual(
+    policyRs.classifyCinovaAppHeaders('Mozilla/5.0 (Linux; Android 14; wv)', '', '', '', '', '1.4.0', 5),
+    policyCore.classifyCinovaAppHeaders('Mozilla/5.0 (Linux; Android 14; wv)', '', '', '', '', '1.4.0', 5)
+  );
+
   const handler = createApiHandler({
     secrets: { MOVIEBOX_ENABLED: 'false' },
   });

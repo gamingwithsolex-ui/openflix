@@ -345,3 +345,19 @@ cargo install wasm-bindgen-cli --locked
 | `server/index.mjs` | JS/MJS | 530 L / 15,955 B | Local dev Node HTTP server (`node:http`, `node:dns/promises`, `node:sqlite`). Keep JS dev wrapper or replace with a standalone Rust server (`axum`/`tokio`)? |
 | `relay/server.mjs` | JS/MJS | 262 L / 8,600 B | Render Node HTTP server combining MovieBox + NetMirror proxies. **Only backend piece where a standalone Rust binary (`axum` + `reqwest`) makes real production sense** (lower RAM/cold-start on Render Free). Keep Node + `napi-rs`, or rewrite as standalone Rust? |
 | `src/config/sponsoredSlides.js` | JS | 117 L / 3,778 B | Mostly static VERTEXX ad config + small `buildHeroCarouselSlides` merge helper. Keep in Group B (config) or extract/port the merge helper? |
+
+---
+
+## Group A Execution Log (Follow-Up Step 2)
+
+### Module 1: `shared/appUpdatePolicyCore.mjs` → `rust/app-update-policy-rs`
+- **Status:** **Gated (PASS), NOT swapped into hot path** (2.4x slower across N-API; Workers/browser kept on pure JS to avoid regressing every HTTP request).
+- **Gate (`rust-anything gate`):** **PASS** — `1,308/1,308` exact, `177` fresh + `250` perturbed held-out, `160/160` lines (100%), `fmt`, `clippy --all-targets -- -D warnings`, `cargo test --release` (`6/6` incl. `proptest`), `cargo-audit` (0 advisories).
+- **Original quirks preserved:** trailing semver text ignored (`1.4.0-beta` == `1.4.0`), `currentVersionCode >= minVersionCode` overrides older `currentVersion` string, JS `Number()` hex/oct/bin/exp parsing, `-0`/`Infinity`/`NaN` markers.
+- **Benchmarks (`rust-anything bench`, Node `v22.23.4`, 8 cores):**
+  - `compareAppVersions`: `176 ns` JS → `27 ns` Rust alone / `492 ns` w/ crossing (**2.8x slower**)
+  - `isDownloadRoutePath`: `287 ns` JS → `70 ns` Rust alone / `436 ns` w/ crossing (**1.5x slower**)
+  - `isUpdateEnforcementExemptPath`: `577 ns` JS → `71 ns` Rust alone / `430 ns` w/ crossing (**1.3x faster**)
+  - `shouldRedirectDownloadUa`: `218 ns` JS → `52 ns` Rust alone / `636 ns` w/ crossing (**2.9x slower**)
+  - `classifyCinovaAppHeaders`: `412 ns` JS → `1,082 ns` Rust alone (`serde_json::Value`) / `3,412 ns` w/ crossing (**8.3x slower**)
+  - **Overall:** **2.4x slower** (geometric mean). *Decision:* Keep pure JS live on Workers/Node; retain gated Rust crate + differential test in `tests/cinova.test.mjs`.

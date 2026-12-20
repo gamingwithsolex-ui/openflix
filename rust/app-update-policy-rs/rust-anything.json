@@ -1,0 +1,158 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "shared/appUpdatePolicyCore.mjs",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "app-update-policy-rs",
+  "exports": [
+    {
+      "name": "compareAppVersions",
+      "file": "shared/appUpdatePolicyCore.mjs",
+      "line": 19,
+      "params": [
+        {
+          "name": "a",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "b",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number | null",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "isDownloadRoutePath",
+      "file": "shared/appUpdatePolicyCore.mjs",
+      "line": 35,
+      "params": [
+        {
+          "name": "pathname",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "isUpdateEnforcementExemptPath",
+      "file": "shared/appUpdatePolicyCore.mjs",
+      "line": 49,
+      "params": [
+        {
+          "name": "pathname",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "shouldRedirectDownloadUa",
+      "file": "shared/appUpdatePolicyCore.mjs",
+      "line": 76,
+      "params": [
+        {
+          "name": "userAgent",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "pathname",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "minVersion",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "classifyCinovaAppHeaders",
+      "file": "shared/appUpdatePolicyCore.mjs",
+      "line": 99,
+      "params": [
+        {
+          "name": "ua",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "secChUa",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "headerVersion",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "headerCodeRaw",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "headerLegacy",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "minVersion",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "minVersionCode",
+          "ts_type": "number",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "{isApp: boolean, isBlocked: boolean, reason: string, currentVersion: string | null, currentVersionCode: number | null, minVersion: string, minVersionCode: number, latestVersion: string, latestVersionCode: number}",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "allocator": "rusty_alloc",
+  "end_state": "bindings"
+}
