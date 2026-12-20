@@ -985,11 +985,11 @@ test('findClosestMatches ranks closest fuzzy matches when exact search has typos
   }
 });
 
-test('Rust/WASM title similarity matches pure-JS output exactly across batch, index, and Unicode inputs', async () => {
+test('Rust/WASM title similarity matches pure-JS output exactly across batch, bridge, index, and Unicode inputs', async () => {
   const { scoreTitleSimilarity: jsScore, normalizeSearchText, levenshteinDistance } = await import(
     '../src/utils/titleSimilarity.js'
   );
-  const { scoreTitlesBatch } = await import('../src/utils/titleSimilarityBridge.js');
+  const { scoreTitlesBatch, setTitleSimilarityWasm } = await import('../src/utils/titleSimilarityBridge.js');
   const wasmMod = await import('../src/wasm/title-similarity/title_similarity.js');
   const wasmBytes = fs.readFileSync(
     path.resolve(process.cwd(), 'src', 'wasm', 'title-similarity', 'title_similarity_bg.wasm')
@@ -1005,30 +1005,54 @@ test('Rust/WASM title similarity matches pure-JS output exactly across batch, in
     'Spider-Man: Brand New Day',
     'İstanbul Kelvin Story',
     '🎬 Action Movie 🔥',
+    'ab\ud800',
+    '\udc00cd',
     '',
   ];
-  let text = '';
-  const ends = new Uint32Array(titles.length);
-  for (let i = 0; i < titles.length; i++) {
-    text += titles[i];
-    ends[i] = text.length;
-  }
+  const queries = ['incepion', 'istanbul', 'İSTANBUL', 'Kelvin', '🎬'];
 
   assert.equal(wasmMod.normalizeSearchText('Hello\u0085World\u00a0Test\ufeff'), normalizeSearchText('Hello\u0085World\u00a0Test\ufeff'));
   assert.equal(wasmMod.levenshteinDistance('🎬', '🎞'), levenshteinDistance('🎬', '🎞'));
 
-  const wasmScores = wasmMod.scoreTitlesBatchJoined('incepion', text, ends);
-  const jsScores = scoreTitlesBatch('incepion', titles);
-  const idx = wasmMod.ScoreTitleSimilarityBatch.fromJoined(text, ends);
-  const idxScores = idx.run('incepion');
-  const idxRank = idx.rank('incepion', 0.5);
-  idx.free();
+  try {
+    // Exercise the actual WASM bridge path (including packJoined + lone-surrogate sanitization)
+    setTitleSimilarityWasm(wasmMod);
+    for (const q of queries) {
+      const bridgeScores = scoreTitlesBatch(q, titles);
+      for (let i = 0; i < titles.length; i++) {
+        assert.equal(bridgeScores[i], jsScore(q, titles[i]));
+      }
+    }
 
-  for (let i = 0; i < titles.length; i++) {
-    assert.equal(wasmScores[i], jsScore('incepion', titles[i]));
-    assert.equal(idxScores[i], jsScores[i]);
+    // Verify stateful index matches and ranks properly
+    let text = '';
+    const ends = new Uint32Array(titles.length);
+    for (let i = 0; i < titles.length; i++) {
+      text += titles[i].toWellFormed();
+      ends[i] = text.length;
+    }
+    const idx = wasmMod.ScoreTitleSimilarityBatch.fromJoined(text, ends);
+    const idxScores = idx.run('incepion');
+    const idxRank = idx.rank('incepion', 0.5);
+    idx.free();
+    for (let i = 0; i < titles.length; i++) {
+      assert.equal(idxScores[i], jsScore('incepion', titles[i]));
+    }
+    assert.equal(idxRank[0], 0);
+
+    // Verify fallback works cleanly if WASM throws
+    setTitleSimilarityWasm({
+      scoreTitlesBatchJoined() {
+        throw new Error('boom');
+      },
+    });
+    const fallbackScores = scoreTitlesBatch('incepion', titles);
+    for (let i = 0; i < titles.length; i++) {
+      assert.equal(fallbackScores[i], jsScore('incepion', titles[i]));
+    }
+  } finally {
+    setTitleSimilarityWasm(null);
   }
-  assert.equal(idxRank[0], 0);
 });
 
 test('Navbar includes K-Drama, Anime tabs and uses uploaded cinova-logo.png without overlapping controls', () => {
@@ -2386,10 +2410,16 @@ test('TMDB canonical param sorting, slimTmdbDetailPayload, KV SWR envelope, getT
   } = await import('../shared/apiHandlers.mjs');
   const { getTitleHeroMeta } = await import('../src/services/tmdbService.js');
 
-  // Canonical param sorting matches across callers
+  // Canonical param sorting matches URLSearchParams.sort() code-unit order across callers
   const t1 = buildTmdbTarget('movie/popular', new URLSearchParams('page=1&language=en-US'));
   const t2 = buildTmdbTarget('movie/popular', new URLSearchParams('language=en-US&page=1'));
   assert.equal(t1.toString(), t2.toString());
+  const codeUnitParams = new URLSearchParams('a=1&B=2');
+  codeUnitParams.sort();
+  assert.equal(
+    buildTmdbTarget('movie/popular', new URLSearchParams('a=1&B=2')).searchParams.toString(),
+    codeUnitParams.toString()
+  );
   assert.equal(getCacheTtlSeconds('genre/movie/list'), 86400);
 
   // Detail payload slimming trims credits, watch/providers, release_dates, similar, recommendations
@@ -2427,14 +2457,25 @@ test('TMDB canonical param sorting, slimTmdbDetailPayload, KV SWR envelope, getT
   assert.deepEqual(unwrapTmdbKvEntry(wrapped), { payload: { ok: true }, cachedAt: 12345 });
   assert.deepEqual(unwrapTmdbKvEntry({ legacy: 1 }), { payload: { legacy: 1 }, cachedAt: 0 });
 
-  // Stale KV entry returns immediately with KV-STALE and refreshes in background
+  // Stale KV entry returns immediately with KV-STALE (not cached in Edge Cache) and refreshes in background without CORS leakage
   const staleKvMap = new Map();
+  const edgeMap = new Map();
+  const mockEdgeCache = {
+    async match(req) {
+      const hit = edgeMap.get(req.url);
+      return hit ? hit.clone() : null;
+    },
+    async put(req, res) {
+      edgeMap.set(req.url, res.clone());
+    },
+  };
   const staleKey = 'tmdb:https://api.themoviedb.org/3/movie/popular?language=en-US&page=1';
   staleKvMap.set(staleKey, wrapTmdbKvEntry({ results: [{ id: 1 }] }, Date.now() - 3600_000));
   const waited = [];
   let upstreamHits = 0;
   const handler = createApiHandler({
-    secrets: { TMDB_ACCESS_TOKEN: 'tok' },
+    secrets: { TMDB_ACCESS_TOKEN: 'tok', ALLOWED_ORIGIN: 'https://allowed.example' },
+    edgeCache: mockEdgeCache,
     kv: {
       async get(k, type) {
         const v = staleKvMap.get(k);
@@ -2452,16 +2493,45 @@ test('TMDB canonical param sorting, slimTmdbDetailPayload, KV SWR envelope, getT
     },
   });
   const staleRes = await handler(
-    new Request('https://cinova.example/api/tmdb/movie/popular?page=1&language=en-US')
+    new Request('https://cinova.example/api/tmdb/movie/popular?page=1&language=en-US', {
+      headers: { Origin: 'https://allowed.example' },
+    })
   );
   assert.equal(staleRes.status, 200);
   assert.equal(staleRes.headers.get('X-Cache'), 'KV-STALE');
+  assert.match(staleRes.headers.get('Cache-Control') || '', /max-age=0/);
+  assert.equal(staleRes.headers.get('Access-Control-Allow-Origin'), 'https://allowed.example');
+  assert.equal(edgeMap.size, 0); // Must NOT write stale entry into Edge Cache
   assert.equal((await staleRes.json()).results[0].id, 1);
   while (waited.length > 0) {
     await Promise.all(waited.splice(0));
   }
   assert.equal(upstreamHits, 1);
   assert.equal(JSON.parse(staleKvMap.get(staleKey)).payload.results[0].id, 2);
+
+  // Refreshed Edge Cache entry must NOT leak Caller A's CORS headers, Pragma, or Vary to Caller B
+  const edgeHitB = await handler(
+    new Request('https://cinova.example/api/tmdb/movie/popular?page=1&language=en-US', {
+      headers: { Origin: 'https://evil.example' },
+    })
+  );
+  assert.equal(edgeHitB.headers.get('X-Cache'), 'EDGE-HIT');
+  assert.equal(edgeHitB.headers.get('Access-Control-Allow-Origin'), null);
+  assert.equal(edgeHitB.headers.get('Access-Control-Allow-Credentials'), null);
+  assert.equal(edgeHitB.headers.get('Pragma'), null);
+  assert.equal(edgeHitB.headers.get('Vary'), null);
+  assert.equal((await edgeHitB.json()).results[0].id, 2);
+
+  // Unexpected query params (e.g. ?cb=1) must NOT trigger KV writes
+  const kvSizeBefore = staleKvMap.size;
+  const cbRes = await handler(
+    new Request('https://cinova.example/api/tmdb/movie/27205?cb=bust123&language=en-US')
+  );
+  assert.equal(cbRes.status, 200);
+  while (waited.length > 0) {
+    await Promise.all(waited.splice(0));
+  }
+  assert.equal(staleKvMap.size, kvSizeBefore);
 
   // getTitleHeroMeta requests lightweight append_to_response and dedups concurrent signal callers
   const prevFetch2 = globalThis.fetch;
@@ -2495,8 +2565,60 @@ test('TMDB canonical param sorting, slimTmdbDetailPayload, KV SWR envelope, getT
     assert.doesNotMatch(requestedUrl, /credits/);
     assert.equal(meta.certification, 'PG-13');
     assert.equal(meta.runtime, 148);
+
+    // getTitleHeroMeta returns null instead of spreading null when payload lacks id
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    assert.equal(await getTitleHeroMeta('movie', 99999999), null);
   } finally {
     globalThis.fetch = prevFetch2;
+  }
+
+  // localStorage SWR: rejects invalid JSON on HTTP 200, skips page 2, and evicts oldest savedAt
+  const prevLs = globalThis.localStorage;
+  const prevFetch3 = globalThis.fetch;
+  const lsMap = new Map();
+  globalThis.localStorage = {
+    get length() {
+      return lsMap.size;
+    },
+    key(i) {
+      return [...lsMap.keys()][i] ?? null;
+    },
+    getItem(k) {
+      return lsMap.has(k) ? lsMap.get(k) : null;
+    },
+    setItem(k, v) {
+      lsMap.set(k, String(v));
+    },
+    removeItem(k) {
+      lsMap.delete(k);
+    },
+  };
+  try {
+    const { getPopularMovies, getTopRatedMovies } = await import('../src/services/tmdbService.js');
+    globalThis.fetch = async () =>
+      new Response('not-json', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    await assert.rejects(() => getPopularMovies(99), /Invalid JSON/);
+    assert.equal(lsMap.size, 0);
+
+    // Fill 30 entries with known savedAt (oldest key placed NOT at index 0)
+    lsMap.set('cinova_tmdb_v1:/api/tmdb/newest?language=en-US', JSON.stringify({ value: { results: [] }, savedAt: 9000, expiresAt: Date.now() + 60000 }));
+    lsMap.set('cinova_tmdb_v1:/api/tmdb/oldest?language=en-US', JSON.stringify({ value: { results: [] }, savedAt: 1000, expiresAt: Date.now() + 60000 }));
+    for (let i = 0; i < 28; i++) {
+      lsMap.set(`cinova_tmdb_v1:/api/tmdb/item${i}?language=en-US`, JSON.stringify({ value: { results: [] }, savedAt: 5000 + i, expiresAt: Date.now() + 60000 }));
+    }
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ results: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    await getTopRatedMovies(1);
+    assert.equal(lsMap.has('cinova_tmdb_v1:/api/tmdb/oldest?language=en-US'), false);
+    assert.equal(lsMap.has('cinova_tmdb_v1:/api/tmdb/newest?language=en-US'), true);
+    const sizeAfterPage1 = lsMap.size;
+    await getTopRatedMovies(2);
+    assert.equal(lsMap.size, sizeAfterPage1); // page 2 not persisted
+  } finally {
+    globalThis.localStorage = prevLs;
+    globalThis.fetch = prevFetch3;
   }
 });
 

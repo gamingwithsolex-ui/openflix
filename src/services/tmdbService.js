@@ -16,7 +16,9 @@ const LS_CACHE_PREFIX = 'cinova_tmdb_v1:';
 const LS_MAX_ENTRIES = 30;
 const LS_STALE_MAX_MS = 24 * 60 * 60 * 1000;
 
-function isPersistableEndpoint(cleanEndpoint) {
+function isPersistableEndpoint(cleanEndpoint, query) {
+  const page = query?.get?.('page');
+  if (page && page !== '1') return false;
   return (
     cleanEndpoint.startsWith('genre/') ||
     cleanEndpoint.startsWith('trending/') ||
@@ -45,7 +47,7 @@ function readLocalCache(key) {
     const raw = ls.getItem(LS_CACHE_PREFIX + key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || !('value' in parsed)) return null;
+    if (!parsed || typeof parsed !== 'object' || parsed.value == null) return null;
     const now = Date.now();
     if (now - (parsed.savedAt || 0) > LS_STALE_MAX_MS) {
       ls.removeItem(LS_CACHE_PREFIX + key);
@@ -61,20 +63,32 @@ function readLocalCache(key) {
 }
 
 function writeLocalCache(key, value, ttlMs) {
+  if (value == null) return;
   const ls = getLocalStorageSafe();
   if (!ls) return;
   try {
     const entry = JSON.stringify({ value, savedAt: Date.now(), expiresAt: Date.now() + ttlMs });
     if (entry.length > 150_000) return;
-    const existingKeys = [];
+    const fullKey = LS_CACHE_PREFIX + key;
+    const existingEntries = [];
     for (let i = 0; i < ls.length; i++) {
       const k = ls.key(i);
-      if (k && k.startsWith(LS_CACHE_PREFIX)) existingKeys.push(k);
+      if (k && k.startsWith(LS_CACHE_PREFIX)) {
+        let savedAt = 0;
+        try {
+          const parsed = JSON.parse(ls.getItem(k) || '');
+          if (typeof parsed?.savedAt === 'number') savedAt = parsed.savedAt;
+        } catch {
+          savedAt = 0;
+        }
+        existingEntries.push({ k, savedAt });
+      }
     }
-    if (existingKeys.length >= LS_MAX_ENTRIES && !existingKeys.includes(LS_CACHE_PREFIX + key)) {
-      ls.removeItem(existingKeys[0]);
+    if (existingEntries.length >= LS_MAX_ENTRIES && !existingEntries.some((e) => e.k === fullKey)) {
+      existingEntries.sort((a, b) => a.savedAt - b.savedAt);
+      ls.removeItem(existingEntries[0].k);
     }
-    ls.setItem(LS_CACHE_PREFIX + key, entry);
+    ls.setItem(fullKey, entry);
   } catch {
     // Ignore storage quota or private browsing errors
   }
@@ -186,7 +200,7 @@ async function fetchTmdb(endpoint, params = {}, { signal, ttlMs = 5 * 60 * 1000 
   const cached = getClientCache(url);
   if (cached) return cached;
 
-  const persistable = isPersistableEndpoint(cleanEndpoint);
+  const persistable = isPersistableEndpoint(cleanEndpoint, query);
 
   const startRequest = () => {
     if (inFlightRequests.has(url)) {
@@ -207,6 +221,9 @@ async function fetchTmdb(endpoint, params = {}, { signal, ttlMs = 5 * 60 * 1000 
 
           const data = await response.json().catch(() => null);
           if (response.ok) {
+            if (data == null) {
+              throw new Error('Invalid JSON response from server.');
+            }
             setClientCache(url, data, ttlMs);
             if (persistable) writeLocalCache(url, data, ttlMs);
             return data;
@@ -215,7 +232,17 @@ async function fetchTmdb(endpoint, params = {}, { signal, ttlMs = 5 * 60 * 1000 
           if (attempt === 0 && RETRYABLE_STATUSES.has(response.status)) {
             const retryAfterSec = Number(response.headers?.get?.('retry-after') || 0);
             const delayMs = retryAfterSec > 0 ? Math.min(retryAfterSec * 1000, 2000) : 350;
-            await new Promise((resolve) => setTimeout(resolve, delayMs));
+            await new Promise((resolve) => {
+              const onAbort = () => {
+                clearTimeout(retryTimer);
+                resolve();
+              };
+              const retryTimer = setTimeout(() => {
+                timeoutController.signal.removeEventListener('abort', onAbort);
+                resolve();
+              }, delayMs);
+              timeoutController.signal.addEventListener('abort', onAbort, { once: true });
+            });
             if (timeoutController.signal.aborted) {
               throw new DOMException('Aborted', 'AbortError');
             }
@@ -727,6 +754,7 @@ export async function getTitleHeroMeta(mediaType, id, options = {}) {
   );
 
   const normalized = normalizeMediaItem(data, type);
+  if (!normalized) return null;
   return {
     ...normalized,
     runtime: data?.runtime || (Array.isArray(data?.episode_run_time) ? data.episode_run_time[0] : null) || null,

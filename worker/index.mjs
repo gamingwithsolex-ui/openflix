@@ -400,7 +400,14 @@ export default {
             if (token) headers.Authorization = `Bearer ${token}`;
             else target.searchParams.set('api_key', apiKey);
 
-            const res = await fetch(target.toString(), { method: 'GET', headers });
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            let res;
+            try {
+              res = await fetch(target.toString(), { method: 'GET', headers, signal: controller.signal });
+            } finally {
+              clearTimeout(timer);
+            }
             if (!res.ok) {
               console.error(`TMDB warmup failed for ${tmdbPath}: HTTP ${res.status}`);
               return;

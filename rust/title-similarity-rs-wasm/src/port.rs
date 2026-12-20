@@ -5,8 +5,9 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(not(target_arch = "wasm32"))]
-use rayon::prelude::*;
+// Self-contained copy of `rust/title-similarity-rs/src/port.rs` (kept inside this crate
+// so standalone WASM builds and `rust-anything` checks never include files outside the crate).
+// Single-threaded on WASM (no `rayon` dependency).
 
 type Dp = (Vec<usize>, Vec<usize>);
 
@@ -183,14 +184,6 @@ impl ScoreTitleSimilarityIndex {
         let eval = |(dp, pair): &mut (Dp, Vec<u8>), tb: &Vec<u8>| {
             score_prepared(qb, &qt, tb, &tokens(tb), dp, pair)
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.items.len() >= 256 {
-            return Ok(self
-                .items
-                .par_iter()
-                .map_init(|| (Dp::default(), Vec::new()), eval)
-                .collect());
-        }
         let mut state = (Dp::default(), Vec::new());
         Ok(self.items.iter().map(|tb| eval(&mut state, tb)).collect())
     }

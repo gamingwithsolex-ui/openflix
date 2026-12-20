@@ -38,15 +38,11 @@ export function buildTmdbTarget(rawPath, searchParams) {
     return null;
   }
   const target = new URL(`${TMDB_BASE_URL}/${cleanPath}`);
-  const entries = [];
   for (const [k, v] of searchParams.entries()) {
     if (k.toLowerCase() === 'api_key') continue;
-    entries.push([k, v]);
-  }
-  entries.sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])));
-  for (const [k, v] of entries) {
     target.searchParams.append(k, v);
   }
+  target.searchParams.sort();
   return target;
 }
 
@@ -367,8 +363,35 @@ export function buildTmdbImageTarget(pathname) {
   };
 }
 
+const KV_ALLOWED_TMDB_PARAMS = new Set([
+  'language',
+  'page',
+  'region',
+  'append_to_response',
+  'sort_by',
+  'include_adult',
+  'with_genres',
+  'with_original_language',
+  'vote_count.gte',
+  'vote_average.gte',
+  'primary_release_date.gte',
+  'primary_release_date.lte',
+  'first_air_date.gte',
+  'first_air_date.lte',
+  'with_release_type',
+]);
+
+function hasOnlyAllowedKvParams(searchParams) {
+  if (!searchParams) return true;
+  for (const key of searchParams.keys()) {
+    if (!KV_ALLOWED_TMDB_PARAMS.has(key)) return false;
+  }
+  return true;
+}
+
 function shouldPersistInKv(tmdbPath, searchParams = null) {
-  // Stay well under Cloudflare Free KV's 1,000 writes/day limit by caching high-reuse metadata & page-1 lists.
+  // Stay well under Cloudflare Free KV's 1,000 writes/day limit by caching only canonical allowlisted metadata & page-1 lists.
+  if (!hasOnlyAllowedKvParams(searchParams)) return false;
   if (tmdbPath.startsWith('genre/') || /^(movie|tv)\/\d+(\/season\/\d+)?$/.test(tmdbPath)) {
     return true;
   }
@@ -617,6 +640,17 @@ function buildSessionCookie(token, isHttps, maxAge = SESSION_TTL_SECONDS) {
   ];
   if (isHttps) parts.push('Secure');
   return parts.join('; ');
+}
+
+function buildPublicCacheResponse(payload, cacheControl) {
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
 }
 
 function jsonResponse(payload, status = 200, extraHeaders = {}, corsHeaders = {}) {
@@ -1335,10 +1369,15 @@ export function createApiHandler({
     if (edgeCache && edgeCacheReq) {
       const edgeHit = await edgeCache.match(edgeCacheReq).catch(() => null);
       if (edgeHit) {
-        const res = new Response(edgeHit.body, edgeHit);
-        res.headers.set('X-Cache', 'EDGE-HIT');
-        Object.entries(corsHeaders).forEach(([k, v]) => res.headers.set(k, v));
-        return res;
+        const outHeaders = new Headers(edgeHit.headers);
+        for (const h of [...outHeaders.keys()]) {
+          if (h.startsWith('access-control-')) outHeaders.delete(h);
+        }
+        outHeaders.delete('pragma');
+        outHeaders.delete('vary');
+        outHeaders.set('X-Cache', 'EDGE-HIT');
+        Object.entries(corsHeaders).forEach(([k, v]) => outHeaders.set(k, v));
+        return new Response(edgeHit.body, { status: edgeHit.status, headers: outHeaders });
       }
     }
 
@@ -1443,13 +1482,18 @@ export function createApiHandler({
       if (kvEntry?.payload) {
         const ageMs = kvEntry.cachedAt > 0 ? Date.now() - kvEntry.cachedAt : Infinity;
         const isStale = ageMs > ttlSec * 1000;
+        const clientCacheControl = isStale
+          ? 'public, max-age=0, stale-while-revalidate=60'
+          : cacheControl;
         const res = jsonResponse(
           kvEntry.payload,
           200,
-          { 'X-Cache': isStale ? 'KV-STALE' : 'KV-HIT', 'Cache-Control': cacheControl },
+          { 'X-Cache': isStale ? 'KV-STALE' : 'KV-HIT', 'Cache-Control': clientCacheControl },
           corsHeaders
         );
-        if (edgeCache && edgeCacheReq) bg(edgeCache.put(edgeCacheReq, res.clone()));
+        if (!isStale && edgeCache && edgeCacheReq) {
+          bg(edgeCache.put(edgeCacheReq, buildPublicCacheResponse(kvEntry.payload, cacheControl)));
+        }
         if (isStale) {
           bg(
             fetchAndStoreUpstream()
@@ -1457,12 +1501,7 @@ export function createApiHandler({
                 if (refreshed.status === 200 && edgeCache && edgeCacheReq) {
                   return edgeCache.put(
                     edgeCacheReq,
-                    jsonResponse(
-                      refreshed.payload,
-                      200,
-                      { 'X-Cache': 'EDGE-HIT', 'Cache-Control': cacheControl },
-                      corsHeaders
-                    )
+                    buildPublicCacheResponse(refreshed.payload, cacheControl)
                   );
                 }
                 return null;
@@ -1478,7 +1517,7 @@ export function createApiHandler({
       const result = await fetchAndStoreUpstream();
       const response = jsonResponse(result.payload, result.status, result.extraHeaders, corsHeaders);
       if (result.status === 200 && edgeCache && edgeCacheReq) {
-        bg(edgeCache.put(edgeCacheReq, response.clone()));
+        bg(edgeCache.put(edgeCacheReq, buildPublicCacheResponse(result.payload, cacheControl)));
       }
       return response;
     } catch (err) {

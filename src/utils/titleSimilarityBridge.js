@@ -24,17 +24,34 @@ export function initTitleSimilarityWasm() {
       wasmModule = mod;
       return mod;
     })
-    .catch(() => null);
+    .catch(() => {
+      wasmInitPromise = null;
+      return null;
+    });
 
   return wasmInitPromise;
+}
+
+/**
+ * Sets or clears the initialized WASM module (used by unit tests to exercise the WASM bridge path).
+ * @param {object | null} mod
+ */
+export function setTitleSimilarityWasm(mod) {
+  wasmModule = mod || null;
+  if (!wasmModule) wasmInitPromise = null;
+}
+
+function sanitizeSurrogates(value) {
+  const s = String(value ?? '');
+  if (typeof s.toWellFormed === 'function') return s.toWellFormed();
+  return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
 }
 
 function packJoined(titles) {
   let text = '';
   const ends = new Uint32Array(titles.length);
   for (let i = 0; i < titles.length; i++) {
-    const t = String(titles[i] ?? '');
-    text += t;
+    text += sanitizeSurrogates(titles[i]);
     ends[i] = text.length;
   }
   return { text, ends };

@@ -89,7 +89,7 @@ export default function Hero({
     } else {
       setBackdropLoaded(false);
     }
-  }, [currentItem?.id]);
+  }, [currentItem?.id, currentItem?.mediaType]);
 
   // Preload next slide backdrop for smooth transitions
   useEffect(() => {
@@ -204,7 +204,12 @@ export default function Hero({
   if (!currentItem) return null;
 
   const display =
-    !isSponsoredSlide && enriched && enriched.id === currentItem.id ? enriched : currentItem;
+    !isSponsoredSlide &&
+    enriched &&
+    enriched.id === currentItem.id &&
+    enriched.mediaType === currentItem.mediaType
+      ? enriched
+      : currentItem;
   const backdropUrl = !isSponsoredSlide
     ? !backdropError
       ? getImageUrl(display.backdropPath, IMAGE_SIZES.backdropLg)
