@@ -410,16 +410,16 @@ function buildReverseProxyShim({
 function sanitizeDataEmbedsAttribute(html) {
   return html.replace(/data-embeds=(["'])([\s\S]*?)\1/gi, (full, quote, rawEncoded) => {
     const decoded = rawEncoded
-      .replace(/&quot;/g, '"')
+      .replace(/&quot;|&#34;|&#x22;/gi, '"')
       .replace(/&amp;/g, '&')
       .replace(/&#39;/g, "'");
     let parsed;
     try {
       parsed = JSON.parse(decoded);
     } catch {
-      return full;
+      return `data-embeds=${quote}[]${quote}`;
     }
-    if (!Array.isArray(parsed)) return full;
+    if (!Array.isArray(parsed)) return `data-embeds=${quote}[]${quote}`;
 
     const cleaned = parsed
       .filter((entry) => {
@@ -549,9 +549,16 @@ function sanitizeSetCookieHeaders(rawCookies, mountPrefix = NETMIRROR_MOUNT_PREF
     });
 }
 
-async function readRequestBody(req) {
+async function readRequestBody(req, maxBytes = 1024 * 1024) {
   const chunks = [];
+  let total = 0;
   for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      const err = new Error('Payload too large');
+      err.status = 413;
+      throw err;
+    }
     chunks.push(chunk);
   }
   return chunks.length > 0 ? Buffer.concat(chunks) : undefined;
@@ -613,7 +620,17 @@ export async function handleNetMirrorProxy(
     upstreamHeaders['Content-Type'] = String(req.headers['content-type']);
   }
 
-  const body = method === 'POST' ? await readRequestBody(req) : undefined;
+  let body;
+  if (method === 'POST') {
+    try {
+      body = await readRequestBody(req);
+    } catch (err) {
+      if (err?.status === 413) {
+        return writeJson(res, 413, { ok: false, error: 'Request payload too large.' });
+      }
+      return writeJson(res, 400, { ok: false, error: 'Failed to read request body.' });
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
