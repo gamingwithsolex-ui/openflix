@@ -1,4 +1,4 @@
-import { createApiHandler } from '../shared/apiHandlers.mjs';
+import { createApiHandler, unwrapTmdbKvEntry, wrapTmdbKvEntry } from '../shared/apiHandlers.mjs';
 import {
   buildLegacyAppBlockedHtmlResponse,
   inspectCinovaAppRequest,
@@ -361,28 +361,39 @@ export default {
       );
     }
 
-    // Keep core homepage TMDB feeds warm in KV + Edge Cache (writes only when missing, <= ~192 KV writes/day)
+    // Keep core homepage TMDB feeds warm in KV + Edge Cache using exact canonical keys matching tmdbService.js
+    // (14 paths refreshed only when missing or >2h old => <= ~168 KV writes/day, well under free tier limits)
     const token = env?.TMDB_ACCESS_TOKEN?.trim();
     const apiKey = env?.VITE_TMDB_API_KEY?.trim();
     if (env?.TMDB_CACHE && (token || apiKey)) {
       const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
+      const warmRefreshIntervalMs = 2 * 60 * 60 * 1000;
       const warmPaths = [
         'trending/all/day?language=en-US',
         'trending/movie/day?language=en-US',
         'trending/tv/day?language=en-US',
-        'movie/popular?page=1&language=en-US',
-        'movie/top_rated?page=1&language=en-US',
-        'tv/top_rated?page=1&language=en-US',
-        'discover/tv?with_original_language=ko&sort_by=popularity.desc&page=1&language=en-US',
-        'discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc&page=1&language=en-US',
+        'movie/popular?language=en-US&page=1',
+        'tv/popular?language=en-US&page=1',
+        'movie/top_rated?language=en-US&page=1',
+        'tv/top_rated?language=en-US&page=1',
+        'movie/now_playing?language=en-US&page=1',
+        'movie/upcoming?language=en-US&page=1&region=US',
+        'genre/movie/list?language=en-US',
+        'genre/tv/list?language=en-US',
+        'discover/movie?include_adult=false&language=en-US&sort_by=popularity.desc&with_genres=28',
+        'discover/tv?include_adult=false&language=en-US&sort_by=popularity.desc&vote_count.gte=15&with_genres=18&with_original_language=ko',
+        'discover/tv?include_adult=false&language=en-US&sort_by=popularity.desc&vote_count.gte=30&with_genres=16&with_original_language=ja',
       ];
       tasks.push(
         ...warmPaths.map(async (tmdbPath) => {
           try {
             const cacheKey = `https://api.themoviedb.org/3/${tmdbPath}`;
             const kvKey = `tmdb:${cacheKey}`;
-            const existing = await env.TMDB_CACHE.get(kvKey).catch(() => null);
-            if (existing) return;
+            const existingRaw = await env.TMDB_CACHE.get(kvKey, 'json').catch(() => null);
+            const existing = unwrapTmdbKvEntry(existingRaw);
+            if (existing?.payload && Date.now() - existing.cachedAt < warmRefreshIntervalMs) {
+              return;
+            }
 
             const target = new URL(cacheKey);
             const headers = { Accept: 'application/json' };
@@ -390,24 +401,27 @@ export default {
             else target.searchParams.set('api_key', apiKey);
 
             const res = await fetch(target.toString(), { method: 'GET', headers });
-            if (!res.ok) return;
+            if (!res.ok) {
+              console.error(`TMDB warmup failed for ${tmdbPath}: HTTP ${res.status}`);
+              return;
+            }
             const jsonText = await res.text();
-            JSON.parse(jsonText);
-            await env.TMDB_CACHE.put(kvKey, jsonText, { expirationTtl: 3600 });
+            const parsed = JSON.parse(jsonText);
+            await env.TMDB_CACHE.put(kvKey, wrapTmdbKvEntry(parsed), { expirationTtl: 86400 });
             if (edgeCache) {
               await edgeCache.put(
                 new Request(cacheKey, { method: 'GET' }),
-                new Response(jsonText, {
+                new Response(JSON.stringify(parsed), {
                   status: 200,
                   headers: {
                     'Content-Type': 'application/json; charset=utf-8',
-                    'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600',
+                    'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600, stale-if-error=3600',
                   },
                 })
               );
             }
-          } catch {
-            // Best-effort TMDB warmup
+          } catch (err) {
+            console.error(`TMDB warmup error for ${tmdbPath}:`, err?.message || err);
           }
         })
       );

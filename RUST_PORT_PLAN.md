@@ -1,8 +1,43 @@
 # CINOVA — Rust Port Plan (`rust-anything` Step 2 Analysis)
 
 **Date:** 2026-12-20  
-**Status:** Analysis complete — **awaiting user approval before Step 3 (no source code changed, no dependencies added).**  
-**Scope Note:** Only this file (`RUST_PORT_PLAN.md`) was created. Existing source files, `package.json`, and `CHANGELOG.md` were left untouched per Step 2 ("change nothing").
+**Status:** Rank #1 (`scoreTitleSimilarity` + `normalizeSearchText` + `levenshteinDistance`) **ported, gated, benchmarked, and wired with lazy WASM + JS fallback on branch `feat/rust-port`** (local only — NOT deployed to Cloudflare per user instruction).  
+**Scope Note:** Earlier pending edits were committed locally on `master` (`e5fad29`), then `feat/rust-port` was branched for the port.
+
+---
+
+## Step 3 Results — Rank #1: `titleSimilarity` (N-API Gated + Browser WASM Shipped)
+
+### Gate Verification (`rust-anything gate rust/title-similarity-rs`)
+- **Comparison:** `exact`
+- **Behavior:** **772 / 772** recorded cases match (`normalizeSearchText`: 232, `levenshteinDistance`: 264, `scoreTitleSimilarity`: 276)
+- **Batch index (`ScoreTitleSimilarityIndex`):** **276 / 276** cases across 131 groups, **393 / 393** rank checks match
+- **Held-out:** **106 fresh + 150 perturbed** inputs match (seed `544795856`, `0.7s`)
+- **Coverage:** **80 / 80 lines (100%)**
+- **Checks:** `fmt`, `clippy` (0 warnings), `cargo test` (2 tests, 7 assertions), `size` (215 lines vs 62 JS), `unsafe` (5 generated glue sites with `// SAFETY:`, `#![forbid(unsafe_code)]` in `src/port.rs`), `lockfile`, `ported`, `build` — **all passed.**
+
+### Before / After Benchmarks
+
+#### A. `rust-anything bench` (Scalar N-API, Node `v22.23.4`, 8 cores)
+| Function | Cases | JS Orig (ns/call) | Rust Alone (ns/call) | Crossing (ns/call) | Rust Total (ns/call) | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `normalizeSearchText` | 232 | 975 | 95 | 670 | 764 | **1.3x faster** |
+| `levenshteinDistance` | 264 | 771 | 289 | 554 | 843 | 1.1x slower (crossing-bound) |
+| `scoreTitleSimilarity` | 276 | 5,377 | 967 | 595 | 1,562 | **3.4x faster** (5.6x alone) |
+
+Geometric mean: **1.6x faster** (`Ship it`).
+
+#### B. Batched JS vs Browser WASM vs Multi-Core N-API (Exact `===` Parity Verified)
+| Catalog Size (`n`) | Pure JS | WASM 1-shot | WASM Index | N-API Index (`rayon` `n>=256`) |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 0.204 ms | 0.052 ms (**3.94x**) | 0.044 ms (**4.68x**) | 0.035 ms (**5.76x**) |
+| 200 | 2.909 ms | 0.783 ms (**3.72x**) | 0.663 ms (**4.39x**) | 0.503 ms (**5.78x**) |
+| 2,000 | 30.962 ms | 8.448 ms (**3.67x**) | 7.536 ms (**4.11x**) | 1.528 ms (**20.26x**) |
+| 10,000 | 156.976 ms | 44.590 ms (**3.52x**) | 38.337 ms (**4.09x**) | 6.818 ms (**23.03x**) |
+
+- **WASM bundle size:** `src/wasm/title-similarity/title_similarity_bg.wasm` = **103,842 bytes (~101 KB)**, lazy-loaded via dynamic `import()` inside `src/utils/titleSimilarityBridge.js` only when `findClosestMatches` runs in a browser.
+- **Fallback safety:** Pure JS (`src/utils/titleSimilarity.js`) remains intact for Node tests, SSR, before WASM finishes loading, or on any boundary error (e.g. lone UTF-16 surrogates).
+- **Real-world note:** Search fallback remains dominated by TMDB network latency (~500–1,800 ms), so the user-visible gain is modest at `n≈20–200`, while future large local catalogs (2,000–10,000+ titles) benefit substantially (**3.5x–23x**).
 
 ---
 

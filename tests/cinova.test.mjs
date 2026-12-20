@@ -985,6 +985,52 @@ test('findClosestMatches ranks closest fuzzy matches when exact search has typos
   }
 });
 
+test('Rust/WASM title similarity matches pure-JS output exactly across batch, index, and Unicode inputs', async () => {
+  const { scoreTitleSimilarity: jsScore, normalizeSearchText, levenshteinDistance } = await import(
+    '../src/utils/titleSimilarity.js'
+  );
+  const { scoreTitlesBatch } = await import('../src/utils/titleSimilarityBridge.js');
+  const wasmMod = await import('../src/wasm/title-similarity/title_similarity.js');
+  const wasmBytes = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'wasm', 'title-similarity', 'title_similarity_bg.wasm')
+  );
+  wasmMod.initSync({ module: wasmBytes });
+
+  const titles = [
+    'Inception',
+    'The Dark Knight',
+    'Interstellar',
+    'Stranger Things',
+    'Avengers: Doomsday',
+    'Spider-Man: Brand New Day',
+    'İstanbul Kelvin Story',
+    '🎬 Action Movie 🔥',
+    '',
+  ];
+  let text = '';
+  const ends = new Uint32Array(titles.length);
+  for (let i = 0; i < titles.length; i++) {
+    text += titles[i];
+    ends[i] = text.length;
+  }
+
+  assert.equal(wasmMod.normalizeSearchText('Hello\u0085World\u00a0Test\ufeff'), normalizeSearchText('Hello\u0085World\u00a0Test\ufeff'));
+  assert.equal(wasmMod.levenshteinDistance('🎬', '🎞'), levenshteinDistance('🎬', '🎞'));
+
+  const wasmScores = wasmMod.scoreTitlesBatchJoined('incepion', text, ends);
+  const jsScores = scoreTitlesBatch('incepion', titles);
+  const idx = wasmMod.ScoreTitleSimilarityBatch.fromJoined(text, ends);
+  const idxScores = idx.run('incepion');
+  const idxRank = idx.rank('incepion', 0.5);
+  idx.free();
+
+  for (let i = 0; i < titles.length; i++) {
+    assert.equal(wasmScores[i], jsScore('incepion', titles[i]));
+    assert.equal(idxScores[i], jsScores[i]);
+  }
+  assert.equal(idxRank[0], 0);
+});
+
 test('Navbar includes K-Drama, Anime tabs and uses uploaded cinova-logo.png without overlapping controls', () => {
   const navbarPath = path.resolve(process.cwd(), 'src', 'components', 'Navbar.jsx');
   const appPath = path.resolve(process.cwd(), 'src', 'App.jsx');
@@ -2313,9 +2359,9 @@ test('TMDB image proxy, expanded KV/Edge caching, getImageUrl, and Worker schedu
       { waitUntil: (p) => cronWaited.push(p) }
     );
     await Promise.all(cronWaited);
-    assert.equal(warmCalls, 7); // 8 warm paths minus 1 already cached in mockKv
+    assert.equal(warmCalls, 13); // 14 warm paths minus 1 already cached in mockKv
 
-    // Second scheduled run writes 0 new KV entries while all 8 are cached
+    // Second scheduled run writes 0 new KV entries while all 14 are fresh
     const cronWaited2 = [];
     await workerModule.scheduled(
       {},
@@ -2323,9 +2369,134 @@ test('TMDB image proxy, expanded KV/Edge caching, getImageUrl, and Worker schedu
       { waitUntil: (p) => cronWaited2.push(p) }
     );
     await Promise.all(cronWaited2);
-    assert.equal(warmCalls, 7);
+    assert.equal(warmCalls, 13);
   } finally {
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('TMDB canonical param sorting, slimTmdbDetailPayload, KV SWR envelope, getTitleHeroMeta, and signal-safe dedup work', async () => {
+  const {
+    buildTmdbTarget,
+    createApiHandler,
+    getCacheTtlSeconds,
+    slimTmdbDetailPayload,
+    unwrapTmdbKvEntry,
+    wrapTmdbKvEntry,
+  } = await import('../shared/apiHandlers.mjs');
+  const { getTitleHeroMeta } = await import('../src/services/tmdbService.js');
+
+  // Canonical param sorting matches across callers
+  const t1 = buildTmdbTarget('movie/popular', new URLSearchParams('page=1&language=en-US'));
+  const t2 = buildTmdbTarget('movie/popular', new URLSearchParams('language=en-US&page=1'));
+  assert.equal(t1.toString(), t2.toString());
+  assert.equal(getCacheTtlSeconds('genre/movie/list'), 86400);
+
+  // Detail payload slimming trims credits, watch/providers, release_dates, similar, recommendations
+  const hugeDetail = {
+    id: 27205,
+    title: 'Inception',
+    credits: {
+      cast: Array.from({ length: 40 }, (_, i) => ({ id: i, name: `Actor ${i}` })),
+      crew: [
+        ...Array.from({ length: 8 }, (_, i) => ({ id: i, job: 'Director', department: 'Directing' })),
+        ...Array.from({ length: 8 }, (_, i) => ({ id: 100 + i, job: 'Writer', department: 'Writing' })),
+        { id: 999, job: 'Best Boy', department: 'Lighting' },
+      ],
+    },
+    'watch/providers': {
+      results: { US: { link: 'us' }, IN: { link: 'in' }, GB: { link: 'gb' }, JP: { link: 'jp' }, DE: { link: 'de' }, FR: { link: 'fr' } },
+    },
+    release_dates: {
+      results: [{ iso_3166_1: 'GB' }, { iso_3166_1: 'US' }, { iso_3166_1: 'FR' }],
+    },
+    similar: { results: Array.from({ length: 20 }, (_, i) => ({ id: i })) },
+    recommendations: { results: Array.from({ length: 20 }, (_, i) => ({ id: i })) },
+  };
+  const slim = slimTmdbDetailPayload('movie/27205', hugeDetail);
+  assert.equal(slim.credits.cast.length, 16);
+  assert.equal(slim.credits.crew.length, 10);
+  assert.deepEqual(Object.keys(slim['watch/providers'].results), ['US', 'IN', 'GB']);
+  assert.equal(slim.release_dates.results.length, 1);
+  assert.equal(slim.release_dates.results[0].iso_3166_1, 'US');
+  assert.equal(slim.similar.results.length, 12);
+  assert.equal(slim.recommendations.results.length, 12);
+
+  // KV SWR envelope wraps/unwraps and stays backwards-compatible with plain JSON
+  const wrapped = JSON.parse(wrapTmdbKvEntry({ ok: true }, 12345));
+  assert.deepEqual(unwrapTmdbKvEntry(wrapped), { payload: { ok: true }, cachedAt: 12345 });
+  assert.deepEqual(unwrapTmdbKvEntry({ legacy: 1 }), { payload: { legacy: 1 }, cachedAt: 0 });
+
+  // Stale KV entry returns immediately with KV-STALE and refreshes in background
+  const staleKvMap = new Map();
+  const staleKey = 'tmdb:https://api.themoviedb.org/3/movie/popular?language=en-US&page=1';
+  staleKvMap.set(staleKey, wrapTmdbKvEntry({ results: [{ id: 1 }] }, Date.now() - 3600_000));
+  const waited = [];
+  let upstreamHits = 0;
+  const handler = createApiHandler({
+    secrets: { TMDB_ACCESS_TOKEN: 'tok' },
+    kv: {
+      async get(k, type) {
+        const v = staleKvMap.get(k);
+        if (!v) return null;
+        return type === 'json' ? JSON.parse(v) : v;
+      },
+      async put(k, v) {
+        staleKvMap.set(k, v);
+      },
+    },
+    waitUntil: (p) => waited.push(p),
+    tmdbFetch: async () => {
+      upstreamHits += 1;
+      return { status: 200, text: JSON.stringify({ results: [{ id: 2 }] }), headers: {} };
+    },
+  });
+  const staleRes = await handler(
+    new Request('https://cinova.example/api/tmdb/movie/popular?page=1&language=en-US')
+  );
+  assert.equal(staleRes.status, 200);
+  assert.equal(staleRes.headers.get('X-Cache'), 'KV-STALE');
+  assert.equal((await staleRes.json()).results[0].id, 1);
+  while (waited.length > 0) {
+    await Promise.all(waited.splice(0));
+  }
+  assert.equal(upstreamHits, 1);
+  assert.equal(JSON.parse(staleKvMap.get(staleKey)).payload.results[0].id, 2);
+
+  // getTitleHeroMeta requests lightweight append_to_response and dedups concurrent signal callers
+  const prevFetch2 = globalThis.fetch;
+  let clientFetches = 0;
+  let requestedUrl = '';
+  globalThis.fetch = async (url) => {
+    clientFetches += 1;
+    requestedUrl = String(url);
+    await new Promise((r) => setTimeout(r, 25));
+    return new Response(
+      JSON.stringify({
+        id: 27205,
+        title: 'Inception',
+        runtime: 148,
+        genres: [{ id: 28, name: 'Action' }],
+        release_dates: { results: [{ iso_3166_1: 'US', release_dates: [{ certification: 'PG-13' }] }] },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+  try {
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const p1 = getTitleHeroMeta('movie', 27205, { signal: c1.signal });
+    const p2 = getTitleHeroMeta('movie', 27205, { signal: c2.signal });
+    c1.abort();
+    await assert.rejects(() => p1, { name: 'AbortError' });
+    const meta = await p2;
+    assert.equal(clientFetches, 1);
+    assert.match(requestedUrl, /append_to_response=release_dates/);
+    assert.doesNotMatch(requestedUrl, /credits/);
+    assert.equal(meta.certification, 'PG-13');
+    assert.equal(meta.runtime, 148);
+  } finally {
+    globalThis.fetch = prevFetch2;
   }
 });
 

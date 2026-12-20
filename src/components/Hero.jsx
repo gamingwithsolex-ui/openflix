@@ -3,7 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Info, Play, Plus, Star } from 'lucide
 import {
   formatRuntime,
   getImageUrl,
-  getTitleDetails,
+  getTitleHeroMeta,
   IMAGE_SIZES,
 } from '../services/tmdbService';
 import { getStreamingStatus } from '../services/streamingService';
@@ -129,7 +129,7 @@ export default function Hero({
     const controller = new AbortController();
     setEnriched(null);
     const timer = setTimeout(() => {
-      getTitleDetails(currentItem.mediaType, currentItem.id, { signal: controller.signal })
+      getTitleHeroMeta(currentItem.mediaType, currentItem.id, { signal: controller.signal })
         .then((details) => setEnriched(details))
         .catch(() => {});
     }, 220);

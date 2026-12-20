@@ -38,8 +38,13 @@ export function buildTmdbTarget(rawPath, searchParams) {
     return null;
   }
   const target = new URL(`${TMDB_BASE_URL}/${cleanPath}`);
+  const entries = [];
   for (const [k, v] of searchParams.entries()) {
     if (k.toLowerCase() === 'api_key') continue;
+    entries.push([k, v]);
+  }
+  entries.sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])));
+  for (const [k, v] of entries) {
     target.searchParams.append(k, v);
   }
   return target;
@@ -233,7 +238,7 @@ export function buildStreamProviderTarget(providerUrl, { mediaType, id, season, 
 }
 
 export function getCacheTtlSeconds(tmdbPath) {
-  if (tmdbPath.startsWith('genre/')) return 14400;
+  if (tmdbPath.startsWith('genre/')) return 86400;
   if (tmdbPath.startsWith('search/')) return 300;
   if (
     tmdbPath.startsWith('trending/') ||
@@ -244,6 +249,107 @@ export function getCacheTtlSeconds(tmdbPath) {
   }
   if (/^(movie|tv|person)\/\d+/.test(tmdbPath)) return 3600;
   return 600;
+}
+
+const TMDB_KV_STALE_TTL_SECONDS = 86400;
+const TMDB_DETAIL_PROVIDER_REGIONS = ['US', 'IN', 'GB', 'CA', 'AU'];
+
+export function wrapTmdbKvEntry(payload, cachedAt = Date.now()) {
+  return JSON.stringify({
+    __cinovaCache: 1,
+    cachedAt,
+    payload,
+  });
+}
+
+export function unwrapTmdbKvEntry(rawValue) {
+  if (rawValue == null) return null;
+  if (
+    typeof rawValue === 'object' &&
+    rawValue.__cinovaCache === 1 &&
+    Object.prototype.hasOwnProperty.call(rawValue, 'payload')
+  ) {
+    return {
+      payload: rawValue.payload,
+      cachedAt: typeof rawValue.cachedAt === 'number' ? rawValue.cachedAt : 0,
+    };
+  }
+  return { payload: rawValue, cachedAt: 0 };
+}
+
+/**
+ * Trims bloated append_to_response detail payloads (credits/watch/providers/release_dates)
+ * down to the subset actually rendered by CINOVA, shrinking responses by ~80-85%.
+ */
+export function slimTmdbDetailPayload(tmdbPath, payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  if (!/^(movie|tv)\/\d+$/.test(String(tmdbPath || ''))) return payload;
+
+  let changed = false;
+  const out = { ...payload };
+
+  if (out.credits && typeof out.credits === 'object') {
+    const rawCast = Array.isArray(out.credits.cast) ? out.credits.cast : [];
+    const rawCrew = Array.isArray(out.credits.crew) ? out.credits.crew : [];
+    if (rawCast.length > 16 || rawCrew.length > 10) {
+      const directors = rawCrew.filter((c) => c?.job === 'Director').slice(0, 6);
+      const writers = rawCrew
+        .filter((c) => c?.department === 'Writing' && c?.job !== 'Director')
+        .slice(0, 4);
+      out.credits = {
+        ...out.credits,
+        cast: rawCast.slice(0, 16),
+        crew: [...directors, ...writers],
+      };
+      changed = true;
+    }
+  }
+
+  if (out['watch/providers']?.results && typeof out['watch/providers'].results === 'object') {
+    const allRegions = out['watch/providers'].results;
+    const keys = Object.keys(allRegions);
+    if (keys.length > TMDB_DETAIL_PROVIDER_REGIONS.length) {
+      const kept = {};
+      for (const code of TMDB_DETAIL_PROVIDER_REGIONS) {
+        if (allRegions[code]) kept[code] = allRegions[code];
+      }
+      if (Object.keys(kept).length === 0 && keys[0]) {
+        kept[keys[0]] = allRegions[keys[0]];
+      }
+      out['watch/providers'] = { ...out['watch/providers'], results: kept };
+      changed = true;
+    }
+  }
+
+  if (Array.isArray(out.release_dates?.results) && out.release_dates.results.length > 2) {
+    const us = out.release_dates.results.find((r) => r?.iso_3166_1 === 'US');
+    out.release_dates = {
+      ...out.release_dates,
+      results: us ? [us] : out.release_dates.results.slice(0, 1),
+    };
+    changed = true;
+  }
+
+  if (Array.isArray(out.content_ratings?.results) && out.content_ratings.results.length > 2) {
+    const us = out.content_ratings.results.find((r) => r?.iso_3166_1 === 'US');
+    out.content_ratings = {
+      ...out.content_ratings,
+      results: us ? [us] : out.content_ratings.results.slice(0, 1),
+    };
+    changed = true;
+  }
+
+  if (Array.isArray(out.similar?.results) && out.similar.results.length > 12) {
+    out.similar = { ...out.similar, results: out.similar.results.slice(0, 12) };
+    changed = true;
+  }
+
+  if (Array.isArray(out.recommendations?.results) && out.recommendations.results.length > 12) {
+    out.recommendations = { ...out.recommendations, results: out.recommendations.results.slice(0, 12) };
+    changed = true;
+  }
+
+  return changed ? out : payload;
 }
 
 const TMDB_IMAGE_PROXY_RE =
@@ -1236,108 +1342,140 @@ export function createApiHandler({
       }
     }
 
-    // 2. Check optional KV cache for high-reuse metadata
-    if (kv && shouldPersistInKv(subPath, url.searchParams)) {
-      const kvVal = await kv.get(`tmdb:${cacheKey}`, 'json').catch(() => null);
-      if (kvVal) {
+    // 2. Check optional KV cache for high-reuse metadata (supports stale-while-revalidate)
+    const cacheControl = `public, max-age=${ttlSec}, stale-while-revalidate=3600, stale-if-error=3600`;
+    const persistKv = Boolean(kv && shouldPersistInKv(subPath, url.searchParams));
+    const fetchAndStoreUpstream = () => {
+      if (inFlightTmdbRequests.has(cacheKey)) {
+        return inFlightTmdbRequests.get(cacheKey);
+      }
+
+      const headers = { Accept: 'application/json' };
+      const fetchTarget = new URL(cacheKey);
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
+      } else {
+        fetchTarget.searchParams.set('api_key', fallbackApiKey);
+      }
+
+      const run = (async () => {
+        let upstream = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            upstream = await tmdbFetch(fetchTarget, headers);
+            if (upstream.status !== 429 && upstream.status < 500) {
+              break;
+            }
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 250));
+            }
+          } catch (err) {
+            lastErr = err;
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 200));
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!upstream && lastErr) throw lastErr;
+
+        if (upstream.status === 429) {
+          const retryAfterHeader =
+            typeof upstream.headers?.get === 'function'
+              ? upstream.headers.get('retry-after')
+              : upstream.headers?.['retry-after'];
+          return {
+            status: 429,
+            payload: { error: 'TMDB rate limit reached. Please try again shortly.' },
+            extraHeaders: { 'Retry-After': String(retryAfterHeader || '5') },
+          };
+        }
+
+        let parsed;
+        try {
+          parsed = JSON.parse(upstream.text);
+        } catch {
+          return {
+            status: 502,
+            payload: { error: 'Invalid JSON response from TMDB.' },
+            extraHeaders: {},
+          };
+        }
+
+        if (upstream.status < 200 || upstream.status >= 300) {
+          return {
+            status: upstream.status,
+            payload: { error: parsed?.status_message || `TMDB request failed (${upstream.status})` },
+            extraHeaders: {},
+          };
+        }
+
+        const slimmed = slimTmdbDetailPayload(subPath, parsed);
+        if (memoryCache) {
+          memoryCache.set(cacheKey, slimmed, ttlSec * 1000);
+        }
+        if (persistKv) {
+          bg(
+            kv.put(`tmdb:${cacheKey}`, wrapTmdbKvEntry(slimmed), {
+              expirationTtl: Math.max(ttlSec, TMDB_KV_STALE_TTL_SECONDS),
+            })
+          );
+        }
+
+        return {
+          status: 200,
+          payload: slimmed,
+          extraHeaders: { 'X-Cache': 'MISS', 'Cache-Control': cacheControl },
+        };
+      })().finally(() => {
+        inFlightTmdbRequests.delete(cacheKey);
+      });
+
+      inFlightTmdbRequests.set(cacheKey, run);
+      return run;
+    };
+
+    if (persistKv) {
+      const kvRaw = await kv.get(`tmdb:${cacheKey}`, 'json').catch(() => null);
+      const kvEntry = unwrapTmdbKvEntry(kvRaw);
+      if (kvEntry?.payload) {
+        const ageMs = kvEntry.cachedAt > 0 ? Date.now() - kvEntry.cachedAt : Infinity;
+        const isStale = ageMs > ttlSec * 1000;
         const res = jsonResponse(
-          kvVal,
+          kvEntry.payload,
           200,
-          { 'X-Cache': 'KV-HIT', 'Cache-Control': `public, max-age=${ttlSec}, stale-while-revalidate=3600` },
+          { 'X-Cache': isStale ? 'KV-STALE' : 'KV-HIT', 'Cache-Control': cacheControl },
           corsHeaders
         );
         if (edgeCache && edgeCacheReq) bg(edgeCache.put(edgeCacheReq, res.clone()));
+        if (isStale) {
+          bg(
+            fetchAndStoreUpstream()
+              .then((refreshed) => {
+                if (refreshed.status === 200 && edgeCache && edgeCacheReq) {
+                  return edgeCache.put(
+                    edgeCacheReq,
+                    jsonResponse(
+                      refreshed.payload,
+                      200,
+                      { 'X-Cache': 'EDGE-HIT', 'Cache-Control': cacheControl },
+                      corsHeaders
+                    )
+                  );
+                }
+                return null;
+              })
+              .catch(() => {})
+          );
+        }
         return res;
       }
     }
 
-    const headers = { Accept: 'application/json' };
-    if (accessToken) {
-      headers.Authorization = `Bearer ${accessToken}`;
-    } else {
-      target.searchParams.set('api_key', fallbackApiKey);
-    }
-
-    if (inFlightTmdbRequests.has(cacheKey)) {
-      const shared = await inFlightTmdbRequests.get(cacheKey);
-      return jsonResponse(shared.payload, shared.status, shared.extraHeaders, corsHeaders);
-    }
-
-    const run = (async () => {
-      let upstream = null;
-      let lastErr = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          upstream = await tmdbFetch(target, headers);
-          if (upstream.status !== 429 && upstream.status < 500) {
-            break;
-          }
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 250));
-          }
-        } catch (err) {
-          lastErr = err;
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 200));
-            continue;
-          }
-          throw err;
-        }
-      }
-      if (!upstream && lastErr) throw lastErr;
-
-      if (upstream.status === 429) {
-        const retryAfterHeader =
-          typeof upstream.headers?.get === 'function'
-            ? upstream.headers.get('retry-after')
-            : upstream.headers?.['retry-after'];
-        return {
-          status: 429,
-          payload: { error: 'TMDB rate limit reached. Please try again shortly.' },
-          extraHeaders: { 'Retry-After': String(retryAfterHeader || '5') },
-        };
-      }
-
-      let parsed;
-      try {
-        parsed = JSON.parse(upstream.text);
-      } catch {
-        return {
-          status: 502,
-          payload: { error: 'Invalid JSON response from TMDB.' },
-          extraHeaders: {},
-        };
-      }
-
-      if (upstream.status < 200 || upstream.status >= 300) {
-        return {
-          status: upstream.status,
-          payload: { error: parsed?.status_message || `TMDB request failed (${upstream.status})` },
-          extraHeaders: {},
-        };
-      }
-
-      const cacheControl = `public, max-age=${ttlSec}, stale-while-revalidate=3600, stale-if-error=3600`;
-      if (memoryCache) {
-        memoryCache.set(cacheKey, parsed, ttlSec * 1000);
-      }
-      if (kv && shouldPersistInKv(subPath, url.searchParams)) {
-        bg(kv.put(`tmdb:${cacheKey}`, JSON.stringify(parsed), { expirationTtl: Math.max(ttlSec, 3600) }));
-      }
-
-      return {
-        status: 200,
-        payload: parsed,
-        extraHeaders: { 'X-Cache': 'MISS', 'Cache-Control': cacheControl },
-      };
-    })().finally(() => {
-      inFlightTmdbRequests.delete(cacheKey);
-    });
-
-    inFlightTmdbRequests.set(cacheKey, run);
-
     try {
-      const result = await run;
+      const result = await fetchAndStoreUpstream();
       const response = jsonResponse(result.payload, result.status, result.extraHeaders, corsHeaders);
       if (result.status === 200 && edgeCache && edgeCacheReq) {
         bg(edgeCache.put(edgeCacheReq, response.clone()));

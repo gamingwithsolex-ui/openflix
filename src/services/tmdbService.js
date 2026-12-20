@@ -1,3 +1,10 @@
+import {
+  initTitleSimilarityWasm,
+  normalizeSearchText,
+  scoreTitlesBatch,
+  scoreTitleSimilarity,
+} from '../utils/titleSimilarityBridge.js';
+
 const TMDB_IMAGE_BASE = '/api/tmdb-image';
 const DEFAULT_TIMEOUT_MS = 25000;
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
@@ -5,6 +12,94 @@ const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 const clientCache = new Map();
 const inFlightRequests = new Map();
 const MAX_CLIENT_CACHE = 200;
+const LS_CACHE_PREFIX = 'cinova_tmdb_v1:';
+const LS_MAX_ENTRIES = 30;
+const LS_STALE_MAX_MS = 24 * 60 * 60 * 1000;
+
+function isPersistableEndpoint(cleanEndpoint) {
+  return (
+    cleanEndpoint.startsWith('genre/') ||
+    cleanEndpoint.startsWith('trending/') ||
+    cleanEndpoint === 'movie/popular' ||
+    cleanEndpoint === 'tv/popular' ||
+    cleanEndpoint === 'movie/top_rated' ||
+    cleanEndpoint === 'tv/top_rated' ||
+    cleanEndpoint === 'movie/now_playing' ||
+    cleanEndpoint === 'movie/upcoming' ||
+    cleanEndpoint.startsWith('discover/')
+  );
+}
+
+function getLocalStorageSafe() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function readLocalCache(key) {
+  const ls = getLocalStorageSafe();
+  if (!ls) return null;
+  try {
+    const raw = ls.getItem(LS_CACHE_PREFIX + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !('value' in parsed)) return null;
+    const now = Date.now();
+    if (now - (parsed.savedAt || 0) > LS_STALE_MAX_MS) {
+      ls.removeItem(LS_CACHE_PREFIX + key);
+      return null;
+    }
+    return {
+      value: parsed.value,
+      isFresh: typeof parsed.expiresAt === 'number' && now <= parsed.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalCache(key, value, ttlMs) {
+  const ls = getLocalStorageSafe();
+  if (!ls) return;
+  try {
+    const entry = JSON.stringify({ value, savedAt: Date.now(), expiresAt: Date.now() + ttlMs });
+    if (entry.length > 150_000) return;
+    const existingKeys = [];
+    for (let i = 0; i < ls.length; i++) {
+      const k = ls.key(i);
+      if (k && k.startsWith(LS_CACHE_PREFIX)) existingKeys.push(k);
+    }
+    if (existingKeys.length >= LS_MAX_ENTRIES && !existingKeys.includes(LS_CACHE_PREFIX + key)) {
+      ls.removeItem(existingKeys[0]);
+    }
+    ls.setItem(LS_CACHE_PREFIX + key, entry);
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+function raceWithAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
 
 export const IMAGE_SIZES = {
   posterSm: 'w342',
@@ -85,69 +180,76 @@ async function fetchTmdb(endpoint, params = {}, { signal, ttlMs = 5 * 60 * 1000 
   if (!query.has('language')) {
     query.set('language', 'en-US');
   }
+  query.sort();
 
   const url = `/api/tmdb/${cleanEndpoint}?${query.toString()}`;
   const cached = getClientCache(url);
   if (cached) return cached;
 
-  if (!signal && inFlightRequests.has(url)) {
-    return inFlightRequests.get(url);
-  }
+  const persistable = isPersistableEndpoint(cleanEndpoint);
 
-  const run = async () => {
-    const timeoutController = new AbortController();
-    const timeoutId = setTimeout(() => timeoutController.abort(), DEFAULT_TIMEOUT_MS);
-
-    const onExternalAbort = () => timeoutController.abort();
-    if (signal) {
-      if (signal.aborted) {
-        clearTimeout(timeoutId);
-        throw new DOMException('Aborted', 'AbortError');
-      }
-      signal.addEventListener('abort', onExternalAbort, { once: true });
+  const startRequest = () => {
+    if (inFlightRequests.has(url)) {
+      return inFlightRequests.get(url);
     }
 
-    try {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await fetch(url, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: timeoutController.signal,
-        });
+    const run = async () => {
+      const timeoutController = new AbortController();
+      const timeoutId = setTimeout(() => timeoutController.abort(), DEFAULT_TIMEOUT_MS);
 
-        const data = await response.json().catch(() => null);
-        if (response.ok) {
-          setClientCache(url, data, ttlMs);
-          return data;
-        }
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const response = await fetch(url, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            signal: timeoutController.signal,
+          });
 
-        if (attempt === 0 && RETRYABLE_STATUSES.has(response.status)) {
-          const retryAfterSec = Number(response.headers?.get?.('retry-after') || 0);
-          const delayMs = retryAfterSec > 0 ? Math.min(retryAfterSec * 1000, 2000) : 350;
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-          if (signal?.aborted || timeoutController.signal.aborted) {
-            throw new DOMException('Aborted', 'AbortError');
+          const data = await response.json().catch(() => null);
+          if (response.ok) {
+            setClientCache(url, data, ttlMs);
+            if (persistable) writeLocalCache(url, data, ttlMs);
+            return data;
           }
-          continue;
-        }
 
-        const message = data?.error || `Request failed (${response.status})`;
-        const error = new Error(message);
-        error.status = response.status;
-        throw error;
+          if (attempt === 0 && RETRYABLE_STATUSES.has(response.status)) {
+            const retryAfterSec = Number(response.headers?.get?.('retry-after') || 0);
+            const delayMs = retryAfterSec > 0 ? Math.min(retryAfterSec * 1000, 2000) : 350;
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
+            if (timeoutController.signal.aborted) {
+              throw new DOMException('Aborted', 'AbortError');
+            }
+            continue;
+          }
+
+          const message = data?.error || `Request failed (${response.status})`;
+          const error = new Error(message);
+          error.status = response.status;
+          throw error;
+        }
+      } finally {
+        clearTimeout(timeoutId);
+        inFlightRequests.delete(url);
       }
-    } finally {
-      clearTimeout(timeoutId);
-      if (signal) signal.removeEventListener('abort', onExternalAbort);
-      inFlightRequests.delete(url);
-    }
+    };
+
+    const sharedPromise = run();
+    inFlightRequests.set(url, sharedPromise);
+    return sharedPromise;
   };
 
-  const promise = run();
-  if (!signal) {
-    inFlightRequests.set(url, promise);
+  if (persistable) {
+    const lsHit = readLocalCache(url);
+    if (lsHit) {
+      setClientCache(url, lsHit.value, lsHit.isFresh ? ttlMs : 30 * 1000);
+      if (!lsHit.isFresh) {
+        startRequest().catch(() => {});
+      }
+      return lsHit.value;
+    }
   }
-  return promise;
+
+  return raceWithAbort(startRequest(), signal);
 }
 
 function normalizeList(data, fallbackType = null) {
@@ -396,15 +498,22 @@ export async function searchTvOnly(query, page = 1, options = {}) {
 export function matchGenresFromQuery(query, genreCollections = { movie: [], tv: [] }) {
   const q = normalizeSearchText(query);
   if (!q || q.length < 2) return [];
+  const entries = [];
+  for (const g of genreCollections.movie || []) {
+    if (g?.id && g?.name) entries.push({ g, mediaType: 'movie' });
+  }
+  for (const g of genreCollections.tv || []) {
+    if (g?.id && g?.name) entries.push({ g, mediaType: 'tv' });
+  }
+  if (entries.length === 0) return [];
+  const sims = scoreTitlesBatch(q, entries.map((e) => e.g.name));
   const byId = new Map();
-  const add = (g, mediaType) => {
-    if (!g?.id || !g?.name) return;
+  for (let i = 0; i < entries.length; i++) {
+    const { g, mediaType } = entries[i];
     const normName = normalizeSearchText(g.name);
     const isSubstring = normName.includes(q) || q.includes(normName);
-    const sim = scoreTitleSimilarity(q, g.name);
-    if (!isSubstring && sim < 0.78) {
-      return;
-    }
+    const sim = sims[i];
+    if (!isSubstring && sim < 0.78) continue;
     const score = normName === q ? 2 : isSubstring ? 1.5 + q.length / normName.length : sim;
     const existing = byId.get(g.id);
     if (existing) {
@@ -413,9 +522,7 @@ export function matchGenresFromQuery(query, genreCollections = { movie: [], tv: 
     } else {
       byId.set(g.id, { id: g.id, name: g.name, mediaTypes: [mediaType], _score: score });
     }
-  };
-  for (const g of genreCollections.movie || []) add(g, 'movie');
-  for (const g of genreCollections.tv || []) add(g, 'tv');
+  }
   return Array.from(byId.values())
     .sort((a, b) => b._score - a._score)
     .map(({ _score, ...rest }) => rest);
@@ -525,76 +632,7 @@ export async function getPersonDetails(personId, options = {}) {
   };
 }
 
-function normalizeSearchText(value) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function levenshteinDistance(a, b) {
-  if (a === b) return 0;
-  if (!a.length) return b.length;
-  if (!b.length) return a.length;
-
-  const prev = new Array(b.length + 1);
-  const curr = new Array(b.length + 1);
-  for (let j = 0; j <= b.length; j++) prev[j] = j;
-
-  for (let i = 1; i <= a.length; i++) {
-    curr[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-    }
-    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
-  }
-  return prev[b.length];
-}
-
-export function scoreTitleSimilarity(query, title) {
-  const q = normalizeSearchText(query);
-  const t = normalizeSearchText(title);
-  if (!q || !t) return 0;
-  if (q === t) return 1;
-  if (t.includes(q)) {
-    return 0.86 + Math.min(0.12, (q.length / t.length) * 0.12);
-  }
-
-  const fullSim = 1 - levenshteinDistance(q, t) / Math.max(q.length, t.length);
-  const qTokens = q.split(' ').filter(Boolean);
-  const tTokens = t.split(' ').filter(Boolean);
-
-  let bestWindowSim = 0;
-  const multiWordFactor = qTokens.length === 1 && tTokens.length > 1 ? 0.85 : 1;
-  for (let i = 0; i < tTokens.length; i++) {
-    const single = tTokens[i];
-    const singleSim = (1 - levenshteinDistance(q, single) / Math.max(q.length, single.length)) * multiWordFactor;
-    if (singleSim > bestWindowSim) bestWindowSim = singleSim;
-
-    if (i + 1 < tTokens.length) {
-      const pair = `${single} ${tTokens[i + 1]}`;
-      const pairSim = 1 - levenshteinDistance(q, pair) / Math.max(q.length, pair.length);
-      if (pairSim > bestWindowSim) bestWindowSim = pairSim;
-    }
-  }
-
-  let tokenSum = 0;
-  for (const qt of qTokens) {
-    let bestToken = 0;
-    for (const tt of tTokens) {
-      const sim = tt.startsWith(qt)
-        ? 0.9
-        : 1 - levenshteinDistance(qt, tt) / Math.max(qt.length, tt.length);
-      if (sim > bestToken) bestToken = sim;
-    }
-    tokenSum += bestToken;
-  }
-  const tokenAvgSim = qTokens.length > 0 ? (tokenSum / qTokens.length) * 0.95 : 0;
-
-  return Math.max(fullSim, bestWindowSim, tokenAvgSim);
-}
+export { scoreTitleSimilarity };
 
 function buildFallbackSearchQueries(query) {
   const normalized = normalizeSearchText(query);
@@ -628,6 +666,8 @@ export async function findClosestMatches(query, { localPool = [], signal } = {})
   const trimmed = (query || '').trim();
   if (!trimmed) return { matches: [], suggestedTitle: '' };
 
+  // Warm WASM module in parallel with remote fallback fetches (no extra latency on browser search)
+  initTitleSimilarityWasm();
   const fallbackQueries = buildFallbackSearchQueries(trimmed);
   const remoteResponses = await Promise.allSettled(
     fallbackQueries.map((fq) => searchMulti(fq, 1, { signal }))
@@ -656,9 +696,13 @@ export async function findClosestMatches(query, { localPool = [], signal } = {})
   }
   for (const item of localPool) addCandidate(item);
 
+  const scores = scoreTitlesBatch(
+    trimmed,
+    candidates.map((item) => item.title)
+  );
   const scored = candidates
-    .map((item) => {
-      const similarity = scoreTitleSimilarity(trimmed, item.title);
+    .map((item, idx) => {
+      const similarity = scores[idx];
       const popularityBoost = Math.min(Math.log10((item.popularity || 0) + 1) * 0.04, 0.12);
       return { item, similarity, totalScore: similarity + popularityBoost };
     })
@@ -669,6 +713,26 @@ export async function findClosestMatches(query, { localPool = [], signal } = {})
   return {
     matches,
     suggestedTitle: matches[0]?.title || '',
+  };
+}
+
+export async function getTitleHeroMeta(mediaType, id, options = {}) {
+  const type = mediaType === 'tv' ? 'tv' : 'movie';
+  const append = type === 'tv' ? 'content_ratings' : 'release_dates';
+
+  const data = await fetchTmdb(
+    `${type}/${id}`,
+    { append_to_response: append },
+    { ...options, ttlMs: 10 * 60 * 1000 }
+  );
+
+  const normalized = normalizeMediaItem(data, type);
+  return {
+    ...normalized,
+    runtime: data?.runtime || (Array.isArray(data?.episode_run_time) ? data.episode_run_time[0] : null) || null,
+    genres: Array.isArray(data?.genres) ? data.genres : [],
+    numberOfSeasons: data?.number_of_seasons || null,
+    certification: extractCertification(data, type),
   };
 }
 
