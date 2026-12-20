@@ -1,0 +1,74 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "relay/netmirrorUrlCore.mjs",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "netmirror-url-rs",
+  "exports": [
+    {
+      "name": "resolveNetMirrorTargetUrlString",
+      "file": "relay/netmirrorUrlCore.mjs",
+      "line": 15,
+      "params": [
+        {
+          "name": "requestUrl",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "mountPrefix",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "upstreamOrigin",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "string | null",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "rewriteNetMirrorUrlValue",
+      "file": "relay/netmirrorUrlCore.mjs",
+      "line": 61,
+      "params": [
+        {
+          "name": "rawValue",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "mountPrefix",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        },
+        {
+          "name": "upstreamOrigin",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "allocator": "rusty_alloc",
+  "end_state": "bindings"
+}
