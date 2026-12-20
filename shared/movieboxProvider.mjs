@@ -441,6 +441,77 @@ function parseSeasonRange(rawTitle) {
 
 const DUB_TAG_RE = /\[(hindi|tamil|telugu|dubbed|malayalam|kannada|bengali|marathi|punjabi|urdu|indonesian|tagalog|filipino|vietnamese|thai|arabic|spanish|latino|french|portuguese|german|russian|turkish)\]/i;
 
+const MOVIEBOX_DUB_LANG_NAMES = {
+  en: 'English',
+  hi: 'Hindi',
+  ta: 'Tamil',
+  te: 'Telugu',
+  ml: 'Malayalam',
+  kn: 'Kannada',
+  bn: 'Bengali',
+  mr: 'Marathi',
+  pa: 'Punjabi',
+  ur: 'Urdu',
+  fr: 'French',
+  es: 'Spanish',
+  esla: 'Spanish (LatAm)',
+  pt: 'Portuguese',
+  ptbr: 'Portuguese (Brazil)',
+  ru: 'Russian',
+  ar: 'Arabic',
+  de: 'German',
+  it: 'Italian',
+  ja: 'Japanese',
+  ko: 'Korean',
+  zh: 'Chinese',
+  tr: 'Turkish',
+  id: 'Indonesian',
+  tl: 'Filipino',
+  fil: 'Filipino',
+  vi: 'Vietnamese',
+  th: 'Thai',
+};
+
+const MOVIEBOX_SUBJECT_ID_RE = /^\d{1,32}$/;
+const MOVIEBOX_DETAIL_PATH_RE = /^[a-zA-Z0-9._-]{1,160}$/;
+
+export function normalizeMovieBoxDubs(rawDubs = []) {
+  if (!Array.isArray(rawDubs) || rawDubs.length === 0) return [];
+  const seen = new Set();
+  const list = [];
+  for (const d of rawDubs) {
+    const subjectId = String(d?.subjectId || '').trim();
+    const detailPath = String(d?.detailPath || '').trim();
+    if (!MOVIEBOX_SUBJECT_ID_RE.test(subjectId) || !MOVIEBOX_DETAIL_PATH_RE.test(detailPath)) {
+      continue;
+    }
+    const isOriginal = Boolean(d?.original);
+    // Skip hardcoded-subtitle entries (type: 1); keep audio dubs & original audio (type: 0).
+    if (!isOriginal && Number(d?.type ?? 0) !== 0) continue;
+    if (seen.has(subjectId)) continue;
+    seen.add(subjectId);
+
+    const lanCode = String(d?.lanCode || '').trim().toLowerCase();
+    const rawName = String(d?.lanName || '').trim();
+    let label = MOVIEBOX_DUB_LANG_NAMES[lanCode] || rawName.replace(/\s+dub$/i, '').trim() || lanCode.toUpperCase() || 'Audio';
+    if (isOriginal) {
+      label = MOVIEBOX_DUB_LANG_NAMES[lanCode] ? `Original (${MOVIEBOX_DUB_LANG_NAMES[lanCode]})` : 'Original Audio';
+    }
+    list.push({
+      subjectId,
+      detailPath,
+      lanCode,
+      label,
+      original: isOriginal,
+    });
+  }
+  list.sort((a, b) => {
+    if (a.original !== b.original) return a.original ? -1 : 1;
+    return a.label.localeCompare(b.label);
+  });
+  return list;
+}
+
 export function rankMovieBoxSubjects(items, { titles = [], year = '', mediaType = 'movie', season = 0, maxResults = 3 } = {}) {
   if (!Array.isArray(items) || items.length === 0) return [];
   const expectedType = mediaType === 'tv' ? 2 : 1;
@@ -703,6 +774,8 @@ async function resolveFromExternalMovieBoxApi({
   mediaType,
   season,
   episode,
+  subjectId = '',
+  detailPath = '',
   fetchImpl = fetch,
 }) {
   const cleanBase = apiBaseUrl.replace(/\/+$/, '');
@@ -721,6 +794,12 @@ async function resolveFromExternalMovieBoxApi({
     });
     if (titles.length > 1) {
       resolveParams.set('altTitles', titles.slice(1).join('|'));
+    }
+    if (MOVIEBOX_SUBJECT_ID_RE.test(String(subjectId || ''))) {
+      resolveParams.set('subjectId', String(subjectId));
+    }
+    if (MOVIEBOX_DETAIL_PATH_RE.test(String(detailPath || ''))) {
+      resolveParams.set('detailPath', String(detailPath));
     }
     const rRes = await fetchImpl(`${cleanBase}/resolve?${resolveParams.toString()}`, {
       headers: reqHeaders,
@@ -754,7 +833,16 @@ async function resolveFromExternalMovieBoxApi({
           proxyUrls: true,
           referer: fallbackReferer,
         });
-        return { sources, subtitles, subjectId: String(rJson?.subjectId || '') };
+        const dubs = normalizeMovieBoxDubs(rJson?.dubs || []);
+        return {
+          sources,
+          subtitles,
+          subjectId: String(rJson?.subjectId || ''),
+          ...(typeof rJson?.detailPath === 'string' && MOVIEBOX_DETAIL_PATH_RE.test(rJson.detailPath)
+            ? { detailPath: rJson.detailPath }
+            : {}),
+          dubs,
+        };
       }
     }
 
@@ -1099,38 +1187,37 @@ async function resolveMovieBoxH5({
   mediaType = 'movie',
   season = 1,
   episode = 1,
+  subjectId: explicitSubjectId = '',
+  detailPath: explicitDetailPath = '',
   memoryCache = null,
   kvCache = null,
   fetchImpl = fetch,
   proxyUrls = true,
 }) {
-  if (!Array.isArray(titles) || titles.length === 0) {
-    return { sources: [], subtitles: [] };
+  const hasExplicitTarget =
+    MOVIEBOX_SUBJECT_ID_RE.test(String(explicitSubjectId || '')) &&
+    MOVIEBOX_DETAIL_PATH_RE.test(String(explicitDetailPath || ''));
+
+  if (!hasExplicitTarget && (!Array.isArray(titles) || titles.length === 0)) {
+    return { sources: [], subtitles: [], dubs: [] };
   }
 
   let session = await getH5Session({ memoryCache, kvCache, fetchImpl });
   if (!session?.token) {
-    return { sources: [], subtitles: [] };
+    return { sources: [], subtitles: [], dubs: [] };
   }
 
   const expectedType = mediaType === 'tv' ? 2 : 1;
-  const searchKeywords = buildH5SearchKeywords(titles);
   let candidates = [];
   let searchedH5 = false;
-  for (const kw of searchKeywords) {
-    for (const st of [expectedType, 0]) {
-      let searchRes = await h5Request({
-        endpoint: '/subject/search',
-        method: 'POST',
-        bodyObj: { keyword: kw, page: 1, perPage: 50, subjectType: st },
-        token: session.token,
-        fetchImpl,
-        timeoutMs: 8000,
-      });
-      if (isH5AuthError(searchRes)) {
-        session = await getH5Session({ memoryCache, kvCache, fetchImpl, forceRefresh: true });
-        if (!session?.token) return { sources: [], subtitles: [] };
-        searchRes = await h5Request({
+
+  if (hasExplicitTarget) {
+    candidates = [{ subjectId: String(explicitSubjectId), detailPath: String(explicitDetailPath) }];
+  } else {
+    const searchKeywords = buildH5SearchKeywords(titles);
+    for (const kw of searchKeywords) {
+      for (const st of [expectedType, 0]) {
+        let searchRes = await h5Request({
           endpoint: '/subject/search',
           method: 'POST',
           bodyObj: { keyword: kw, page: 1, perPage: 50, subjectType: st },
@@ -1138,18 +1225,30 @@ async function resolveMovieBoxH5({
           fetchImpl,
           timeoutMs: 8000,
         });
+        if (isH5AuthError(searchRes)) {
+          session = await getH5Session({ memoryCache, kvCache, fetchImpl, forceRefresh: true });
+          if (!session?.token) return { sources: [], subtitles: [], dubs: [] };
+          searchRes = await h5Request({
+            endpoint: '/subject/search',
+            method: 'POST',
+            bodyObj: { keyword: kw, page: 1, perPage: 50, subjectType: st },
+            token: session.token,
+            fetchImpl,
+            timeoutMs: 8000,
+          });
+        }
+        if (searchRes.status !== 200) break;
+        searchedH5 = true;
+        const items = searchRes.json?.data?.items || [];
+        candidates = rankMovieBoxSubjects(items, { titles, year, mediaType, season, maxResults: 4 });
+        if (candidates.length > 0 || items.length > 0) break;
       }
-      if (searchRes.status !== 200) break;
-      searchedH5 = true;
-      const items = searchRes.json?.data?.items || [];
-      candidates = rankMovieBoxSubjects(items, { titles, year, mediaType, season, maxResults: 4 });
-      if (candidates.length > 0 || items.length > 0) break;
+      if (candidates.length > 0) break;
     }
-    if (candidates.length > 0) break;
   }
 
   if (candidates.length === 0) {
-    return { sources: [], subtitles: [], gateway: 'h5-api.aoneroom.com', searchedH5 };
+    return { sources: [], subtitles: [], dubs: [], gateway: 'h5-api.aoneroom.com', searchedH5 };
   }
 
   const playSe = mediaType === 'tv' ? season : 0;
@@ -1198,39 +1297,55 @@ async function resolveMovieBoxH5({
     if (sources.length === 0) continue;
 
     const refStream = playStreams.find((st) => isPlayableDirectMediaUrl(st?.url)) || playStreams[0];
-    let subtitles = [];
-    if (refStream?.id) {
-      const capRes = await h5Request({
-        endpoint: '/subject/caption',
-        method: 'GET',
-        params: {
-          format: refStream.format || 'MP4',
-          id: refStream.id,
-          subjectId: sid,
-          detailPath: dp,
-        },
-        token: session.token,
-        referer: playerReferer,
-        origin: session.playerOrigin,
-        fetchImpl,
-        timeoutMs: 6000,
-      }).catch(() => null);
-      subtitles = normalizeMovieBoxSubtitles(capRes?.json?.data?.captions || [], {
-        proxyUrls,
-        referer: playerReferer,
-      });
-    }
+    const [capRes, detailRes] = await Promise.all([
+      refStream?.id
+        ? h5Request({
+            endpoint: '/subject/caption',
+            method: 'GET',
+            params: {
+              format: refStream.format || 'MP4',
+              id: refStream.id,
+              subjectId: sid,
+              detailPath: dp,
+            },
+            token: session.token,
+            referer: playerReferer,
+            origin: session.playerOrigin,
+            fetchImpl,
+            timeoutMs: 6000,
+          }).catch(() => null)
+        : Promise.resolve(null),
+      dp
+        ? h5Request({
+            endpoint: '/detail',
+            method: 'GET',
+            params: { detailPath: dp },
+            token: session.token,
+            referer: playerReferer,
+            origin: session.playerOrigin,
+            fetchImpl,
+            timeoutMs: 5000,
+          }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    const subtitles = normalizeMovieBoxSubtitles(capRes?.json?.data?.captions || [], {
+      proxyUrls,
+      referer: playerReferer,
+    });
+    const dubs = normalizeMovieBoxDubs(detailRes?.json?.data?.subject?.dubs || []);
 
     return {
       sources,
       subtitles,
+      dubs,
       subjectId: sid,
+      detailPath: dp,
       gateway: 'h5-api.aoneroom.com',
       ...(proxyUrls ? {} : { referer: playerReferer }),
     };
   }
 
-  return { sources: [], subtitles: [], gateway: 'h5-api.aoneroom.com', searchedH5 };
+  return { sources: [], subtitles: [], dubs: [], gateway: 'h5-api.aoneroom.com', searchedH5 };
 }
 
 async function resolveMovieBoxMobile({
@@ -1400,13 +1515,14 @@ export async function resolveMovieBoxDirect({
   season = 1,
   episode = 1,
   subjectId: explicitSubjectId = '',
+  detailPath: explicitDetailPath = '',
   memoryCache = null,
   kvCache = null,
   fetchImpl = fetch,
   proxyUrls = true,
 }) {
   if (!explicitSubjectId && (!Array.isArray(titles) || titles.length === 0)) {
-    return { sources: [], subtitles: [] };
+    return { sources: [], subtitles: [], dubs: [] };
   }
 
   const opts = {
@@ -1416,17 +1532,19 @@ export async function resolveMovieBoxDirect({
     season,
     episode,
     subjectId: explicitSubjectId,
+    detailPath: explicitDetailPath,
     memoryCache,
     kvCache,
     fetchImpl,
     proxyUrls,
   };
 
-  // H5 Web BFF succeeds cleanly on both movies and TV while Mobile BFF gateways currently return 406 on search;
-  // prefer H5 Web BFF first for all unpinned lookups and keep Mobile BFF as fallback (and primary when subjectId is explicit).
-  const resolvers = explicitSubjectId
-    ? [resolveMovieBoxMobile, resolveMovieBoxH5]
-    : [resolveMovieBoxH5, resolveMovieBoxMobile];
+  // Prefer H5 when unpinned or when explicit detailPath is supplied (1-hop dub switch).
+  // Keep Mobile BFF first only when explicitSubjectId is supplied without detailPath.
+  const resolvers =
+    explicitSubjectId && !explicitDetailPath
+      ? [resolveMovieBoxMobile, resolveMovieBoxH5]
+      : [resolveMovieBoxH5, resolveMovieBoxMobile];
 
   for (const resolver of resolvers) {
     const result = await resolver(opts);
@@ -1439,7 +1557,7 @@ export async function resolveMovieBoxDirect({
     }
   }
 
-  return { sources: [], subtitles: [] };
+  return { sources: [], subtitles: [], dubs: [] };
 }
 
 export async function resolveMovieBoxForTmdb({
@@ -1447,13 +1565,18 @@ export async function resolveMovieBoxForTmdb({
   id,
   season = 1,
   episode = 1,
+  subjectId = '',
+  detailPath = '',
   tmdbFetch,
   memoryCache,
   kvCache,
   secrets = {},
   fetchImpl = fetch,
 }) {
-  if (!tmdbFetch) return { sources: [], subtitles: [] };
+  const safeSubjectId = MOVIEBOX_SUBJECT_ID_RE.test(String(subjectId || '')) ? String(subjectId) : '';
+  const safeDetailPath = MOVIEBOX_DETAIL_PATH_RE.test(String(detailPath || '')) ? String(detailPath) : '';
+
+  if (!tmdbFetch) return { sources: [], subtitles: [], dubs: [] };
   const tmdbCacheKey = `moviebox:tmdb-meta:${mediaType}:${id}`;
   let meta = memoryCache?.get(tmdbCacheKey) || null;
   if (!meta) {
@@ -1465,14 +1588,14 @@ export async function resolveMovieBoxForTmdb({
     } else if (secrets.VITE_TMDB_API_KEY?.trim()) {
       target.searchParams.set('api_key', secrets.VITE_TMDB_API_KEY.trim());
     } else {
-      return { sources: [], subtitles: [] };
+      return { sources: [], subtitles: [], dubs: [] };
     }
     const res = await tmdbFetch(target, headers).catch(() => null);
     if (!res || res.status < 200 || res.status >= 300) {
-      return { sources: [], subtitles: [] };
+      return { sources: [], subtitles: [], dubs: [] };
     }
     const parsed = JSON.parse(res.text || 'null');
-    if (!parsed) return { sources: [], subtitles: [] };
+    if (!parsed) return { sources: [], subtitles: [], dubs: [] };
     meta = {
       titles: Array.from(
         new Set(
@@ -1484,7 +1607,7 @@ export async function resolveMovieBoxForTmdb({
     memoryCache?.set(tmdbCacheKey, meta, 60 * 60 * 1000);
   }
 
-  if (!meta?.titles?.length) return { sources: [], subtitles: [] };
+  if (!meta?.titles?.length) return { sources: [], subtitles: [], dubs: [] };
 
   const externalMovieBoxUrl = secrets.MOVIEBOX_API_URL?.trim();
   if (externalMovieBoxUrl) {
@@ -1496,6 +1619,8 @@ export async function resolveMovieBoxForTmdb({
       mediaType,
       season,
       episode,
+      subjectId: safeSubjectId,
+      detailPath: safeDetailPath,
       fetchImpl,
     });
     if (extResult?.sources?.length) {
@@ -1503,7 +1628,7 @@ export async function resolveMovieBoxForTmdb({
     }
     // Avoid futile Cloudflare Worker direct calls to MovieBox if relay already ran in Worker
     if (!secrets.MOVIEBOX_DIRECT_FALLBACK) {
-      return { sources: [], subtitles: [] };
+      return { sources: [], subtitles: [], dubs: [] };
     }
   }
 
@@ -1513,6 +1638,8 @@ export async function resolveMovieBoxForTmdb({
     mediaType,
     season,
     episode,
+    subjectId: safeSubjectId,
+    detailPath: safeDetailPath,
     memoryCache,
     kvCache,
     fetchImpl,
