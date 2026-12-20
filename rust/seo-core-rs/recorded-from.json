@@ -1,0 +1,65 @@
+{
+  "unit": "shared/seoCore.mjs",
+  "files": 1,
+  "fingerprint": "520e0a8373be327e",
+  "file_sha256": {
+    "shared/seoCore.mjs": "f111269f35e9d313c60300cab0ffa2afbdb6237c17a61f86a9f6ea7adc53e0f5"
+  },
+  "closure": 2,
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false,
+    "no_messages": false
+  },
+  "time_zone": {
+    "TZ": null
+  },
+  "locale": {
+    "LC_ALL": null,
+    "LC_CTYPE": null,
+    "LC_MESSAGES": null,
+    "LANG": null
+  },
+  "cases": 1093,
+  "cases_hash": "1669450865c58158",
+  "coverage": {
+    "lines": 90,
+    "reached": 90,
+    "files": [
+      {
+        "file": "shared/seoCore.mjs",
+        "lines": 90,
+        "reached": 90,
+        "missed": ""
+      }
+    ]
+  },
+  "generated": 1093,
+  "dropped": 0,
+  "inapplicable": 0,
+  "explored": [],
+  "sources": true,
+  "ran": [
+    "shared/seoCore.mjs"
+  ],
+  "runtime": {
+    "program": "node",
+    "version": "v22.23.4",
+    "v8": "12.4.254.21-node.57",
+    "icu": "78.3",
+    "unicode": "17.0",
+    "tz": "2026e",
+    "cldr": "48.0",
+    "intl_locale": "en-US"
+  },
+  "invocation": {
+    "args": [
+      "record",
+      "c:\\Users\\amal joe\\Downloads\\cinova-mobile-fallbacks-fixed\\cinova\\rust\\seo-core-rs",
+      "--inputs",
+      "C:\\Users\\amal joe\\.gemini\\antigravity\\brain\\379c8ef6-803f-44ac-a5ed-2ef8a6806fdd\\scratch\\seo_core_inputs.jsonl"
+    ],
+    "cwd": "../../.."
+  }
+}

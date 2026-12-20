@@ -380,3 +380,43 @@ cargo install wasm-bindgen-cli --locked
   - `isAllowedMovieBoxMediaUrl`: `15,167 ns` → `52 ns` alone / `390 ns` w/ crossing (**38.9x faster**)
   - `isTrapStreamUrl`: `152 ns` → `123 ns` alone / `474 ns` w/ crossing (**3.1x slower**)
   - `isPlayableDirectMediaUrl`: `16,163 ns` → `87 ns` alone / `447 ns` w/ crossing (**36.2x faster**)
+
+### Module 4: `relay/netmirrorUrlCore.mjs` → `rust/netmirror-url-rs`
+- **Status:** **Gated (PASS) — 4.6x faster overall (`Ship it`, every function faster).** Differential parity test in `tests/cinova.test.mjs`. HTML/CSS/JS dynamic-regex rewriting (`rewriteNetMirrorHtml`/`Css`/`Js`) intentionally kept in JS (backreferences `\1`/`\2`, negative lookaheads `(?!...)`, UTF-16↔UTF-8 crossing on ~62 KB HTML).
+- **Dependency added:** `url = "2"` (WHATWG URL parity), `proptest = "1"` (dev-dep).
+- **Gate (`rust-anything gate`):** **PASS** — `550/550` exact, `100` fresh + `100` perturbed held-out, `81/85` lines (95%), `fmt`, `clippy --all-targets -- -D warnings`, `cargo test --release` (`3/3` incl. `proptest`), **`cargo-deny` (0 advisories)**, `size` `134` / `68` JS (`2.0x`).
+- **Benchmarks (`rust-anything bench`, Node `v22.23.4`, 8 cores):**
+  - `resolveNetMirrorTargetUrlString`: `2,101 ns` → `813 ns` alone / `1,529 ns` w/ crossing (**1.4x faster**)
+  - `rewriteNetMirrorUrlValue`: `18,289 ns` → `292 ns` alone / `1,199 ns` w/ crossing (**15.3x faster**)
+
+### Module 5: `shared/seoCore.mjs` → `rust/seo-core-rs`
+- **Status:** **Gated (PASS), NOT swapped into hot path** (3.0x slower overall due to N-API string-crossing overhead on 39–407 ns helpers; Workers/browser kept on pure JS). Differential parity test in `tests/cinova.test.mjs`.
+- **Gate (`rust-anything gate`):** **PASS** — `1,093/1,093` exact, `137` fresh + `250` perturbed held-out, `90/90` lines (100%), `fmt`, `clippy --all-targets -- -D warnings`, `cargo test --release` (`5/5` incl. `proptest`), **`cargo-deny` (0 advisories)**.
+- **Benchmarks (`rust-anything bench`, Node `v22.23.4`, 8 cores):**
+  - `escapeHtml`: `407 ns` → `36 ns` alone / `825 ns` w/ crossing (**2.0x slower**)
+  - `parseTitlePath`: `127 ns` → `14 ns` alone / `375 ns` w/ crossing (**2.9x slower**)
+  - `isKnownRoutePath`: `1,157 ns` → `69 ns` alone / `484 ns` w/ crossing (**2.4x faster**)
+  - `getPathForTab`: `39 ns` → `30 ns` alone / `479 ns` w/ crossing (**12.3x slower**)
+  - `getPathForTitle`: `92 ns` → `188 ns` alone / `673 ns` w/ crossing (**7.3x slower**)
+
+---
+
+## Follow-Up Step 3 — Final Summary, Binary Sizes & Risk Report
+
+### Compiled Binary Sizes
+| Artifact | Size | Status |
+| --- | ---: | --- |
+| `src/wasm/title-similarity/title_similarity_bg.wasm` | 103,842 B (~101 KB, gzip ~39 KB) | **Shipped live (lazy browser WASM)** |
+| `rust/title-similarity-rs/title_similarity_rs.node` | 691,712 B | Gated PASS (3.4x scalar, 5.8x–23.0x batch) |
+| `rust/app-update-policy-rs/app_update_policy_rs.node` | 655,872 B | Gated PASS (2.4x slower; JS kept live) |
+| `rust/moviebox-core-rs/moviebox_core_rs.node` | 852,992 B | Gated PASS (**3.5x faster**; Workers pure JS kept live) |
+| `rust/netmirror-url-rs/netmirror_url_rs.node` | 726,016 B | Gated PASS (**4.6x faster**; differential tested) |
+| `rust/seo-core-rs/seo_core_rs.node` | 647,680 B | Gated PASS (3.0x slower; JS kept live) |
+| `rust/episode-progression-rs/episode_progression_rs.node` | 465,408 B | **Skipped** (V8 `Date.parse` quirk + 3.0x slower) |
+
+### Tools & Unverified Items (Honest Risk Report)
+- **`cargo-audit 0.23.0` & `cargo-deny 0.22.3`:** Installed and verified 0 advisories across all gated crates (`app-update-policy-rs`, `moviebox-core-rs`, `netmirror-url-rs`, `seo-core-rs`).
+- **Not available on this Windows stable toolchain:** `cargo-miri` (requires nightly; not available for `stable-x86_64-pc-windows-msvc`) and `cargo-fuzz` (Linux/macOS/nightly). Note: all handwritten `src/port.rs` files enforce `#![forbid(unsafe_code)]`; the 5 `unsafe` blocks reported by `gate` are generated `rust-anything` N-API wire-buffer helpers carrying `// SAFETY:` comments.
+- **Unverified at runtime:** No live Cloudflare deploy was run (per user instruction). Browser lazy WASM loading should be manually smoke-tested on a local dev server (`npm run dev` -> Search page typo fallback) before deploying.
+- **Still in JS:** All Group B (React UI, DOM utils, Firebase SDK, configs, Android Kotlin shell) and all Group C (`apiHandlers.mjs`, `firebaseAuthVerifier.mjs`, `worker/index.mjs`, `server/index.mjs`, `relay/server.mjs`, `sponsoredSlides.js`), plus `convertSrtToVtt`, `rewriteNetMirrorHtml`/`Css`/`Js`, and `episodeProgression.js`.
+- **Skipped scratch files pending cleanup permission:** `rust/episode-progression-rs/` and `src/utils/episodeProgressionCore.js`.

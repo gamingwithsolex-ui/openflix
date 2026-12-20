@@ -1,0 +1,116 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "shared/seoCore.mjs",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "seo-core-rs",
+  "exports": [
+    {
+      "name": "escapeHtml",
+      "file": "shared/seoCore.mjs",
+      "line": 38,
+      "params": [
+        {
+          "name": "str",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "parseTitlePath",
+      "file": "shared/seoCore.mjs",
+      "line": 51,
+      "params": [
+        {
+          "name": "pathname",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "{mediaType: string, id: number} | null",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "isKnownRoutePath",
+      "file": "shared/seoCore.mjs",
+      "line": 65,
+      "params": [
+        {
+          "name": "pathname",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "getPathForTab",
+      "file": "shared/seoCore.mjs",
+      "line": 81,
+      "params": [
+        {
+          "name": "tab",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "query",
+          "ts_type": "string",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "getPathForTitle",
+      "file": "shared/seoCore.mjs",
+      "line": 94,
+      "params": [
+        {
+          "name": "mediaType",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "id",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "allocator": "rusty_alloc",
+  "end_state": "bindings"
+}

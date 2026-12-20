@@ -1712,6 +1712,45 @@ test('SEO metadata, route mapping, Schema JSON-LD, robots.txt, and sitemap.xml a
   assert.match(dynamicXml, /https:\/\/cinova\.coderxx\.workers\.dev\/tv\/1399/);
 });
 
+test('Rust netmirror-url-rs and seo-core-rs match pure-JS cores identically', async () => {
+  const { createRequire } = await import('node:module');
+  const req = createRequire(import.meta.url);
+  const nmCore = await import('../relay/netmirrorUrlCore.mjs');
+  const nmRs = req('../rust/netmirror-url-rs/index.cjs');
+  const seoCore = await import('../shared/seoCore.mjs');
+  const seoRs = req('../rust/seo-core-rs/index.cjs');
+
+  for (const u of [
+    '/netmirror/movie/123?play=1',
+    '/netmirror//evil.com/x',
+    '/netmirror/a\\b',
+    '/other',
+  ]) {
+    assert.equal(
+      nmRs.resolveNetMirrorTargetUrlString(u, '/netmirror', 'https://netmirror.live'),
+      nmCore.resolveNetMirrorTargetUrlString(u, '/netmirror', 'https://netmirror.live')
+    );
+  }
+  for (const u of [
+    '/api/data?a=1',
+    '//cdn.example.com/a.js',
+    'https://www.netmirror.live/tv/2?x=1#top',
+    'https://evil.example/movie/1',
+  ]) {
+    assert.equal(
+      nmRs.rewriteNetMirrorUrlValue(u, '/netmirror', 'https://netmirror.live'),
+      nmCore.rewriteNetMirrorUrlValue(u, '/netmirror', 'https://netmirror.live')
+    );
+  }
+
+  assert.equal(seoRs.escapeHtml('<a&"\'>'), seoCore.escapeHtml('<a&"\'>'));
+  assert.deepEqual(seoRs.parseTitlePath('/tv/1396-breaking-bad/'), seoCore.parseTitlePath('/tv/1396-breaking-bad/'));
+  assert.equal(seoRs.isKnownRoutePath('/download%20app'), seoCore.isKnownRoutePath('/download%20app'));
+  assert.equal(seoRs.isKnownRoutePath('/%E0%A4%A'), seoCore.isKnownRoutePath('/%E0%A4%A'));
+  assert.equal(seoRs.getPathForTab('search', ' a b '), seoCore.getPathForTab('search', ' a b '));
+  assert.equal(seoRs.getPathForTitle('tv', 1396), seoCore.getPathForTitle('tv', 1396));
+});
+
 test('user library storage isolates owners, clears on switch/logout, and login never merges shared history', () => {
   const store = new Map();
   globalThis.window = {
