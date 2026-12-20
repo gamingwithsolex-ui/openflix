@@ -410,6 +410,45 @@ test('pure-JS MovieBox MD5, HMAC-MD5, signing, subject scoring, and stream extra
   const vtt = convertSrtToVtt('1\r\n00:00:01,500 --> 00:00:03,250\r\nHello MovieBox');
   assert.ok(vtt.startsWith('WEBVTT\n\n'));
   assert.ok(vtt.includes('00:00:01.500 --> 00:00:03.250'));
+
+  // Differential parity: gated Rust moviebox-core-rs matches pure-JS movieboxCore identically
+  const { createRequire } = await import('node:module');
+  const req = createRequire(import.meta.url);
+  const mbCore = await import('../shared/movieboxCore.mjs');
+  const mbRs = req('../rust/moviebox-core-rs/index.cjs');
+  assert.equal(mbRs.md5Hex('cinova-moviebox-test'), mbCore.md5Hex('cinova-moviebox-test'));
+  assert.equal(
+    mbRs.hmacMd5FromBase64Key('76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O', 'GET\n/test'),
+    mbCore.hmacMd5FromBase64Key('76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O', 'GET\n/test')
+  );
+  assert.equal(
+    mbRs.generateMovieBoxClientToken(1700000000000),
+    mbCore.generateMovieBoxClientToken(1700000000000)
+  );
+  assert.equal(
+    mbRs.generateMovieBoxSignature(
+      'GET',
+      'https://apig.inmoviebox.com/wefeed-mobile-bff/search?page=1&host=apig.inmoviebox.com',
+      '',
+      1700000000000
+    ),
+    mbCore.generateMovieBoxSignature(
+      'GET',
+      'https://apig.inmoviebox.com/wefeed-mobile-bff/search?page=1&host=apig.inmoviebox.com',
+      '',
+      1700000000000
+    )
+  );
+  for (const u of [
+    'https://cdn.hakunaymatata.com/resource/123',
+    'https://evil-hakunaymatata.com/a.mp4',
+    'https://cdn.hakunaymatata.com/notice.mp4',
+    'http://cdn.aoneroom.com/v.mp4',
+  ]) {
+    assert.equal(mbRs.isAllowedMovieBoxMediaUrl(u), mbCore.isAllowedMovieBoxMediaUrl(u));
+    assert.equal(mbRs.isTrapStreamUrl(u), mbCore.isTrapStreamUrl(u));
+    assert.equal(mbRs.isPlayableDirectMediaUrl(u), mbCore.isPlayableDirectMediaUrl(u));
+  }
 });
 
 test('MovieBox end-to-end integration resolves HTML5 Server 1, proxies Range media & VTT subtitles, blocks SSRF, and auto-fails over on traps', async () => {

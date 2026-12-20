@@ -1,0 +1,65 @@
+{
+  "unit": "shared/movieboxCore.mjs",
+  "files": 1,
+  "fingerprint": "e4196cc3d65211a1",
+  "file_sha256": {
+    "shared/movieboxCore.mjs": "29cebe07ddc7b25d5be82d1b8c41dde33c22de3d170fcd13a52a52bacf354f78"
+  },
+  "closure": 2,
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false,
+    "no_messages": false
+  },
+  "time_zone": {
+    "TZ": null
+  },
+  "locale": {
+    "LC_ALL": null,
+    "LC_CTYPE": null,
+    "LC_MESSAGES": null,
+    "LANG": null
+  },
+  "cases": 1415,
+  "cases_hash": "60a6df54b4ed52ba",
+  "coverage": {
+    "lines": 205,
+    "reached": 203,
+    "files": [
+      {
+        "file": "shared/movieboxCore.mjs",
+        "lines": 205,
+        "reached": 203,
+        "missed": "216-217"
+      }
+    ]
+  },
+  "generated": 1415,
+  "dropped": 0,
+  "inapplicable": 0,
+  "explored": [],
+  "sources": true,
+  "ran": [
+    "shared/movieboxCore.mjs"
+  ],
+  "runtime": {
+    "program": "node",
+    "version": "v22.23.4",
+    "v8": "12.4.254.21-node.57",
+    "icu": "78.3",
+    "unicode": "17.0",
+    "tz": "2026e",
+    "cldr": "48.0",
+    "intl_locale": "en-US"
+  },
+  "invocation": {
+    "args": [
+      "record",
+      "c:\\Users\\amal joe\\Downloads\\cinova-mobile-fallbacks-fixed\\cinova\\rust\\moviebox-core-rs",
+      "--inputs",
+      "C:\\Users\\amal joe\\.gemini\\antigravity\\brain\\379c8ef6-803f-44ac-a5ed-2ef8a6806fdd\\scratch\\moviebox_core_inputs.jsonl"
+    ],
+    "cwd": "../../.."
+  }
+}

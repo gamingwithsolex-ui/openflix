@@ -361,3 +361,22 @@ cargo install wasm-bindgen-cli --locked
   - `shouldRedirectDownloadUa`: `218 ns` JS → `52 ns` Rust alone / `636 ns` w/ crossing (**2.9x slower**)
   - `classifyCinovaAppHeaders`: `412 ns` JS → `1,082 ns` Rust alone (`serde_json::Value`) / `3,412 ns` w/ crossing (**8.3x slower**)
   - **Overall:** **2.4x slower** (geometric mean). *Decision:* Keep pure JS live on Workers/Node; retain gated Rust crate + differential test in `tests/cinova.test.mjs`.
+
+### Module 2: `src/utils/episodeProgression.js` (`episodeProgressionCore.js`) — **SKIPPED**
+- **Status:** **Skipped (kept in pure JS)** after `rust-anything diff`/`bench`/`gate` exposed two fundamental blockers:
+  1. **V8 `Date.parse` quirk + local timezone:** `254/255` matched; the single failure was `isEpisodeAvailableFields(1000000, "key_name-1", 1000000)` where V8 parses `"key_name-1"` as a local-time date instead of `NaN`. No Rust crate matches V8's non-ISO `Date.parse` heuristics across timezones.
+  2. **Slower & oversized:** `103 ns` JS vs `311 ns` Rust N-API (**3.0x slower**); `gate` also failed `size` (`109` Rust lines vs `9` JS lines, limit `77`). `fmt`, `clippy --all-targets -- -D warnings`, `cargo test --release` (`2/2` incl. `proptest`), and **`cargo-deny` (0 advisories)** all passed.
+- *Unused scratch files left on disk pending cleanup approval:* `src/utils/episodeProgressionCore.js`, `rust/episode-progression-rs/`.
+
+### Module 3: `shared/movieboxCore.mjs` → `rust/moviebox-core-rs`
+- **Status:** **Gated (PASS) — 3.5x faster overall (geometric mean), 5/7 functions faster.** Production `shared/movieboxProvider.mjs` remains Workers-safe pure JS (Cloudflare Workers cannot load `.node` addons); differential test runs in `tests/cinova.test.mjs`.
+- **Dependency added:** `url = "2"` (WHATWG URL parity for SSRF/allowlist guards), `proptest = "1"` (dev-dep).
+- **Gate (`rust-anything gate`):** **PASS** — `1,415/1,415` exact (incl. 431 thrown errors checked by class), `202` fresh + `320` perturbed held-out, `203/205` lines (99%), `fmt`, `clippy --all-targets -- -D warnings`, `cargo test --release` (`4/4` incl. `proptest`), **`cargo-deny` (0 advisories)**, `size` `351` lines / `169` JS (`2.1x`).
+- **Benchmarks (`rust-anything bench`, Node `v22.23.4`, 8 cores):**
+  - `md5Hex`: `4,312 ns` → `237 ns` alone / `1,009 ns` w/ crossing (**4.3x faster**)
+  - `hmacMd5FromBase64Key`: `17,171 ns` → `235 ns` alone / `14,201 ns` w/ crossing (**1.2x faster**)
+  - `generateMovieBoxClientToken`: `4,574 ns` → `431 ns` alone / `1,031 ns` w/ crossing (**4.4x faster**)
+  - `generateMovieBoxSignature`: `15,501 ns` → `368 ns` alone / `27,452 ns` w/ crossing (**1.8x slower** — 87% error-throw crossing cost)
+  - `isAllowedMovieBoxMediaUrl`: `15,167 ns` → `52 ns` alone / `390 ns` w/ crossing (**38.9x faster**)
+  - `isTrapStreamUrl`: `152 ns` → `123 ns` alone / `474 ns` w/ crossing (**3.1x slower**)
+  - `isPlayableDirectMediaUrl`: `16,163 ns` → `87 ns` alone / `447 ns` w/ crossing (**36.2x faster**)
