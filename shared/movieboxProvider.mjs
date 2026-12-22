@@ -406,8 +406,13 @@ async function getGuestToken({
   return token;
 }
 
+const EDITION_SUFFIX_RE =
+  /^(?:extended|uncut|unrated|imax|remastered|remaster|directors?\s+cut|special\s+edition|final\s+cut|theatrical(?:\s+cut)?|full\s+movie|hd|4k)(?:\s+(?:edition|cut|version|movie))?$/i;
+
 function normalizeTitle(str, { stripSeasonSuffix = false } = {}) {
   let normalized = String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/&/g, ' and ')
@@ -417,6 +422,32 @@ function normalizeTitle(str, { stripSeasonSuffix = false } = {}) {
     normalized = normalized.replace(/\b(?:s\d+(?:\s+s?\d+)?|season\s+\d+(?:\s+\d+)?)$/i, '').trim();
   }
   return normalized;
+}
+
+function hasSingleCharEdit(a, b) {
+  if (a === b) return true;
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > 1 || Math.min(la, lb) < 7) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < la && j < lb) {
+    if (a[i] === b[j]) {
+      i += 1;
+      j += 1;
+    } else {
+      edits += 1;
+      if (edits > 1) return false;
+      if (la > lb) i += 1;
+      else if (lb > la) j += 1;
+      else {
+        i += 1;
+        j += 1;
+      }
+    }
+  }
+  return edits + (la - i) + (lb - j) <= 1;
 }
 
 function stripLeadingArticle(str) {
@@ -541,8 +572,18 @@ export function rankMovieBoxSubjects(items, { titles = [], year = '', mediaType 
         const tNoArt = stripLeadingArticle(t);
         if (tNoArt.length >= 4 && itemNoArt === tNoArt) {
           titleScore = Math.max(titleScore, 65);
+        } else if (
+          yearDiff !== null &&
+          yearDiff <= 1 &&
+          normItem.split(' ').length === t.split(' ').length &&
+          hasSingleCharEdit(normItem, t)
+        ) {
+          titleScore = Math.max(titleScore, 70);
         } else if (normItem.length >= 6 && t.startsWith(`${normItem} `)) {
-          titleScore = Math.max(titleScore, 55);
+          const missingSuffix = t.slice(normItem.length).trim();
+          if (EDITION_SUFFIX_RE.test(missingSuffix)) {
+            titleScore = Math.max(titleScore, 55);
+          }
         } else if (t.length >= 5 && normItem.startsWith(`${t} `)) {
           const extraWords = normItem.slice(t.length).trim().split(' ').filter(Boolean).length;
           if (extraWords <= 3 && yearDiff !== null && yearDiff <= 1) {
@@ -776,6 +817,7 @@ async function resolveFromExternalMovieBoxApi({
   episode,
   subjectId = '',
   detailPath = '',
+  forceRefresh = false,
   fetchImpl = fetch,
 }) {
   const cleanBase = apiBaseUrl.replace(/\/+$/, '');
@@ -800,6 +842,9 @@ async function resolveFromExternalMovieBoxApi({
     }
     if (MOVIEBOX_DETAIL_PATH_RE.test(String(detailPath || ''))) {
       resolveParams.set('detailPath', String(detailPath));
+    }
+    if (forceRefresh) {
+      resolveParams.set('refresh', '1');
     }
     const rRes = await fetchImpl(`${cleanBase}/resolve?${resolveParams.toString()}`, {
       headers: reqHeaders,
@@ -1567,6 +1612,7 @@ export async function resolveMovieBoxForTmdb({
   episode = 1,
   subjectId = '',
   detailPath = '',
+  forceRefresh = false,
   tmdbFetch,
   memoryCache,
   kvCache,
@@ -1578,7 +1624,7 @@ export async function resolveMovieBoxForTmdb({
 
   if (!tmdbFetch) return { sources: [], subtitles: [], dubs: [] };
   const tmdbCacheKey = `moviebox:tmdb-meta:${mediaType}:${id}`;
-  let meta = memoryCache?.get(tmdbCacheKey) || null;
+  let meta = forceRefresh ? null : memoryCache?.get(tmdbCacheKey) || null;
   if (!meta) {
     const tmdbPath = mediaType === 'tv' ? `tv/${id}?language=en-US` : `movie/${id}?language=en-US`;
     const target = new URL(`https://api.themoviedb.org/3/${tmdbPath}`);
@@ -1621,6 +1667,7 @@ export async function resolveMovieBoxForTmdb({
       episode,
       subjectId: safeSubjectId,
       detailPath: safeDetailPath,
+      forceRefresh,
       fetchImpl,
     });
     if (extResult?.sources?.length) {

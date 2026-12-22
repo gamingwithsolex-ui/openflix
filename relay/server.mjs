@@ -108,8 +108,9 @@ export function createRelayServer({
         return json(res, 400, { ok: false, error: 'Missing title or subjectId query parameter.' });
       }
 
-      const resolveCacheKey = `relay:resolve:v2:${mediaType}:${subjectId || titles.join('|')}:${detailPath}:${year}:${season}:${episode}`;
-      const cachedResolve = memoryCache.get(resolveCacheKey);
+      const forceRefresh = url.searchParams.get('refresh') === '1';
+      const resolveCacheKey = `relay:resolve:v3:${mediaType}:${subjectId || titles.join('|')}:${detailPath}:${year}:${season}:${episode}`;
+      const cachedResolve = forceRefresh ? null : memoryCache.get(resolveCacheKey);
       if (cachedResolve) {
         return json(res, 200, cachedResolve);
       }
@@ -132,7 +133,7 @@ export function createRelayServer({
           ...result,
         };
         if (payload.ok) {
-          memoryCache.set(resolveCacheKey, payload, 5 * 60 * 1000);
+          memoryCache.set(resolveCacheKey, payload, 3 * 60 * 1000);
         }
         return json(res, 200, payload);
       } catch {
