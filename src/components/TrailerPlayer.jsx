@@ -66,6 +66,10 @@ export default function TrailerPlayer({
   const [selectedEmbedProvider, setSelectedEmbedProvider] = useState('');
   const [providerNotice, setProviderNotice] = useState('');
   const [adBlockedCount, setAdBlockedCount] = useState(0);
+  const [audioDubs, setAudioDubs] = useState([]);
+  const [activeAudioDubId, setActiveAudioDubId] = useState('');
+  const [audioSwitching, setAudioSwitching] = useState(false);
+  const audioSwitchAbortRef = useRef(null);
 
   const embedStageRef = useRef(null);
   const embedIframeRef = useRef(null);
@@ -145,6 +149,11 @@ export default function TrailerPlayer({
     setSelectedEmbedProvider('');
     setProviderNotice('');
     setAdBlockedCount(0);
+    setAudioDubs([]);
+    setActiveAudioDubId('');
+    setAudioSwitching(false);
+    audioSwitchAbortRef.current?.abort();
+    audioSwitchAbortRef.current = null;
     setEmbedPseudoFullscreen(false);
     setEmbedFullscreen(false);
     setVideoPseudoFullscreen(false);
@@ -337,6 +346,9 @@ export default function TrailerPlayer({
     })
       .then((authorizedStream) => {
         setStreamData(authorizedStream);
+        setAudioDubs(Array.isArray(authorizedStream?.dubs) ? authorizedStream.dubs : []);
+        setActiveAudioDubId(authorizedStream?.subjectId || '');
+        setAudioSwitching(false);
         if (target.preferredMode === 'trailer') {
           setPlaybackMode('trailer');
         } else if (authorizedStream?.authorized) {
@@ -360,8 +372,54 @@ export default function TrailerPlayer({
         if (!controller.signal.aborted) setStreamLoading(false);
       });
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      audioSwitchAbortRef.current?.abort();
+    };
   }, [target?.id, target?.mediaType, target?.preferredMode, activeSeason, activeEpisode, retryTick]);
+
+  const handleSelectAudioDub = useCallback(
+    async (dub) => {
+      if (!target?.id || !dub?.subjectId || dub.subjectId === activeAudioDubId) return;
+      audioSwitchAbortRef.current?.abort();
+      const controller = new AbortController();
+      audioSwitchAbortRef.current = controller;
+      setAudioSwitching(true);
+      try {
+        const nextStream = await resolveStreamingSources({
+          mediaType: target.mediaType,
+          id: target.id,
+          season: target.mediaType === 'tv' ? activeSeason : undefined,
+          episode: target.mediaType === 'tv' ? activeEpisode : undefined,
+          subjectId: dub.subjectId,
+          detailPath: dub.detailPath,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (nextStream?.authorized && Array.isArray(nextStream.sources) && nextStream.sources.length > 0) {
+          setStreamData((prev) => ({
+            ...(prev || {}),
+            ...nextStream,
+            dubs:
+              Array.isArray(nextStream.dubs) && nextStream.dubs.length > 1
+                ? nextStream.dubs
+                : audioDubs,
+          }));
+          setActiveAudioDubId(dub.subjectId);
+          setProviderNotice('');
+        } else {
+          setProviderNotice(`Audio track "${dub.label}" is unavailable right now.`);
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          setProviderNotice(`Unable to switch audio to ${dub.label}.`);
+        }
+      } finally {
+        if (!controller.signal.aborted) setAudioSwitching(false);
+      }
+    },
+    [target?.id, target?.mediaType, activeSeason, activeEpisode, activeAudioDubId, audioDubs]
+  );
 
   const activeItemMeta = useMemo(
     () => ({
@@ -576,6 +634,9 @@ export default function TrailerPlayer({
     ]);
 
     const handleMessage = (event) => {
+      if (embedIframeRef.current?.contentWindow && event.source !== embedIframeRef.current.contentWindow) {
+        return;
+      }
       if (EMBED_ORIGINS.has(event.origin)) {
         const verdict = classifyVidsrcMessage(
           event.data,
@@ -964,6 +1025,10 @@ export default function TrailerPlayer({
                       target={playerTarget}
                       sources={streamData.sources}
                       subtitles={streamData.subtitles}
+                      audioDubs={audioDubs}
+                      activeAudioDubId={activeAudioDubId}
+                      audioSwitching={audioSwitching}
+                      onSelectAudioDub={handleSelectAudioDub}
                       initialPosition={initialResumeSeconds}
                       posterUrl={getImageUrl(
                         currentEpisodeObj?.still_path ||
@@ -1229,10 +1294,10 @@ export default function TrailerPlayer({
                       Retry
                     </button>
                   </div>
-                ) : activeVideo ? (
+                ) : activeVideo && /^[a-zA-Z0-9_-]{6,20}$/.test(String(activeVideo.key || '')) ? (
                   <iframe
                     key={activeVideo.key}
-                    src={`https://www.youtube-nocookie.com/embed/${activeVideo.key}?autoplay=1&rel=0&modestbranding=1`}
+                    src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(activeVideo.key)}?autoplay=1&rel=0&modestbranding=1`}
                     title={activeVideo.name || `${target.title} Trailer`}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                     allowFullScreen

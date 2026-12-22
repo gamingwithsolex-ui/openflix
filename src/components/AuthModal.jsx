@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
   Eye,
   EyeOff,
@@ -156,10 +155,10 @@ export default function AuthModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md max-h-[94dvh] overflow-y-auto rounded-t-[28px] sm:rounded-2xl bg-[#141418] border-t border-white/15 sm:border shadow-[0_-12px_40px_rgba(0,0,0,0.75)] sm:shadow-2xl animate-sheet-enter sm:my-auto"
+        className="w-full sm:max-w-md max-h-[94dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[#1C1C1E] border-t border-white/[0.12] sm:border shadow-[0_-10px_40px_rgba(0,0,0,0.65)] sm:shadow-2xl animate-sheet-enter sm:my-auto"
       >
-        <div className="px-6 pt-3 pb-2 sm:pt-6">
-          <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-4 sm:hidden" aria-hidden="true" />
+        <div className="px-5 pt-2.5 pb-2 sm:pt-5">
+          <div className="w-[38px] h-[5px] rounded-full bg-white/30 mx-auto mb-3 sm:hidden" aria-hidden="true" />
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <CinovaWordmark className="mb-3 [&_img]:h-6" />
@@ -228,81 +227,67 @@ export default function AuthModal({
                 : 'Sync your Watchlist, Continue Watching and history across all your devices.'}
             </p>
 
-            {mode !== 'recovery' ? (
-              <div className="flex rounded-xl bg-[#1C1C22] border border-white/[0.08] p-1 text-xs sm:text-[13px] font-semibold">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    clearFeedback();
-                  }}
-                  className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
-                    mode === 'login'
-                      ? 'bg-[#E50914] text-white shadow-sm'
-                      : 'text-[#B4B4BC] hover:text-white'
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('register');
-                    clearFeedback();
-                  }}
-                  className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
-                    mode === 'register'
-                      ? 'bg-[#E50914] text-white shadow-sm'
-                      : 'text-[#B4B4BC] hover:text-white'
-                  }`}
-                >
-                  Create Account
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    clearFeedback();
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B4B4BC] hover:text-white cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  Back to Sign In
-                </button>
+            {/* 3-way segmented pill: Sign in | Create account | Recovery */}
+            <div className="h-[36px] rounded-full bg-white/[0.10] border border-white/[0.12] p-[3px] flex text-xs sm:text-[13px] font-semibold">
+              {[
+                { id: 'login', label: 'Sign in' },
+                { id: 'register', label: 'Create account' },
+                { id: 'recovery', label: 'Recovery' },
+              ].map((tab) => {
+                const active = mode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setMode(tab.id);
+                      if (tab.id === 'recovery') {
+                        setRecoveryMethod(firebaseReady ? 'email' : 'code');
+                      }
+                      clearFeedback();
+                    }}
+                    className={`flex-1 rounded-full transition cursor-pointer ${
+                      active
+                        ? 'bg-white text-black shadow-sm'
+                        : 'text-[rgba(235,235,245,0.72)] hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
 
-                <div className="flex rounded-xl bg-[#1C1C22] border border-white/[0.08] p-1 text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecoveryMethod('email');
-                      clearFeedback();
-                    }}
-                    className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
-                      recoveryMethod === 'email'
-                        ? 'bg-[#E50914] text-white shadow-sm'
-                        : 'text-[#B4B4BC] hover:text-white'
-                    }`}
-                  >
-                    Email Link
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecoveryMethod('code');
-                      clearFeedback();
-                    }}
-                    className={`flex-1 py-2 rounded-lg transition cursor-pointer ${
-                      recoveryMethod === 'code'
-                        ? 'bg-[#E50914] text-white shadow-sm'
-                        : 'text-[#B4B4BC] hover:text-white'
-                    }`}
-                  >
-                    Backup Code
-                  </button>
-                </div>
+            {mode === 'recovery' && (
+              <div className="flex rounded-full bg-black/40 border border-white/[0.10] p-1 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoveryMethod('email');
+                    clearFeedback();
+                  }}
+                  className={`flex-1 py-1.5 rounded-full transition cursor-pointer ${
+                    recoveryMethod === 'email'
+                      ? 'bg-[#E50914] text-white shadow-sm'
+                      : 'text-[rgba(235,235,245,0.72)] hover:text-white'
+                  }`}
+                >
+                  Email Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoveryMethod('code');
+                    clearFeedback();
+                  }}
+                  className={`flex-1 py-1.5 rounded-full transition cursor-pointer ${
+                    recoveryMethod === 'code'
+                      ? 'bg-[#E50914] text-white shadow-sm'
+                      : 'text-[rgba(235,235,245,0.72)] hover:text-white'
+                  }`}
+                >
+                  Backup Code
+                </button>
               </div>
             )}
 
@@ -333,7 +318,7 @@ export default function AuthModal({
                   type="button"
                   disabled={submitting}
                   onClick={() => handleGoogleSignIn(false)}
-                  className="w-full inline-flex items-center justify-center gap-2.5 py-3 rounded-xl bg-white hover:bg-white/95 disabled:opacity-60 text-sm font-semibold text-[#111] shadow-sm transition cursor-pointer"
+                  className="w-full h-[50px] inline-flex items-center justify-center gap-2.5 rounded-full bg-white hover:bg-white/95 disabled:opacity-60 text-[15px] font-bold text-black shadow-sm transition cursor-pointer"
                 >
                   <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -505,7 +490,7 @@ export default function AuthModal({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-xl bg-[#E50914] hover:bg-[#F40612] disabled:opacity-60 text-sm font-bold text-white shadow-[0_8px_24px_rgba(229,9,20,0.4)] transition cursor-pointer"
+              className="w-full h-[50px] inline-flex items-center justify-center gap-2 rounded-full bg-[#E50914] hover:bg-[#F40612] disabled:opacity-60 text-[16px] font-bold text-white shadow-[0_8px_24px_rgba(229,9,20,0.4)] transition cursor-pointer"
             >
               {submitting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

@@ -166,7 +166,7 @@ export function normalizeMediaItem(raw, fallbackType = null) {
 }
 
 function setClientCache(key, value, ttlMs) {
-  if (clientCache.size >= MAX_CLIENT_CACHE) {
+  if (!clientCache.has(key) && clientCache.size >= MAX_CLIENT_CACHE) {
     const oldestKey = clientCache.keys().next().value;
     if (oldestKey !== undefined) clientCache.delete(oldestKey);
   }
@@ -230,6 +230,9 @@ async function fetchTmdb(endpoint, params = {}, { signal, ttlMs = 5 * 60 * 1000 
           }
 
           if (attempt === 0 && RETRYABLE_STATUSES.has(response.status)) {
+            if (timeoutController.signal.aborted) {
+              throw new DOMException('Aborted', 'AbortError');
+            }
             const retryAfterSec = Number(response.headers?.get?.('retry-after') || 0);
             const delayMs = retryAfterSec > 0 ? Math.min(retryAfterSec * 1000, 2000) : 350;
             await new Promise((resolve) => {
@@ -778,6 +781,7 @@ export async function getTitleDetails(mediaType, id, options = {}) {
   );
 
   const normalized = normalizeMediaItem(data, type);
+  if (!normalized) return null;
   const videos = Array.isArray(data?.videos?.results) ? data.videos.results : [];
 
   return {

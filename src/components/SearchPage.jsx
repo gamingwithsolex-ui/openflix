@@ -80,6 +80,7 @@ export default function SearchPage({
 
     searchSmart(trimmed, { genres, filter: apiFilter, signal: controller.signal })
       .then(async (res) => {
+        if (controller.signal.aborted) return;
         setResults(res.results);
         setPeople(res.people);
         setMatchedGenres(res.matchedGenres);
@@ -97,8 +98,13 @@ export default function SearchPage({
             localPool: catalogPool.length > 0 ? catalogPool : trendingSuggestions,
             signal: controller.signal,
           });
-          setClosestMatches(fallback.matches);
-          setSuggestedTitle(fallback.suggestedTitle);
+          if (controller.signal.aborted) return;
+          const filteredFallback =
+            apiFilter === 'movie' || apiFilter === 'tv'
+              ? (fallback.matches || []).filter((m) => m.mediaType === apiFilter)
+              : fallback.matches || [];
+          setClosestMatches(filteredFallback);
+          setSuggestedTitle(filteredFallback[0]?.title || '');
         }
       })
       .catch((err) => {
@@ -111,7 +117,7 @@ export default function SearchPage({
       });
 
     return () => controller.abort();
-  }, [debouncedQuery, filterType, activeGenre, retryTick]);
+  }, [debouncedQuery, filterType, activeGenre, retryTick, genres]);
 
   // Discover titles when a genre pill is selected
   useEffect(() => {
@@ -353,7 +359,7 @@ export default function SearchPage({
             )}
           </div>
 
-          {!loading && !error && isShowingClosest && (
+          {!loading && !error && isShowingClosest && filteredTitles.length > 0 && (
             <div className="mb-5 rounded-xl bg-[#181818] border border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs sm:text-sm text-[#B3B3B3]">
                 No exact match found for <span className="text-white font-semibold">"{debouncedQuery}"</span>. Showing the closest matches instead.

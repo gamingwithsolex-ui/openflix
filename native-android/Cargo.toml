@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cinova-core",
+    "crates/cinova-storage",
+    "crates/cinova-api",
+    "crates/cinova-app",
+]
+
+[workspace.package]
+version = "1.4.2"
+edition = "2024"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "cookies", "gzip"] }
+url = "2"
+rusqlite = { version = "0.37", features = ["bundled"] }
+thiserror = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+log = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+lru = "0.16"
+slint-build = "1.19.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[patch.crates-io]
+i-slint-core = { path = "vendor/i-slint-core" }

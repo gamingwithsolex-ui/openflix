@@ -67,6 +67,10 @@ export default function VideoPlayer({
   target,
   sources = [],
   subtitles = [],
+  audioDubs = [],
+  activeAudioDubId = '',
+  audioSwitching = false,
+  onSelectAudioDub,
   posterUrl = null,
   initialPosition = 0,
   hasNextEpisode = false,
@@ -90,6 +94,9 @@ export default function VideoPlayer({
   const pendingResumePlayRef = useRef(false);
   const lastPointerRef = useRef({ x: -1, y: -1 });
   const pointerTypeRef = useRef('mouse');
+  const wasControlsHiddenOnDownRef = useRef(false);
+  const controlsInteractingRef = useRef(false);
+  const prevTargetKeyRef = useRef('');
 
   const [selectedIndex, setSelectedIndex] = useState(() => pickPreferredSourceIndex(sources));
   const [qualityNotice, setQualityNotice] = useState('');
@@ -126,19 +133,38 @@ export default function VideoPlayer({
     [target?.season, target?.episode]
   );
 
-  // Reset source index & subtitles when switching movies or episodes
+  // Reset state on title/episode change; preserve playback position when switching audio dub sources
   useEffect(() => {
+    const targetKey = `${target?.id || ''}:${target?.season ?? ''}:${target?.episode ?? ''}`;
+    const isNewTarget = prevTargetKeyRef.current !== targetKey;
+    prevTargetKeyRef.current = targetKey;
+
+    if (isNewTarget) {
+      setSelectedIndex(pickPreferredSourceIndex(sources));
+      setQualityNotice('');
+      pendingSeekRef.current = 0;
+      pendingResumePlayRef.current = false;
+      setSelectedSubtitle(subtitles.length > 0 ? subtitles[0].lang : 'off');
+      setCurrentTime(0);
+      setDuration(0);
+      setBufferedPct(0);
+      setIsEnded(false);
+      watchRecordedRef.current = false;
+      lastSavedRef.current = 0;
+      return;
+    }
+
+    const vid = videoRef.current;
+    if (vid && Number.isFinite(vid.currentTime) && vid.currentTime > 1) {
+      pendingSeekRef.current = vid.currentTime;
+    }
+    if (vid) {
+      pendingResumePlayRef.current = !vid.paused;
+    }
     setSelectedIndex(pickPreferredSourceIndex(sources));
-    setQualityNotice('');
-    pendingSeekRef.current = 0;
-    pendingResumePlayRef.current = false;
-    setSelectedSubtitle(subtitles.length > 0 ? subtitles[0].lang : 'off');
-    setCurrentTime(0);
-    setDuration(0);
-    setBufferedPct(0);
-    setIsEnded(false);
-    watchRecordedRef.current = false;
-    lastSavedRef.current = 0;
+    if (subtitles.length > 0 && selectedSubtitle !== 'off' && !subtitles.some((s) => s.lang === selectedSubtitle)) {
+      setSelectedSubtitle(subtitles[0].lang);
+    }
   }, [target?.id, target?.season, target?.episode, sources, subtitles]);
 
   const activeSource = sources[selectedIndex] || sources[0] || null;
@@ -229,19 +255,33 @@ export default function VideoPlayer({
   const scheduleHideControls = useCallback(() => {
     clearTimeout(hideTimerRef.current);
     setControlsVisible(true);
-    if (isPlaying) {
+    if (isPlaying && !controlsInteractingRef.current) {
       hideTimerRef.current = setTimeout(() => {
-        setControlsVisible(false);
+        if (!controlsInteractingRef.current) {
+          setControlsVisible(false);
+        }
       }, 2600);
     }
   }, [isPlaying]);
 
   const hideControlsNow = useCallback(() => {
+    if (controlsInteractingRef.current) return;
     clearTimeout(hideTimerRef.current);
     if (isPlaying) {
       setControlsVisible(false);
     }
   }, [isPlaying]);
+
+  const handleControlFocus = useCallback(() => {
+    controlsInteractingRef.current = true;
+    clearTimeout(hideTimerRef.current);
+    setControlsVisible(true);
+  }, []);
+
+  const handleControlBlur = useCallback(() => {
+    controlsInteractingRef.current = false;
+    scheduleHideControls();
+  }, [scheduleHideControls]);
 
   const handlePointerMove = useCallback(
     (e) => {
@@ -662,6 +702,30 @@ export default function VideoPlayer({
     }
   };
 
+  const hasAudioDubs = Array.isArray(audioDubs) && audioDubs.length > 1 && typeof onSelectAudioDub === 'function';
+  const hasAudioTracks = audioTracks.length > 1;
+  const hasAudioSelector = hasAudioDubs || hasAudioTracks;
+  const selectedAudioValue = hasAudioDubs
+    ? activeAudioDubId || audioDubs[0]?.subjectId || ''
+    : activeAudioId;
+
+  const handleUnifiedAudioChange = (value) => {
+    if (hasAudioDubs) {
+      const dub = audioDubs.find((d) => d.subjectId === value);
+      if (dub) {
+        const vid = videoRef.current;
+        if (vid && Number.isFinite(vid.currentTime) && vid.currentTime > 1) {
+          pendingSeekRef.current = vid.currentTime;
+        }
+        pendingResumePlayRef.current = Boolean(vid && !vid.paused);
+        setQualityNotice(`Switching audio to ${dub.label}...`);
+        onSelectAudioDub(dub);
+      }
+      return;
+    }
+    handleAudioChange(value);
+  };
+
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
@@ -671,7 +735,6 @@ export default function VideoPlayer({
       onKeyDown={handleKeyDown}
       onMouseMove={handlePointerMove}
       onMouseLeave={hideControlsNow}
-      onTouchStart={scheduleHideControls}
       className={`cinova-video-stage w-full bg-black flex flex-col focus:outline-none select-none ${pseudoFullscreen ? 'is-fullscreen' : ''} ${effectiveFullscreen ? 'h-[100dvh] max-h-[100dvh]' : ''} ${isPlaying && !controlsVisible ? 'cursor-none' : ''}`}
     >
       <div className={`relative aspect-video w-full bg-black overflow-hidden group/player ${effectiveFullscreen ? 'flex-1 min-h-0 h-full w-full aspect-auto' : ''}`}>
@@ -691,8 +754,19 @@ export default function VideoPlayer({
             crossOrigin="anonymous"
             onPointerDown={(e) => {
               pointerTypeRef.current = e.pointerType || 'mouse';
+              wasControlsHiddenOnDownRef.current = !controlsVisible;
+            }}
+            onTouchStart={() => {
+              pointerTypeRef.current = 'touch';
+              wasControlsHiddenOnDownRef.current = !controlsVisible;
             }}
             onClick={() => {
+              const wasHidden = wasControlsHiddenOnDownRef.current;
+              wasControlsHiddenOnDownRef.current = false;
+              if (isPlaying && wasHidden) {
+                scheduleHideControls();
+                return;
+              }
               if (pointerTypeRef.current === 'touch' && isPlaying) {
                 if (controlsVisible) hideControlsNow();
                 else scheduleHideControls();
@@ -760,24 +834,24 @@ export default function VideoPlayer({
         )}
 
         {/* Loading Overlay */}
-        {loading && !errorMsg && (
+        {(loading || audioSwitching) && !errorMsg && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/55 backdrop-blur-[2px]">
             <Loader2 className="w-10 h-10 text-[#E50914] animate-spin mb-2" />
             <span className="text-xs sm:text-sm text-[#E5E5E5] font-medium">
-              Buffering stream...
+              {audioSwitching ? 'Switching audio language...' : 'Buffering stream...'}
             </span>
           </div>
         )}
 
-        {/* Center Play Trigger when Paused */}
+        {/* Center Apple TV x Netflix White Circular Play Trigger when Paused */}
         {!loading && !isPlaying && !isEnded && !errorMsg && (
           <button
             type="button"
             onClick={togglePlay}
             aria-label="Play video"
-            className="absolute inset-0 m-auto w-16 h-16 rounded-full bg-[#E50914]/90 hover:bg-[#F40612] text-white flex items-center justify-center shadow-2xl transition transform hover:scale-105 cursor-pointer"
+            className="absolute inset-0 z-20 m-auto w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] rounded-full bg-white hover:bg-white/92 text-black flex items-center justify-center shadow-2xl transition transform hover:scale-105 cursor-pointer"
           >
-            <Play className="w-7 h-7 fill-current ml-1" />
+            <Play className="w-7 h-7 sm:w-9 sm:h-9 fill-current ml-1" />
           </button>
         )}
 
@@ -829,19 +903,23 @@ export default function VideoPlayer({
         {/* Custom Bottom Overlay Controls */}
         {!errorMsg && !unsupportedFormat && (
           <div
-            className={`absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-3 sm:px-5 pt-10 pb-3 transition-opacity duration-300 ${
-              controlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 sm:px-5 pt-6 sm:pt-10 pb-2 sm:pb-3 transition-opacity duration-300 ${
+              controlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
             }`}
           >
             {/* Progress / Seek Bar */}
-            <div className="relative w-full h-4 flex items-center group/seek mb-2">
-              <div className="absolute inset-x-0 h-1.5 rounded-full bg-white/20 overflow-hidden">
+            <div
+              className={`relative w-full h-4 flex items-center group/seek mb-1.5 sm:mb-2 ${
+                controlsVisible || !isPlaying ? 'pointer-events-auto' : 'pointer-events-none'
+              }`}
+            >
+              <div className="absolute inset-x-0 h-[5px] rounded-full bg-white/20 overflow-hidden">
                 <div
-                  className="h-full bg-white/35 transition-all"
+                  className="h-full bg-white/[0.28] rounded-full transition-all"
                   style={{ width: `${bufferedPct}%` }}
                 />
                 <div
-                  className="h-full bg-[#E50914] absolute top-0 left-0"
+                  className="h-full bg-white rounded-full absolute top-0 left-0"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
@@ -858,13 +936,17 @@ export default function VideoPlayer({
             </div>
 
             {/* Control Row */}
-            <div className="flex items-center justify-between gap-2 text-xs text-white">
-              <div className="flex items-center gap-1.5 sm:gap-3">
+            <div
+              className={`flex items-center justify-between gap-1 sm:gap-2 min-w-0 text-xs text-white ${
+                controlsVisible || !isPlaying ? 'pointer-events-auto' : 'pointer-events-none'
+              }`}
+            >
+              <div className="flex items-center gap-0.5 sm:gap-2.5 min-w-0">
                 <button
                   type="button"
                   onClick={togglePlay}
                   aria-label={isPlaying ? 'Pause' : 'Play'}
-                  className="p-1.5 rounded-md hover:bg-white/15 transition cursor-pointer"
+                  className="p-1.5 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
                 >
                   {isPlaying ? (
                     <Pause className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
@@ -877,7 +959,7 @@ export default function VideoPlayer({
                   type="button"
                   onClick={() => skipBy(-10)}
                   aria-label="Rewind 10 seconds"
-                  className="p-1.5 rounded-md hover:bg-white/15 transition cursor-pointer"
+                  className="p-1.5 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
@@ -886,13 +968,13 @@ export default function VideoPlayer({
                   type="button"
                   onClick={() => skipBy(10)}
                   aria-label="Forward 10 seconds"
-                  className="p-1.5 rounded-md hover:bg-white/15 transition cursor-pointer"
+                  className="p-1.5 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
                 >
                   <RotateCw className="w-4 h-4" />
                 </button>
 
                 {/* Volume Controls */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setIsMuted((m) => !m)}
@@ -921,29 +1003,54 @@ export default function VideoPlayer({
                   />
                 </div>
 
-                <span className="text-[11px] sm:text-xs font-medium text-[#E5E5E5] tabular-nums ml-1">
-                  {formatTime(currentTime)} / {formatTime(duration)}
+                <span className="text-[11px] sm:text-xs font-semibold text-[rgba(235,235,245,0.72)] tabular-nums whitespace-nowrap shrink-0 ml-1">
+                  {formatTime(currentTime)} / {duration > 0 ? `-${formatTime(Math.max(0, duration - currentTime))}` : '0:00'}
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                 {hasNextEpisode && onNextEpisode && (
                   <button
                     type="button"
                     onClick={onNextEpisode}
                     aria-label="Play next episode"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/15 hover:bg-[#E50914] text-white font-semibold transition cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded bg-white/15 hover:bg-[#E50914] text-white font-semibold transition cursor-pointer"
                   >
                     <SkipForward className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Next Ep</span>
                   </button>
                 )}
 
+                {hasAudioSelector && (
+                  <select
+                    value={selectedAudioValue}
+                    disabled={audioSwitching}
+                    onFocus={handleControlFocus}
+                    onBlur={handleControlBlur}
+                    onChange={(e) => handleUnifiedAudioChange(e.target.value)}
+                    aria-label="Audio language"
+                    className={`${
+                      effectiveFullscreen ? 'block' : 'hidden sm:block'
+                    } rounded-full bg-white/[0.12] border border-white/[0.16] px-3 py-1 text-[11px] font-semibold text-white focus:outline-none focus:border-white/50 disabled:opacity-50 max-w-[132px] truncate`}
+                  >
+                    {(hasAudioDubs ? audioDubs : audioTracks).map((item) => {
+                      const val = hasAudioDubs ? item.subjectId : item.id;
+                      return (
+                        <option key={val} value={val}>
+                          {item.label}
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
+
                 <select
                   value={playbackRate}
+                  onFocus={handleControlFocus}
+                  onBlur={handleControlBlur}
                   onChange={(e) => setPlaybackRate(Number(e.target.value))}
                   aria-label="Playback speed"
-                  className="rounded bg-black/70 border border-white/20 px-1.5 py-1 text-[11px] text-white focus:outline-none focus:border-[#E50914]"
+                  className="rounded-full bg-white/[0.12] border border-white/[0.16] px-2.5 py-1 text-[11px] font-semibold text-white focus:outline-none focus:border-white/50 shrink-0"
                 >
                   {SPEEDS.map((spd) => (
                     <option key={spd} value={spd}>
@@ -956,7 +1063,7 @@ export default function VideoPlayer({
                   type="button"
                   onClick={toggleFullscreen}
                   aria-label={effectiveFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-                  className="p-1.5 rounded-md hover:bg-white/15 transition cursor-pointer"
+                  className="p-1.5 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
                 >
                   {effectiveFullscreen ? (
                     <Minimize2 className="w-4 h-4" />
@@ -1009,8 +1116,8 @@ export default function VideoPlayer({
         (sources.length > 1 ||
           hlsLevels.length > 0 ||
           subtitles.length > 0 ||
-          audioTracks.length > 1) && (
-        <div className="px-4 py-2.5 bg-[#0d0d0d] border-t border-white/10 flex flex-wrap items-center gap-3 text-xs">
+          hasAudioSelector) && (
+        <div className="px-3 sm:px-4 py-2.5 bg-[#0d0d0d] border-t border-white/10 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
           {sources.length > 1 && (
             <label className="inline-flex items-center gap-1.5 text-[#B3B3B3]">
               <span>Source:</span>
@@ -1066,20 +1173,24 @@ export default function VideoPlayer({
             </label>
           )}
 
-          {audioTracks.length > 1 && (
+          {hasAudioSelector && (
             <label className="inline-flex items-center gap-1.5 text-[#B3B3B3]">
               <Volume2 className="w-3.5 h-3.5 text-[#E50914]" />
               <select
-                value={activeAudioId}
-                onChange={(e) => handleAudioChange(e.target.value)}
+                value={selectedAudioValue}
+                disabled={audioSwitching}
+                onChange={(e) => handleUnifiedAudioChange(e.target.value)}
                 aria-label="Audio track"
-                className="rounded bg-[#181818] border border-white/15 px-2 py-1 text-white focus:outline-none focus:border-[#E50914]"
+                className="rounded bg-[#181818] border border-white/15 px-2 py-1 text-white focus:outline-none focus:border-[#E50914] disabled:opacity-50"
               >
-                {audioTracks.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
+                {(hasAudioDubs ? audioDubs : audioTracks).map((item) => {
+                  const val = hasAudioDubs ? item.subjectId : item.id;
+                  return (
+                    <option key={val} value={val}>
+                      {item.label}
+                    </option>
+                  );
+                })}
               </select>
             </label>
           )}

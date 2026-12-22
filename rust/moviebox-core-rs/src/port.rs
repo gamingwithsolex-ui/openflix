@@ -7,7 +7,108 @@
 
 use url::Url;
 
+#[cfg(test)]
 const MOVIEBOX_SECRET_B64: &str = "76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O";
+// Pre-decoded bytes of MOVIEBOX_SECRET_B64 (30 bytes) to skip atob_decode on every signature call.
+const MOVIEBOX_SECRET_BYTES: [u8; 30] = [
+    0xef, 0xa8, 0x91, 0x97, 0x4e, 0xec, 0xd3, 0x14, 0x8d, 0xf6, 0x3a, 0xa6, 0x11, 0x60, 0x2d, 0xef,
+    0xd1, 0x01, 0x25, 0x9b, 0xa5, 0x21, 0x02, 0x2c, 0x57, 0xae, 0x05, 0x66, 0xbd, 0x8e,
+];
+
+fn contains_ascii_ci(hay: &[u8], needle_lower: &[u8]) -> bool {
+    let Some(&first) = needle_lower.first() else {
+        return true;
+    };
+    let nlen = needle_lower.len();
+    if nlen > hay.len() {
+        return false;
+    }
+    let first_upper = first.to_ascii_uppercase();
+    let last = hay.len() - nlen;
+    let mut i = 0;
+    while i <= last {
+        let b = hay[i];
+        if (b == first || b == first_upper) && hay[i..i + nlen].eq_ignore_ascii_case(needle_lower) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn ends_with_ascii_ci(hay: &[u8], suffix_lower: &[u8]) -> bool {
+    let slen = suffix_lower.len();
+    if hay.len() < slen {
+        return false;
+    }
+    hay[hay.len() - slen..].eq_ignore_ascii_case(suffix_lower)
+}
+
+fn is_allowed_host_bytes(host: &[u8]) -> bool {
+    ALLOWED_SUFFIXES.iter().any(|s| {
+        let sb = s.as_bytes();
+        host.eq_ignore_ascii_case(sb)
+            || (host.len() > sb.len()
+                && host[host.len() - sb.len() - 1] == b'.'
+                && host[host.len() - sb.len()..].eq_ignore_ascii_case(sb))
+    })
+}
+
+fn is_trap_stream_ref(raw_url: &str) -> bool {
+    if raw_url.trim().is_empty() {
+        return true;
+    }
+    let b = raw_url.as_bytes();
+    if TRAP_FRAGMENTS
+        .iter()
+        .any(|frag| contains_ascii_ci(b, frag.as_bytes()))
+    {
+        return true;
+    }
+    contains_ascii_ci(b, b"macdn.aoneroom.com") && contains_ascii_ci(b, b"/other/")
+}
+
+fn push_u64(out: &mut String, mut n: u64) {
+    if n == 0 {
+        out.push('0');
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    while n > 0 {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    if let Ok(s) = std::str::from_utf8(&buf[i..]) {
+        out.push_str(s);
+    }
+}
+
+fn hmac_md5_raw_key(key_raw: &[u8], msg: &[u8]) -> [u8; 16] {
+    let norm_hash;
+    let norm_key: &[u8] = if key_raw.len() > 64 {
+        norm_hash = md5_bytes(key_raw);
+        &norm_hash
+    } else {
+        key_raw
+    };
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for (i, &kb) in norm_key.iter().enumerate() {
+        ipad[i] ^= kb;
+        opad[i] ^= kb;
+    }
+    let mut inner = Vec::with_capacity(64 + msg.len());
+    inner.extend_from_slice(&ipad);
+    inner.extend_from_slice(msg);
+    let inner_hash = md5_bytes(&inner);
+
+    let mut outer = [0u8; 80];
+    outer[..64].copy_from_slice(&opad);
+    outer[64..].copy_from_slice(&inner_hash);
+    md5_bytes(&outer)
+}
 const ALLOWED_SUFFIXES: &[&str] = &["hakunaymatata.com", "aoneroom.com", "inmoviebox.com"];
 const TRAP_FRAGMENTS: &[&str] = &[
     "notice.mp4",
@@ -225,29 +326,7 @@ pub fn md5_hex(input: String) -> Result<String, String> {
 /// Port of `hmacMd5FromBase64Key` (`shared/movieboxCore.mjs:118`).
 pub fn hmac_md5_from_base64_key(key_b64: String, message: String) -> Result<String, String> {
     let key_raw = atob_decode(&key_b64)?;
-    let norm_hash;
-    let norm_key: &[u8] = if key_raw.len() > 64 {
-        norm_hash = md5_bytes(&key_raw);
-        &norm_hash
-    } else {
-        &key_raw
-    };
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for (i, &kb) in norm_key.iter().enumerate() {
-        ipad[i] ^= kb;
-        opad[i] ^= kb;
-    }
-    let msg = message.as_bytes();
-    let mut inner = Vec::with_capacity(64 + msg.len());
-    inner.extend_from_slice(&ipad);
-    inner.extend_from_slice(msg);
-    let inner_hash = md5_bytes(&inner);
-
-    let mut outer = [0u8; 80];
-    outer[..64].copy_from_slice(&opad);
-    outer[64..].copy_from_slice(&inner_hash);
-    Ok(btoa_encode(&md5_bytes(&outer)))
+    Ok(btoa_encode(&hmac_md5_raw_key(&key_raw, message.as_bytes())))
 }
 
 /// Port of `generateMovieBoxClientToken` (`shared/movieboxCore.mjs:145`).
@@ -268,43 +347,69 @@ pub fn generate_movie_box_signature(
     timestamp: Option<f64>,
 ) -> Result<String, String> {
     let parsed = Url::parse(&request_url).map_err(|_| "TypeError: Invalid URL".to_string())?;
-    let mut pairs: Vec<(String, String)> = parsed
-        .query_pairs()
-        .map(|(k, v)| (k.into_owned(), v.into_owned()))
-        .collect();
-    pairs.sort_by(|a, b| a.0.cmp(&b.0));
-    let sorted = pairs
-        .iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect::<Vec<_>>()
-        .join("&");
-    let resource = if sorted.is_empty() {
-        parsed.path().to_string()
+    let ts_val = timestamp.unwrap_or(0.0);
+    let ts = js_num_str(ts_val);
+
+    let mut canonical = String::with_capacity(request_url.len() + 128);
+    if method.is_empty() {
+        canonical.push_str("GET");
+    } else if method
+        .bytes()
+        .all(|b| b.is_ascii() && !b.is_ascii_lowercase())
+    {
+        canonical.push_str(&method);
     } else {
-        format!("{}?{sorted}", parsed.path())
-    };
-    let body = body_str.unwrap_or_default();
-    let body_md5 = if body.is_empty() {
-        String::new()
+        canonical.push_str(&method.to_uppercase());
+    }
+    canonical.push_str("\napplication/json\napplication/json;charset=UTF-8\n");
+
+    let body = body_str.as_deref().unwrap_or("");
+    let body_md5_buf;
+    let body_md5_hex = if body.is_empty() {
+        ""
     } else {
-        to_hex_lower(&md5_bytes(slice_utf16_units(&body, 0x19000).as_bytes()))
+        let utf16_len = if body.is_ascii() {
+            body.len()
+        } else {
+            body.encode_utf16().count()
+        };
+        push_u64(&mut canonical, utf16_len as u64);
+        body_md5_buf = to_hex_lower(&md5_bytes(slice_utf16_units(body, 0x19000).as_bytes()));
+        body_md5_buf.as_str()
     };
-    let ts = js_num_str(timestamp.unwrap_or(0.0));
-    let meth = if method.is_empty() {
-        "GET".to_string()
-    } else {
-        method.to_uppercase()
-    };
-    let body_len = if body.is_empty() {
-        String::new()
-    } else {
-        body.encode_utf16().count().to_string()
-    };
-    let canonical = format!(
-        "{meth}\napplication/json\napplication/json;charset=UTF-8\n{body_len}\n{ts}\n{body_md5}\n{resource}"
-    );
-    let sig_b64 = hmac_md5_from_base64_key(MOVIEBOX_SECRET_B64.to_string(), canonical)?;
-    Ok(format!("{ts}|2|{sig_b64}"))
+    canonical.push('\n');
+    canonical.push_str(&ts);
+    canonical.push('\n');
+    canonical.push_str(body_md5_hex);
+    canonical.push('\n');
+    canonical.push_str(parsed.path());
+
+    if parsed.query().is_some() {
+        let mut pairs: Vec<(std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>)> =
+            parsed.query_pairs().collect();
+        if !pairs.is_empty() {
+            pairs.sort_by(|a, b| a.0.cmp(&b.0));
+            canonical.push('?');
+            for (i, (k, v)) in pairs.iter().enumerate() {
+                if i > 0 {
+                    canonical.push('&');
+                }
+                canonical.push_str(k);
+                canonical.push('=');
+                canonical.push_str(v);
+            }
+        }
+    }
+
+    let sig_b64 = btoa_encode(&hmac_md5_raw_key(
+        &MOVIEBOX_SECRET_BYTES,
+        canonical.as_bytes(),
+    ));
+    let mut out = String::with_capacity(ts.len() + 3 + sig_b64.len());
+    out.push_str(&ts);
+    out.push_str("|2|");
+    out.push_str(&sig_b64);
+    Ok(out)
 }
 
 /// Port of `isAllowedMovieBoxMediaUrl` (`shared/movieboxCore.mjs:183`).
@@ -321,36 +426,35 @@ pub fn is_allowed_movie_box_media_url(raw_url: String) -> Result<bool, String> {
     let Some(host) = parsed.host_str() else {
         return Ok(false);
     };
-    let host_lower = host.to_lowercase();
-    Ok(ALLOWED_SUFFIXES
-        .iter()
-        .any(|s| host_lower == *s || host_lower.ends_with(&format!(".{s}"))))
+    Ok(is_allowed_host_bytes(host.as_bytes()))
 }
 
 /// Port of `isTrapStreamUrl` (`shared/movieboxCore.mjs:199`).
 pub fn is_trap_stream_url(raw_url: String) -> Result<bool, String> {
-    if raw_url.trim().is_empty() {
-        return Ok(true);
-    }
-    let lower = raw_url.to_lowercase();
-    if TRAP_FRAGMENTS.iter().any(|frag| lower.contains(frag)) {
-        return Ok(true);
-    }
-    Ok(lower.contains("macdn.aoneroom.com") && lower.contains("/other/"))
+    Ok(is_trap_stream_ref(&raw_url))
 }
 
 /// Port of `isPlayableDirectMediaUrl` (`shared/movieboxCore.mjs:210`).
 pub fn is_playable_direct_media_url(raw_url: String) -> Result<bool, String> {
-    if !is_allowed_movie_box_media_url(raw_url.clone())? || is_trap_stream_url(raw_url.clone())? {
+    if raw_url.trim().is_empty() || is_trap_stream_ref(&raw_url) {
         return Ok(false);
     }
     let Ok(parsed) = Url::parse(&raw_url) else {
         return Ok(false);
     };
-    let path_lower = parsed.path().to_lowercase();
-    Ok(path_lower.ends_with(".mp4")
-        || path_lower.ends_with(".m3u8")
-        || path_lower.contains("/resource/"))
+    if parsed.scheme() != "https" {
+        return Ok(false);
+    }
+    let Some(host) = parsed.host_str() else {
+        return Ok(false);
+    };
+    if !is_allowed_host_bytes(host.as_bytes()) {
+        return Ok(false);
+    }
+    let path = parsed.path().as_bytes();
+    Ok(ends_with_ascii_ci(path, b".mp4")
+        || ends_with_ascii_ci(path, b".m3u8")
+        || contains_ascii_ci(path, b"/resource/"))
 }
 
 #[cfg(test)]
@@ -372,6 +476,18 @@ mod tests {
             !is_allowed_movie_box_media_url("https://evil-hakunaymatata.com/a.mp4".into()).unwrap()
         );
         assert!(is_trap_stream_url("https://macdn.aoneroom.com/other/x.mp4".into()).unwrap());
+        let sig = generate_movie_box_signature(
+            "GET".into(),
+            "https://apig.inmoviebox.com/search?a=1&B=2".into(),
+            None,
+            Some(1_700_000_000_000.0),
+        )
+        .unwrap();
+        assert_eq!(
+            atob_decode(MOVIEBOX_SECRET_B64).unwrap(),
+            MOVIEBOX_SECRET_BYTES
+        );
+        assert!(sig.starts_with("1700000000000|2|"));
     }
 
     proptest! {

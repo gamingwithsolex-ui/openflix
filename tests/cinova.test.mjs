@@ -428,6 +428,20 @@ test('pure-JS MovieBox MD5, HMAC-MD5, signing, subject scoring, and stream extra
   assert.equal(
     mbRs.generateMovieBoxSignature(
       'GET',
+      'https://apig.inmoviebox.com/wefeed-mobile-bff/search?a=1&B=2',
+      '',
+      1700000000000
+    ),
+    mbCore.generateMovieBoxSignature(
+      'GET',
+      'https://apig.inmoviebox.com/wefeed-mobile-bff/search?a=1&B=2',
+      '',
+      1700000000000
+    )
+  );
+  assert.equal(
+    mbRs.generateMovieBoxSignature(
+      'GET',
       'https://apig.inmoviebox.com/wefeed-mobile-bff/search?page=1&host=apig.inmoviebox.com',
       '',
       1700000000000
@@ -1748,7 +1762,19 @@ test('Rust netmirror-url-rs and seo-core-rs match pure-JS cores identically', as
   assert.equal(seoRs.isKnownRoutePath('/download%20app'), seoCore.isKnownRoutePath('/download%20app'));
   assert.equal(seoRs.isKnownRoutePath('/%E0%A4%A'), seoCore.isKnownRoutePath('/%E0%A4%A'));
   assert.equal(seoRs.getPathForTab('search', ' a b '), seoCore.getPathForTab('search', ' a b '));
+  assert.equal(seoRs.getPathForTab('toString', ''), seoCore.getPathForTab('toString', ''));
   assert.equal(seoRs.getPathForTitle('tv', 1396), seoCore.getPathForTitle('tv', 1396));
+  assert.equal(seoRs.parseTitlePath('/ta\u00e9'), seoCore.parseTitlePath('/ta\u00e9'));
+  assert.equal(nmRs.resolveNetMirrorTargetUrlString('/netmirror/movie?', '/netmirror', 'https://netmirror.live'), nmCore.resolveNetMirrorTargetUrlString('/netmirror/movie?', '/netmirror', 'https://netmirror.live'));
+
+  // Regression: SEO injector must NOT expand $` replacement patterns (exponential HTML DoS)
+  const { buildSeoPayload, injectSeoIntoHtml } = await import('../shared/seoMetadata.mjs');
+  const bombQuery = '$`'.repeat(30);
+  const seoPayload = buildSeoPayload({ pathname: '/search', searchQuery: bombQuery });
+  const baseHtml = '<!doctype html><html><head><title>X</title><meta name="description" content="" /><meta name="robots" content="" /><link rel="canonical" href="" /><meta property="og:type" content="" /><meta property="og:title" content="" /><meta property="og:description" content="" /><meta property="og:url" content="" /><meta property="og:image" content="" /><meta name="twitter:title" content="" /><meta name="twitter:description" content="" /><meta name="twitter:image" content="" /><script type="application/ld+json">{}</script></head><body><noscript></noscript></body></html>';
+  const injected = injectSeoIntoHtml(baseHtml, seoPayload);
+  assert.ok(injected.length < 20_000, `Expected bounded HTML, got ${injected.length} bytes`);
+  assert.ok(injected.includes('$`'));
 });
 
 test('user library storage isolates owners, clears on switch/logout, and login never merges shared history', () => {
@@ -2063,6 +2089,77 @@ test('MovieBox H5 TV resolver handles season-suffixed search titles, player Refe
       { titles: ['The Witcher'], year: '2019', mediaType: 'tv', season: 4 }
     );
     assert.equal(witcherS4[0]?.subjectId, 'w-4');
+
+    // Reject shorter prefix mismatch ("AVENGERS" 2025 for "Avengers: Doomsday" 2026) while matching
+    // single-char transliterations ("Esref Tek" for "Eshref Tek" 2026) and edition suffixes.
+    assert.deepEqual(
+      rankMovieBoxSubjects(
+        [{ subjectId: 'avg-25', title: 'AVENGERS', subjectType: 1, releaseDate: '2025-08-24', hasResource: true }],
+        { titles: ['Avengers: Doomsday'], year: '2026', mediaType: 'movie' }
+      ),
+      []
+    );
+    const esrefMatch = rankMovieBoxSubjects(
+      [{ subjectId: 'esref', title: 'Esref Tek', subjectType: 2, releaseDate: '2026-12-15', hasResource: true }],
+      { titles: ['Eshref Tek'], year: '2026', mediaType: 'tv', season: 1 }
+    );
+    assert.equal(esrefMatch[0]?.subjectId, 'esref');
+    const extendedMatch = rankMovieBoxSubjects(
+      [{ subjectId: 'nwh', title: 'Spider-Man: No Way Home', subjectType: 1, releaseDate: '2021-12-17', hasResource: true }],
+      { titles: ['Spider-Man: No Way Home Extended'], year: '2021', mediaType: 'movie' }
+    );
+    assert.equal(extendedMatch[0]?.subjectId, 'nwh');
+
+    // Relay honors ?refresh=1 to bypass cached /resolve responses
+    let relayHits = 0;
+    const refreshRelay = createRelayServer({
+      fetchImpl: async (reqUrl) => {
+        const u = String(reqUrl);
+        if (u.includes('/media-player/get-domain')) {
+          return new Response(JSON.stringify({ code: 0, data: 'https://mzfi.me/' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json', 'set-cookie': 'token=tok-r; Path=/' },
+          });
+        }
+        if (u.includes('/subject/search')) {
+          relayHits += 1;
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              data: {
+                items: [
+                  { subjectId: '777', detailPath: 'fresh-title-x1', title: 'Fresh Title', subjectType: 1, releaseDate: '2026-12-10', hasResource: true },
+                ],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (u.includes('/subject/play')) {
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              data: { streams: [{ id: 's1', url: `https://bcdnxw.hakunaymatata.com/v${relayHits}.mp4`, resolutions: '1080', codecName: 'H264', duration: 5400 }] },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ code: 0, data: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      },
+    });
+    await new Promise((r) => refreshRelay.listen(0, '127.0.0.1', r));
+    try {
+      const rPort = refreshRelay.address().port;
+      const first = await fetch(`http://127.0.0.1:${rPort}/resolve?title=Fresh%20Title&year=2026&mediaType=movie`).then((r) => r.json());
+      const cached = await fetch(`http://127.0.0.1:${rPort}/resolve?title=Fresh%20Title&year=2026&mediaType=movie`).then((r) => r.json());
+      const forced = await fetch(`http://127.0.0.1:${rPort}/resolve?title=Fresh%20Title&year=2026&mediaType=movie&refresh=1`).then((r) => r.json());
+      assert.match(first.sources[0].url, /v1\.mp4/);
+      assert.match(cached.sources[0].url, /v1\.mp4/);
+      assert.match(forced.sources[0].url, /v2\.mp4/);
+      assert.equal(relayHits, 2);
+    } finally {
+      await new Promise((r) => refreshRelay.close(r));
+    }
   } finally {
     if (prevTmdbToken === undefined) delete process.env.TMDB_ACCESS_TOKEN;
     else process.env.TMDB_ACCESS_TOKEN = prevTmdbToken;
@@ -2097,7 +2194,7 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   assert.equal(dlPayload.canonicalUrl, 'https://cinova.coderxx.workers.dev/download');
   const appSchemaNode = dlPayload.jsonLdGraph.find((n) => n['@type'] === 'SoftwareApplication');
   assert.ok(appSchemaNode);
-  assert.equal(appSchemaNode.softwareVersion, '1.4.0');
+  assert.equal(appSchemaNode.softwareVersion, '1.4.2');
 
   const apkStat = fs.statSync(path.resolve(process.cwd(), 'public', 'cinova.apk'));
   assert.ok(apkStat.size > 100_000, 'public/cinova.apk should contain the built release APK');
@@ -2137,17 +2234,17 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   assert.equal(workerApkRes.headers.get('Content-Type'), 'application/vnd.android.package-archive');
   assert.equal(
     workerApkRes.headers.get('Content-Disposition'),
-    'attachment; filename="CINOVA-v1.4.0.apk"'
+    'attachment; filename="CINOVA-v1.4.2.apk"'
   );
 
-  // Legacy APK (v1.0.0 / v1.1.0 / v1.2.0 / v1.3.0 / custom OEM WebView) update banner, Android v1.4.0 detection, & external browser opener
+  // Legacy APK (v1.0.0 .. v1.4.1) update banner, Android v1.4.2 detection, & external browser opener
   const {
     detectLegacyCinovaAndroidApp,
     getCinovaAppUpdateState,
     LATEST_ANDROID_APP_VERSION,
     openDownloadPageInBrowser,
   } = await import('../src/utils/appVersion.js');
-  assert.equal(LATEST_ANDROID_APP_VERSION, '1.4.0');
+  assert.equal(LATEST_ANDROID_APP_VERSION, '1.4.2');
   assert.equal(
     detectLegacyCinovaAndroidApp({
       win: { matchMedia: () => ({ matches: false }) },
@@ -2280,6 +2377,19 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
       nav: {
         userAgent:
           'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.4.0',
+      },
+    }),
+    true
+  );
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: {
+        CinovaApp: { getVersionCode: () => 6, getVersionName: () => '1.4.2' },
+        matchMedia: () => ({ matches: false }),
+      },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.4.2',
       },
     }),
     false
@@ -2597,7 +2707,7 @@ test('TMDB canonical param sorting, slimTmdbDetailPayload, KV SWR envelope, getT
   assert.equal(edgeHitB.headers.get('Access-Control-Allow-Origin'), null);
   assert.equal(edgeHitB.headers.get('Access-Control-Allow-Credentials'), null);
   assert.equal(edgeHitB.headers.get('Pragma'), null);
-  assert.equal(edgeHitB.headers.get('Vary'), null);
+  assert.equal(edgeHitB.headers.get('Vary'), 'Origin');
   assert.equal((await edgeHitB.json()).results[0].id, 2);
 
   // Unexpected query params (e.g. ?cb=1) must NOT trigger KV writes
@@ -2610,6 +2720,40 @@ test('TMDB canonical param sorting, slimTmdbDetailPayload, KV SWR envelope, getT
     await Promise.all(waited.splice(0));
   }
   assert.equal(staleKvMap.size, kvSizeBefore);
+
+  // Regression: duplicate ?page=1&page=999 must NOT persist to KV
+  const dupRes = await handler(
+    new Request('https://cinova.example/api/tmdb/movie/popular?page=1&page=999&language=en-US')
+  );
+  assert.equal(dupRes.status, 200);
+  while (waited.length > 0) {
+    await Promise.all(waited.splice(0));
+  }
+  assert.equal(staleKvMap.size, kvSizeBefore);
+
+  // Regression: invalid TMDB path outside allowlist or with double slashes must return 400
+  const badPathRes = await handler(
+    new Request('https://cinova.example/api/tmdb/account/123')
+  );
+  assert.equal(badPathRes.status, 400);
+  const dblSlashRes = await handler(
+    new Request('https://cinova.example/api/tmdb/movie//popular')
+  );
+  assert.equal(dblSlashRes.status, 400);
+
+  // Regression: fresh KV-HIT caps Edge Cache max-age to remaining TTL (never doubles TTL)
+  const freshNearExpiryKey = 'tmdb:https://api.themoviedb.org/3/tv/popular?language=en-US&page=1';
+  staleKvMap.set(freshNearExpiryKey, wrapTmdbKvEntry({ results: [{ id: 9 }] }, Date.now() - 1790_000));
+  const kvHitRes = await handler(
+    new Request('https://cinova.example/api/tmdb/tv/popular?language=en-US&page=1')
+  );
+  assert.equal(kvHitRes.headers.get('X-Cache'), 'KV-HIT');
+  const kvHitMaxAge = Number((kvHitRes.headers.get('Cache-Control') || '').match(/max-age=(\d+)/)?.[1] || 0);
+  assert.ok(kvHitMaxAge > 0 && kvHitMaxAge <= 15, `Expected remaining TTL <= 15s, got ${kvHitMaxAge}s`);
+  while (waited.length > 0) {
+    await Promise.all(waited.splice(0));
+  }
+  assert.equal(staleKvMap.size, kvSizeBefore + 1);
 
   // getTitleHeroMeta requests lightweight append_to_response and dedups concurrent signal callers
   const prevFetch2 = globalThis.fetch;
@@ -3145,7 +3289,7 @@ test('Server 1 media proxy bounds open-ended MP4 ranges and VideoPlayer avoids e
   );
 });
 
-test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQUIRED while allowing v1.4.0, browsers, and /download', async () => {
+test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQUIRED while allowing v1.4.2, browsers, and /download', async () => {
   const { createApiHandler } = await import('../shared/apiHandlers.mjs');
   const { inspectCinovaAppRequest } = await import('../shared/appUpdatePolicy.mjs');
   const { default: workerModule } = await import('../worker/index.mjs');
@@ -3173,6 +3317,20 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   assert.equal(
     inspectCinovaAppRequest({
       'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.4.0',
+    }).isBlocked,
+    true
+  );
+  assert.equal(
+    inspectCinovaAppRequest({
+      'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.4.1',
+    }).isBlocked,
+    true
+  );
+  assert.equal(
+    inspectCinovaAppRequest({
+      'user-agent': 'CinovaApp/1.4.2 (Android; Native Rust)',
+      'x-cinova-app-version': '1.4.2',
+      'x-cinova-version-code': '6',
     }).isBlocked,
     false
   );
@@ -3226,7 +3384,7 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
     const body = await blockedApi.json();
     assert.equal(body.code, 'APP_UPDATE_REQUIRED');
     assert.equal(body.updateRequired, true);
-    assert.equal(body.minVersion, '1.4.0');
+    assert.equal(body.minVersion, '1.4.2');
   }
 
   // Legacy client JS signal (v1.0.0 unbranded WebView) is also rejected by backend with 426
@@ -3247,7 +3405,7 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   );
   assert.equal(versionRes.status, 200);
   const versionJson = await versionRes.json();
-  assert.equal(versionJson.minVersion, '1.4.0');
+  assert.equal(versionJson.minVersion, '1.4.2');
   assert.equal(versionJson.client.isBlocked, true);
 
   const healthRes = await handler(
@@ -3328,7 +3486,11 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
 
   const allowedLatestHome = await workerModule.fetch(
     new Request('https://cinova.coderxx.workers.dev/', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.4.0' },
+      headers: {
+        'User-Agent': 'CinovaApp/1.4.2 (Android; Native Rust)',
+        'X-Cinova-App-Version': '1.4.2',
+        'X-Cinova-Version-Code': '6',
+      },
     }),
     env,
     ctx
@@ -3336,24 +3498,26 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   assert.equal(allowedLatestHome.status, 200);
   assert.match(allowedLatestHome.headers.get('Accept-CH') || '', /Sec-CH-UA/);
 
-  // CinovaApp/1.3.0 gets 426 on / and 302 -> /cinova.apk on /download
-  const blockedV13Home = await workerModule.fetch(
-    new Request('https://cinova.coderxx.workers.dev/', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.3.0' },
-    }),
-    env,
-    ctx
-  );
-  assert.equal(blockedV13Home.status, 426);
-  const redirectedV13Download = await workerModule.fetch(
+  // Versions below 1.4.2 (including 1.3.0 and 1.4.0) are blocked with 426; /download redirects or stays reachable
+  for (const oldVer of ['1.3.0', '1.4.0']) {
+    const blockedOldHome = await workerModule.fetch(
+      new Request('https://cinova.coderxx.workers.dev/', {
+        headers: { 'User-Agent': `Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/${oldVer}` },
+      }),
+      env,
+      ctx
+    );
+    assert.equal(blockedOldHome.status, 426, `CinovaApp/${oldVer} must be blocked with 426`);
+  }
+  const redirectedOldDownload = await workerModule.fetch(
     new Request('https://cinova.coderxx.workers.dev/download', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0 Mobile CinovaApp/1.3.0' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.3.0' },
     }),
     env,
     ctx
   );
-  assert.equal(redirectedV13Download.status, 302);
-  assert.equal(redirectedV13Download.headers.get('Location'), 'https://cinova.coderxx.workers.dev/cinova.apk');
+  assert.equal(redirectedOldDownload.status, 302);
+  assert.equal(redirectedOldDownload.headers.get('Location'), 'https://cinova.coderxx.workers.dev/cinova.apk');
 
   // Frontend ForceUpdateGate verification
   const appJsx = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.jsx'), 'utf8');
@@ -3718,6 +3882,53 @@ test('Firebase Web Crypto JWT verifier, D1 backup recovery codes, session revoca
       'https://lh3.googleusercontent.com/a/alice-avatar=s96-c'
     );
 
+    // Pre-account takeover defense: linking verified Firebase email to an unverified local
+    // account must revoke prior session cookies, wipe the old password, and delete old recovery codes.
+    const preLinkCookieRes = await handler(
+      new Request('https://cinova.example/api/user/state', {
+        headers: { Cookie: regCookie },
+      })
+    );
+    assert.equal(preLinkCookieRes.status, 401, 'Pre-link cookie must be revoked on unverified email link');
+
+    const oldPassLoginRes = await handler(
+      new Request('https://cinova.example/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'alice@cinova.test',
+          password: 'InitialPassword123',
+        }),
+      })
+    );
+    assert.equal(oldPassLoginRes.status, 401, 'Pre-link password must be wiped on unverified email link');
+
+    const oldCodeResetRes = await handler(
+      new Request('https://cinova.example/api/auth/recovery/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'alice@cinova.test',
+          recoveryCode: regJson.recoveryCodes[0],
+          newPassword: 'AttackerPassword456',
+        }),
+      })
+    );
+    assert.equal(oldCodeResetRes.status, 401, 'Pre-link recovery codes must be deleted on unverified email link');
+
+    // Legitimate linked Firebase user (now with 0 codes remaining) can regenerate fresh recovery codes
+    const regenRes = await handler(
+      new Request('https://cinova.example/api/auth/recovery-codes/regenerate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: fbCookie },
+        body: JSON.stringify({}),
+      })
+    );
+    assert.equal(regenRes.status, 200);
+    const regenJson = await regenRes.json();
+    assert.equal(regenJson.recoveryCodes.length, 8);
+    assert.notEqual(regenJson.recoveryCodes[0], regJson.recoveryCodes[0]);
+
     // Backup code reset rotates token_version and revokes old pre-reset session cookies
     const resetRes = await handler(
       new Request('https://cinova.example/api/auth/recovery/reset', {
@@ -3725,7 +3936,7 @@ test('Firebase Web Crypto JWT verifier, D1 backup recovery codes, session revoca
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           identifier: 'alice@cinova.test',
-          recoveryCode: regJson.recoveryCodes[0],
+          recoveryCode: regenJson.recoveryCodes[0],
           newPassword: 'RecoveredPassword456',
         }),
       })
@@ -3735,7 +3946,7 @@ test('Firebase Web Crypto JWT verifier, D1 backup recovery codes, session revoca
 
     const staleStateRes = await handler(
       new Request('https://cinova.example/api/user/state', {
-        headers: { Cookie: regCookie },
+        headers: { Cookie: fbCookie },
       })
     );
     assert.equal(staleStateRes.status, 401, 'Pre-reset cookie must be rejected after token_version bump');
@@ -3754,7 +3965,7 @@ test('Firebase Web Crypto JWT verifier, D1 backup recovery codes, session revoca
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           identifier: 'alice@cinova.test',
-          recoveryCode: regJson.recoveryCodes[0],
+          recoveryCode: regenJson.recoveryCodes[0],
           newPassword: 'AnotherPassword789',
         }),
       })
@@ -4052,4 +4263,116 @@ test('TMDB JSON/image proxies retry transient upstream errors cleanly and MovieC
     'utf8'
   );
   assert.match(heroCode, /el\.complete && el\.naturalWidth > 0/);
+});
+
+test('Server 1 MovieBox audio language dubs and tap-to-reveal VideoPlayer controls work cleanly', async () => {
+  const { normalizeMovieBoxDubs, resolveMovieBoxDirect } = await import(
+    '../shared/movieboxProvider.mjs'
+  );
+
+  // normalizeMovieBoxDubs filters out type:1 hardcoded-sub entries, deduplicates, validates IDs/paths, and puts original first
+  const dubs = normalizeMovieBoxDubs([
+    { subjectId: '111', detailPath: 'inc-hi-1', lanCode: 'hi', lanName: 'Hindi dub', type: 0, original: false },
+    { subjectId: '222', detailPath: 'inc-ar-sub', lanCode: 'ar', lanName: 'Arabic sub', type: 1, original: false },
+    { subjectId: '333', detailPath: 'inc-en-1', lanCode: 'en', lanName: 'Original Audio', type: 0, original: true },
+    { subjectId: '111', detailPath: 'inc-hi-dup', lanCode: 'hi', lanName: 'Hindi dub', type: 0, original: false },
+    { subjectId: 'bad-id', detailPath: 'inc-bad', lanCode: 'fr', lanName: 'French dub', type: 0, original: false },
+    { subjectId: '444', detailPath: '../escape', lanCode: 'ta', lanName: 'Tamil dub', type: 0, original: false },
+    { subjectId: '555', detailPath: 'inc-esla', lanCode: 'esla', lanName: 'esla dub', type: 0, original: false },
+  ]);
+  assert.deepEqual(
+    dubs.map((d) => ({ id: d.subjectId, label: d.label, original: d.original })),
+    [
+      { id: '333', label: 'Original (English)', original: true },
+      { id: '111', label: 'Hindi', original: false },
+      { id: '555', label: 'Spanish (LatAm)', original: false },
+    ]
+  );
+
+  // Explicit subjectId + detailPath resolves via 1-hop H5 /subject/play without running /subject/search
+  const calledEndpoints = [];
+  const fakeFetch = async (rawUrl) => {
+    const u = new URL(rawUrl);
+    calledEndpoints.push(u.pathname);
+    if (u.pathname.endsWith('/media-player/get-domain')) {
+      return new Response(JSON.stringify({ data: { url: 'https://mzfi.me' } }), {
+        status: 200,
+        headers: { 'x-user': JSON.stringify({ token: 'tok-test' }) },
+      });
+    }
+    if (u.pathname.endsWith('/subject/play')) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            streams: [
+              { id: 's1', format: 'MP4', resolutions: '720', codecName: 'h264', url: 'https://bcdnxw.hakunaymatata.com/test/movie-hi.mp4', duration: 3600 },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.pathname.endsWith('/detail')) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            subject: {
+              dubs: [
+                { subjectId: '6391474290696802080', detailPath: 'inception-en', lanCode: 'en', lanName: 'Original Audio', type: 0, original: true },
+                { subjectId: '977486567826752424', detailPath: 'inception-hi', lanCode: 'hi', lanName: 'Hindi dub', type: 0, original: false },
+                { subjectId: '3053885418996466528', detailPath: 'inception-ar-sub', lanCode: 'ar', lanName: 'Arabic sub', type: 1, original: false },
+              ],
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.pathname.endsWith('/subject/caption')) {
+      return new Response(JSON.stringify({ data: { captions: [] } }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const dubResult = await resolveMovieBoxDirect({
+    titles: ['Inception'],
+    year: '2010',
+    mediaType: 'movie',
+    subjectId: '977486567826752424',
+    detailPath: 'inception-hi',
+    fetchImpl: fakeFetch,
+    proxyUrls: true,
+  });
+  assert.ok(!calledEndpoints.some((p) => p.endsWith('/subject/search')), 'Should skip /subject/search when subjectId + detailPath are given');
+  assert.equal(dubResult.subjectId, '977486567826752424');
+  assert.equal(dubResult.detailPath, 'inception-hi');
+  assert.equal(dubResult.dubs.length, 2);
+  assert.equal(dubResult.dubs[0].label, 'Original (English)');
+  assert.equal(dubResult.dubs[1].label, 'Hindi');
+
+  // API handler rejects invalid subjectId / detailPath query parameters
+  const { createApiHandler } = await import('../shared/apiHandlers.mjs');
+  const apiHandler = createApiHandler({
+    secrets: { MOVIEBOX_ENABLED: 'true', VITE_TMDB_API_KEY: 'test-key' },
+    fetchImpl: async () => new Response('{}', { status: 200 }),
+  });
+  const badSidRes = await apiHandler(new Request('https://cinova.example/api/streams/movie/27205?subjectId=abc'));
+  assert.equal(badSidRes.status, 400);
+  const badDpRes = await apiHandler(new Request('https://cinova.example/api/streams/movie/27205?detailPath=../evil'));
+  assert.equal(badDpRes.status, 400);
+
+  // VideoPlayer source checks: no eager container onTouchStart race, tap reveals controls, audio selector in overlay & utility bar
+  const videoPlayerCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'VideoPlayer.jsx'),
+    'utf8'
+  );
+  assert.ok(!videoPlayerCode.includes('onTouchStart={scheduleHideControls}'));
+  assert.match(videoPlayerCode, /wasControlsHiddenOnDownRef/);
+  assert.match(videoPlayerCode, /controlsInteractingRef/);
+  assert.match(videoPlayerCode, /aria-label="Audio language"/);
+  assert.match(videoPlayerCode, /audioDubs\.length > 1/);
+  assert.match(videoPlayerCode, /onSelectAudioDub/);
+  assert.match(videoPlayerCode, /z-20 m-auto w-\[72px\] h-\[72px\]/);
+  assert.match(videoPlayerCode, /effectiveFullscreen \? 'block' : 'hidden sm:block'/);
+  assert.match(videoPlayerCode, /whitespace-nowrap shrink-0/);
 });

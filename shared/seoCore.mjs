@@ -79,7 +79,7 @@ export function isKnownRoutePath(pathname = '/') {
  * @returns {string}
  */
 export function getPathForTab(tab, query = '') {
-  const basePath = TAB_TO_PATH[tab] || '/';
+  const basePath = Object.hasOwn(TAB_TO_PATH, tab) ? TAB_TO_PATH[tab] : '/';
   if (tab === 'search' && query && query.trim()) {
     return `/search?q=${encodeURIComponent(query.trim())}`;
   }

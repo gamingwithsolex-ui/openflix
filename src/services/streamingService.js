@@ -4,11 +4,13 @@ const MAX_STREAM_CACHE = 80;
 
 let cachedStatus = null;
 
-function buildStreamCacheKey(mediaType, id, season, episode) {
+function buildStreamCacheKey(mediaType, id, season, episode, subjectId = '', detailPath = '') {
   const type = mediaType === 'tv' ? 'tv' : 'movie';
-  return type === 'tv' && season !== undefined && episode !== undefined
-    ? `${type}-${id}-s${season}e${episode}`
-    : `${type}-${id}`;
+  const base =
+    type === 'tv' && season !== undefined && episode !== undefined
+      ? `${type}-${id}-s${season}e${episode}`
+      : `${type}-${id}`;
+  return subjectId ? `${base}-dub-${subjectId}-${detailPath || 'x'}` : base;
 }
 
 function getCachedStream(key) {
@@ -80,6 +82,8 @@ export async function resolveStreamingSources({
   id,
   season,
   episode,
+  subjectId = '',
+  detailPath = '',
   startAt = 0,
   signal,
   forceRefresh = false,
@@ -89,6 +93,7 @@ export async function resolveStreamingSources({
       authorized: false,
       sources: [],
       subtitles: [],
+      dubs: [],
       providers: [],
       error: null,
       reason: 'Missing title identifier.',
@@ -97,7 +102,9 @@ export async function resolveStreamingSources({
 
   const type = mediaType === 'tv' ? 'tv' : 'movie';
   const safeStart = Number.isFinite(Number(startAt)) && Number(startAt) > 5 ? Math.floor(Number(startAt)) : 0;
-  const cacheKey = buildStreamCacheKey(type, id, season, episode);
+  const safeSubjectId = /^\d{1,32}$/.test(String(subjectId || '')) ? String(subjectId) : '';
+  const safeDetailPath = /^[a-zA-Z0-9._-]{1,160}$/.test(String(detailPath || '')) ? String(detailPath) : '';
+  const cacheKey = buildStreamCacheKey(type, id, season, episode, safeSubjectId, safeDetailPath);
 
   if (!forceRefresh && safeStart === 0) {
     const cached = getCachedStream(cacheKey);
@@ -107,7 +114,10 @@ export async function resolveStreamingSources({
   const params = new URLSearchParams();
   if (type === 'tv' && season !== undefined && season !== null) params.set('season', String(season));
   if (type === 'tv' && episode !== undefined && episode !== null) params.set('episode', String(episode));
+  if (safeSubjectId) params.set('subjectId', safeSubjectId);
+  if (safeDetailPath) params.set('detailPath', safeDetailPath);
   if (safeStart > 0) params.set('startAt', String(safeStart));
+  if (forceRefresh) params.set('refresh', '1');
   const qs = params.toString() ? `?${params.toString()}` : '';
 
   try {
@@ -152,6 +162,9 @@ export async function resolveStreamingSources({
         : [],
       sources: Array.isArray(data.sources) ? data.sources : [],
       subtitles: Array.isArray(data.subtitles) ? data.subtitles : [],
+      subjectId: typeof data.subjectId === 'string' ? data.subjectId : '',
+      detailPath: typeof data.detailPath === 'string' ? data.detailPath : '',
+      dubs: Array.isArray(data.dubs) ? data.dubs : [],
       error: data.error || null,
       reason: data.reason || '',
     };

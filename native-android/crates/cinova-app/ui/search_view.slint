@@ -1,0 +1,428 @@
+import { CinovaTheme } from "theme.slint";
+import { GenreTag, MediaCardItem, PersonCard } from "types.slint";
+import {
+    CinovaIconClose,
+    CinovaIconSearch,
+    CinovaInputField,
+    CinovaPrimaryButton,
+    PosterTile,
+    SectionHeaderBar,
+} from "components.slint";
+
+export component SearchView inherits VerticalLayout {
+    in-out property <string> query: "";
+    in property <bool> is-searching: false;
+    in property <string> search-error: "";
+    in property <string> suggested-title: "";
+    in property <bool> used-fuzzy-fallback: false;
+    in property <[string]> recent-searches;
+    in property <[GenreTag]> matched-genres;
+    in property <int> selected-genre-id: 0;
+    in property <[PersonCard]> people;
+    in property <[MediaCardItem]> results;
+    in property <[MediaCardItem]> trending-suggestions;
+
+    callback query-edited(string);
+    callback search-submitted();
+    callback apply-recent(string);
+    callback remove-recent(string);
+    callback clear-recent();
+    callback select-genre(int, string);
+    callback open-person(int);
+    callback open-details(int, string);
+
+    // Pinned search bar fixed at the top (never scrolls off-screen)
+    Rectangle {
+        background: #0B0B0DF2;
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 10px;
+
+            Text {
+                text: "Search CINOVA";
+                color: CinovaTheme.text-primary;
+                font-family: "Space Grotesk";
+                font-size: 20px;
+                font-weight: 700;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                CinovaInputField {
+                    horizontal-stretch: 1;
+                    placeholder: "Movies, series, actors, genres...";
+                    text <=> root.query;
+                    edited(val) => { root.query-edited(val); }
+                    accepted => { root.search-submitted(); }
+                }
+                if root.query != "": Rectangle {
+                    width: 44px;
+                    height: 46px;
+                    border-radius: 12px;
+                    background: CinovaTheme.surface;
+                    border-width: 1px;
+                    border-color: CinovaTheme.border-subtle;
+                    TouchArea { clicked => { root.query = ""; root.query-edited(""); } }
+                    CinovaIconClose {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        icon-color: CinovaTheme.text-secondary;
+                    }
+                }
+                Rectangle {
+                    width: 46px;
+                    height: 46px;
+                    border-radius: 12px;
+                    background: CinovaTheme.accent;
+                    TouchArea { clicked => { root.search-submitted(); } }
+                    CinovaIconSearch {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 18px;
+                        height: 18px;
+                        icon-color: #FFFFFF;
+                    }
+                }
+            }
+        }
+        Rectangle {
+            y: parent.height - 1px;
+            width: parent.width;
+            height: 1px;
+            background: CinovaTheme.border-subtle;
+        }
+    }
+
+    // Scrollable results / discovery area below the pinned search bar
+    Flickable {
+        vertical-stretch: 1;
+        interactive: true;
+        content-width: self.width;
+
+        VerticalLayout {
+            alignment: start;
+            padding: 16px;
+            padding-bottom: 108px;
+            spacing: 16px;
+
+            if root.recent-searches.length > 0 && root.query == "": VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "Recent Searches";
+                        color: CinovaTheme.text-secondary;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    TouchArea {
+                        width: 60px;
+                        height: 22px;
+                        clicked => { root.clear-recent(); }
+                        Text {
+                            text: "Clear All";
+                            color: CinovaTheme.accent;
+                            font-size: 11px;
+                            horizontal-alignment: right;
+                        }
+                    }
+                }
+                Flickable {
+                    height: 36px;
+                    interactive: true;
+                    content-width: max(self.width, recent-row.preferred-width);
+                    content-height: self.height;
+                    recent-row := HorizontalLayout {
+                        height: parent.height;
+                        alignment: start;
+                        spacing: 8px;
+                        for rs in root.recent-searches: Rectangle {
+                            height: 32px;
+                            width: self.preferred-width;
+                            border-radius: 16px;
+                            background: CinovaTheme.surface;
+                            border-width: 1px;
+                            border-color: CinovaTheme.border-subtle;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: 6px;
+                                TouchArea {
+                                    clicked => { root.apply-recent(rs); }
+                                    Text {
+                                        text: rs;
+                                        color: CinovaTheme.text-primary;
+                                        font-size: 12px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea {
+                                    width: 18px;
+                                    clicked => { root.remove-recent(rs); }
+                                    CinovaIconClose {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 10px;
+                                        height: 10px;
+                                        icon-color: CinovaTheme.text-muted;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.matched-genres.length > 0: VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Matching Genres";
+                    color: CinovaTheme.text-secondary;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+                Flickable {
+                    height: 36px;
+                    interactive: true;
+                    content-width: max(self.width, mgenre-row.preferred-width);
+                    content-height: self.height;
+                    mgenre-row := HorizontalLayout {
+                        height: parent.height;
+                        alignment: start;
+                        spacing: 8px;
+                        for g in root.matched-genres: Rectangle {
+                            height: 32px;
+                            width: self.preferred-width;
+                            border-radius: 16px;
+                            background: root.selected-genre-id == g.id ? CinovaTheme.accent : CinovaTheme.surface;
+                            border-width: 1px;
+                            border-color: CinovaTheme.border-subtle;
+                            TouchArea { clicked => { root.select-genre(g.id, g.name); } }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                Text {
+                                    text: g.name;
+                                    color: #FFFFFF;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.search-error != "": Rectangle {
+                border-radius: 12px;
+                background: CinovaTheme.accent-soft;
+                border-width: 1px;
+                border-color: CinovaTheme.accent;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    Text {
+                        text: root.search-error;
+                        color: #FFFFFF;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    CinovaPrimaryButton {
+                        btn-height: 34px;
+                        label: "Retry Search";
+                        clicked => { root.search-submitted(); }
+                    }
+                }
+            }
+
+            if root.used-fuzzy-fallback && root.suggested-title != "": Rectangle {
+                height: 40px;
+                border-radius: 10px;
+                background: CinovaTheme.accent-soft;
+                border-width: 1px;
+                border-color: CinovaTheme.accent;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text {
+                        text: "Showing closest matches for \"" + root.suggested-title + "\"";
+                        color: CinovaTheme.text-primary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.is-searching: Rectangle {
+                height: 80px;
+                background: transparent;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: "Searching TMDB catalog...";
+                        color: CinovaTheme.text-primary;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            if root.people.length > 0: VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Cast & Creators";
+                    color: CinovaTheme.text-primary;
+                    font-family: "Space Grotesk";
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+                Flickable {
+                    height: 112px;
+                    interactive: true;
+                    content-width: max(self.width, ppl-row.preferred-width);
+                    content-height: self.height;
+                    ppl-row := HorizontalLayout {
+                        height: parent.height;
+                        alignment: start;
+                        spacing: 12px;
+                        for p in root.people: VerticalLayout {
+                            width: 78px;
+                            spacing: 4px;
+                            Rectangle {
+                                width: 68px;
+                                height: 68px;
+                                border-radius: 34px;
+                                clip: true;
+                                background: CinovaTheme.surface-alt;
+                                border-width: 1px;
+                                border-color: CinovaTheme.border-subtle;
+                                TouchArea { clicked => { root.open-person(p.person-id); } }
+                                if p.has-profile: Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: p.profile-img;
+                                    image-fit: cover;
+                                }
+                            }
+                            Text { text: p.name; color: CinovaTheme.text-primary; font-size: 11px; font-weight: 600; overflow: elide; }
+                            Text { text: p.department; color: CinovaTheme.text-muted; font-size: 10px; overflow: elide; }
+                        }
+                    }
+                }
+            }
+
+            if root.results.length > 0: VerticalLayout {
+                spacing: 10px;
+                SectionHeaderBar { title: "Results"; subtitle: root.results.length + " matching titles"; }
+                for item in root.results: Rectangle {
+                    height: 102px;
+                    border-radius: 14px;
+                    background: CinovaTheme.surface;
+                    border-width: 1px;
+                    border-color: CinovaTheme.border-subtle;
+                    TouchArea { clicked => { root.open-details(item.tmdb-id, item.media-type); } }
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 12px;
+                        Rectangle {
+                            width: 60px;
+                            height: 86px;
+                            border-radius: 9px;
+                            clip: true;
+                            background: CinovaTheme.surface-alt;
+                            if item.has-poster: Image {
+                                width: 100%;
+                                height: 100%;
+                                source: item.poster-img;
+                                image-fit: cover;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: item.title;
+                                color: CinovaTheme.text-primary;
+                                font-size: 14px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: (item.media-type == "tv" ? "Series" : "Movie")
+                                    + (item.year != "" ? " - " + item.year : "")
+                                    + (item.rating != "" ? " - " + item.rating + "/10" : "");
+                                color: CinovaTheme.text-secondary;
+                                font-size: 11px;
+                            }
+                            if item.overview != "": Text {
+                                text: item.overview;
+                                color: CinovaTheme.text-muted;
+                                font-size: 11px;
+                                overflow: elide;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !root.is-searching && root.query != "" && root.results.length == 0 && root.search-error == "": Rectangle {
+                height: 120px;
+                border-radius: 14px;
+                background: CinovaTheme.surface;
+                border-width: 1px;
+                border-color: CinovaTheme.border-subtle;
+                VerticalLayout {
+                    alignment: center;
+                    padding: 16px;
+                    spacing: 6px;
+                    Text {
+                        text: "No matching titles found";
+                        color: CinovaTheme.text-primary;
+                        font-size: 14px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Try another title, actor name, or genre.";
+                        color: CinovaTheme.text-secondary;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            // Default trending suggestions so Search area is always rich and loaded
+            if root.query == "" && root.results.length == 0 && root.trending-suggestions.length > 0: VerticalLayout {
+                vertical-stretch: 0;
+                spacing: 10px;
+                SectionHeaderBar { title: "Trending Searches"; subtitle: "Popular movies & series right now"; }
+                Flickable {
+                    height: 236px;
+                    interactive: true;
+                    content-width: max(self.width, tsug-row.preferred-width);
+                    content-height: self.height;
+                    tsug-row := HorizontalLayout {
+                        height: parent.height;
+                        alignment: start;
+                        spacing: 12px;
+                        for item in root.trending-suggestions: PosterTile {
+                            item: item;
+                            clicked(id, mt) => { root.open-details(id, mt); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

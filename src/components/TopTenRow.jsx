@@ -38,12 +38,9 @@ export default function TopTenRow({
     <section className="relative py-5 sm:py-7 group/top10" aria-label={title}>
       <div className="max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-14 mb-4 flex items-baseline justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <span className="px-2 py-1 rounded-md bg-[#E50914] text-[11px] font-bold uppercase tracking-wider text-white">
-            TOP 10
-          </span>
           <h2
             style={{ fontFamily: 'var(--font-display)' }}
-            className="text-lg sm:text-xl font-bold text-white tracking-tight"
+            className="text-[22px] sm:text-2xl font-bold text-white tracking-[-0.02em]"
           >
             {title}
           </h2>
@@ -81,29 +78,17 @@ export default function TopTenRow({
                 aria-label={`Rank ${rank}: ${item.title}`}
                 className="group relative shrink-0 flex items-end pl-10 sm:pl-14 pr-1 py-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914] rounded-lg"
               >
-                {/* Oversized outlined SVG rank number */}
-                <svg
-                  viewBox={rank === 10 ? '0 0 135 160' : '0 0 95 160'}
-                  className="absolute left-0 bottom-1 h-[155px] sm:h-[195px] w-auto pointer-events-none select-none transition-transform duration-300 group-hover:scale-105"
+                {/* Oversized translucent white rank numeral */}
+                <span
                   aria-hidden="true"
+                  className="absolute left-0 bottom-[-4px] w-[70px] sm:w-[82px] text-right font-black leading-none text-[104px] sm:text-[128px] text-white/[0.34] pointer-events-none select-none transition-transform duration-300 group-hover:scale-105 tracking-[-0.04em]"
+                  style={{ fontFamily: 'var(--font-display)' }}
                 >
-                  <text
-                    x="4"
-                    y="148"
-                    fill="#0B0B0D"
-                    stroke="#6B6B6B"
-                    strokeWidth="4"
-                    fontSize="152"
-                    fontWeight="900"
-                    fontFamily="Space Grotesk, Inter, Arial, sans-serif"
-                    letterSpacing="-10"
-                  >
-                    {rank}
-                  </text>
-                </svg>
+                  {rank}
+                </span>
 
                 {/* Overlapping poster */}
-                <div className="relative z-10 w-[126px] sm:w-[152px] aspect-[2/3] rounded-2xl overflow-hidden bg-[#141418] border border-white/10 shadow-2xl transition-transform duration-300 group-hover:-translate-y-1.5 group-hover:border-white/35">
+                <div className="relative z-10 w-[124px] sm:w-[148px] aspect-[2/3] rounded-[14px] overflow-hidden bg-[#1C1C1E] border border-white/[0.12] shadow-2xl transition-transform duration-300 group-hover:-translate-y-1.5 group-hover:border-white/35">
                   {posterUrl ? (
                     <img
                       src={posterUrl}

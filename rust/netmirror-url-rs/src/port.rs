@@ -10,7 +10,11 @@ const DEFAULT_MOUNT: &str = "/netmirror";
 const DEFAULT_ORIGIN: &str = "https://netmirror.live";
 
 fn strip_www_ci(host: &str) -> &str {
-    if host.len() >= 4 && host[..4].eq_ignore_ascii_case("www.") {
+    if host
+        .as_bytes()
+        .get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"www."))
+    {
         &host[4..]
     } else {
         host
@@ -62,7 +66,7 @@ pub fn resolve_net_mirror_target_url_string(
     let Ok(upstream_base) = Url::parse(&origin) else {
         return Ok(None);
     };
-    let candidate = match parsed_req.query() {
+    let candidate = match parsed_req.query().filter(|q| !q.is_empty()) {
         Some(q) => format!("{sub_owned}?{q}"),
         None => sub_owned,
     };
@@ -130,6 +134,10 @@ mod tests {
             resolve_net_mirror_target_url_string("/netmirror/movie/1?a=2".into(), None, None)
                 .unwrap(),
             Some("https://netmirror.live/movie/1?a=2".into())
+        );
+        assert_eq!(
+            resolve_net_mirror_target_url_string("/netmirror/movie?".into(), None, None).unwrap(),
+            Some("https://netmirror.live/movie".into())
         );
         assert_eq!(
             resolve_net_mirror_target_url_string("/netmirror//evil.com/x".into(), None, None)

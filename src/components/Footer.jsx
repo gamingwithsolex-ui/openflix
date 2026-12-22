@@ -55,10 +55,10 @@ export default function Footer({ onNavigate } = {}) {
 
   return (
     <>
-      <footer className="border-t border-white/[0.08] bg-[#09090B] mt-10 pb-24 md:pb-8">
+      <footer className="border-t border-white/[0.10] bg-black mt-10 pb-28 md:pb-10">
         <div className="max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-14 py-9 sm:py-12">
           {/* App Download Banner Card */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 p-4 sm:p-5 rounded-[20px] bg-[#141418] ring-1 ring-white/[0.08] mb-9">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 p-4 sm:p-5 rounded-[18px] bg-[#1C1C1E] border border-white/[0.10] mb-9">
             <span
               aria-hidden="true"
               className="w-12 h-12 rounded-[14px] bg-[#E50914] text-white flex items-center justify-center shrink-0 shadow-[0_6px_18px_rgba(229,9,20,0.35)]"
@@ -98,11 +98,11 @@ export default function Footer({ onNavigate } = {}) {
             <p className="text-sm text-[#A1A1AA] leading-relaxed mt-1.5 mb-4 max-w-2xl">
               Discover trending titles, watch official trailers, explore cast filmographies and keep your Watchlist and Continue Watching in sync across devices.
             </p>
-            <div className="border-b border-white/10">
+            <div className="rounded-[14px] bg-[#1C1C1E] border border-white/[0.10] overflow-hidden divide-y divide-white/[0.10]">
               {FAQ_ITEMS.map((item, idx) => {
                 const isOpen = openFaqIndex === idx;
                 return (
-                  <div key={item.question} className="border-t border-white/10">
+                  <div key={item.question} className="px-4">
                     <button
                       type="button"
                       aria-expanded={isOpen}

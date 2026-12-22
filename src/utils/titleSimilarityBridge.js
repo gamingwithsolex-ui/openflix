@@ -6,6 +6,10 @@ import {
 
 let wasmModule = null;
 let wasmInitPromise = null;
+let wasmFailCount = 0;
+let wasmNextRetryAt = 0;
+const WASM_MAX_RETRIES = 3;
+const WASM_RETRY_COOLDOWN_MS = 60_000;
 
 /**
  * Lazily loads and initializes the compiled Rust/WASM module in browser runtimes.
@@ -14,6 +18,9 @@ let wasmInitPromise = null;
 export function initTitleSimilarityWasm() {
   if (wasmModule) return Promise.resolve(wasmModule);
   if (wasmInitPromise) return wasmInitPromise;
+  if (wasmFailCount >= WASM_MAX_RETRIES || Date.now() < wasmNextRetryAt) {
+    return Promise.resolve(null);
+  }
   if (typeof window === 'undefined' || typeof WebAssembly === 'undefined') {
     return Promise.resolve(null);
   }
@@ -22,10 +29,14 @@ export function initTitleSimilarityWasm() {
     .then(async (mod) => {
       await mod.default();
       wasmModule = mod;
+      wasmFailCount = 0;
+      wasmNextRetryAt = 0;
       return mod;
     })
     .catch(() => {
       wasmInitPromise = null;
+      wasmFailCount += 1;
+      wasmNextRetryAt = Date.now() + WASM_RETRY_COOLDOWN_MS;
       return null;
     });
 
@@ -38,11 +49,15 @@ export function initTitleSimilarityWasm() {
  */
 export function setTitleSimilarityWasm(mod) {
   wasmModule = mod || null;
-  if (!wasmModule) wasmInitPromise = null;
+  if (!wasmModule) {
+    wasmInitPromise = null;
+    wasmFailCount = 0;
+    wasmNextRetryAt = 0;
+  }
 }
 
 function sanitizeSurrogates(value) {
-  const s = String(value ?? '');
+  const s = String(value || '');
   if (typeof s.toWellFormed === 'function') return s.toWellFormed();
   return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
 }
@@ -66,7 +81,7 @@ function packJoined(titles) {
 export function scoreTitleSimilarity(query, title) {
   if (wasmModule) {
     try {
-      return wasmModule.scoreTitleSimilarity(String(query ?? ''), String(title ?? ''));
+      return wasmModule.scoreTitleSimilarity(String(query || ''), String(title || ''));
     } catch {
       // Fall back cleanly if WASM encounters an unsupported input (e.g. lone surrogate)
     }
@@ -83,7 +98,7 @@ export function scoreTitleSimilarity(query, title) {
  */
 export function scoreTitlesBatch(query, titles) {
   if (!Array.isArray(titles) || titles.length === 0) return [];
-  const q = String(query ?? '');
+  const q = String(query || '');
 
   if (wasmModule && titles.length >= 8) {
     try {

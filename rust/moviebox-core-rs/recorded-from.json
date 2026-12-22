@@ -1,9 +1,9 @@
 {
   "unit": "shared/movieboxCore.mjs",
   "files": 1,
-  "fingerprint": "e4196cc3d65211a1",
+  "fingerprint": "14a5800e6d31fd1a",
   "file_sha256": {
-    "shared/movieboxCore.mjs": "29cebe07ddc7b25d5be82d1b8c41dde33c22de3d170fcd13a52a52bacf354f78"
+    "shared/movieboxCore.mjs": "dfa55fd7231f4b6ebbca41c7e7bd9683a810127d43cc42dddd36efd2f61795b8"
   },
   "closure": 2,
   "loosened": {
@@ -21,21 +21,21 @@
     "LC_MESSAGES": null,
     "LANG": null
   },
-  "cases": 1415,
-  "cases_hash": "60a6df54b4ed52ba",
+  "cases": 1364,
+  "cases_hash": "5eb053b6a38c0655",
   "coverage": {
     "lines": 205,
-    "reached": 203,
+    "reached": 199,
     "files": [
       {
         "file": "shared/movieboxCore.mjs",
         "lines": 205,
-        "reached": 203,
-        "missed": "216-217"
+        "reached": 199,
+        "missed": "188-189, 212-213, 216-217"
       }
     ]
   },
-  "generated": 1415,
+  "generated": 1364,
   "dropped": 0,
   "inapplicable": 0,
   "explored": [],
@@ -56,9 +56,7 @@
   "invocation": {
     "args": [
       "record",
-      "c:\\Users\\amal joe\\Downloads\\cinova-mobile-fallbacks-fixed\\cinova\\rust\\moviebox-core-rs",
-      "--inputs",
-      "C:\\Users\\amal joe\\.gemini\\antigravity\\brain\\379c8ef6-803f-44ac-a5ed-2ef8a6806fdd\\scratch\\moviebox_core_inputs.jsonl"
+      "c:\\Users\\amal joe\\Downloads\\cinova-mobile-fallbacks-fixed\\cinova\\rust\\moviebox-core-rs"
     ],
     "cwd": "../../.."
   }

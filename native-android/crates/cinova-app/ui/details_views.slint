@@ -1,0 +1,764 @@
+import { CinovaTheme } from "theme.slint";
+import {
+    CastCard,
+    DownloadQualityOption,
+    DownloadSubtitleOption,
+    EpisodeCard,
+    MediaCardItem,
+    SeasonTab,
+    StreamDubBadge,
+    WatchProviderBadge,
+} from "types.slint";
+import {
+    CinovaGlassButton,
+    CinovaIconBack,
+    CinovaIconClose,
+    CinovaIconDownload,
+    CinovaIconStar,
+    CinovaPrimaryButton,
+    HorizontalPosterRow,
+} from "components.slint";
+
+export component MovieDetailsOverlay inherits Rectangle {
+    in property <bool> is-loading: false;
+    in property <int> tmdb-id: 0;
+    in property <string> media-type: "movie";
+    in property <string> title: "";
+    in property <string> tagline: "";
+    in property <string> year: "";
+    in property <string> runtime-label: "";
+    in property <string> certification: "";
+    in property <string> rating: "";
+    in property <string> genres-label: "";
+    in property <string> overview: "";
+    in property <bool> in-list: false;
+    in property <bool> has-backdrop: false;
+    in property <image> backdrop-img;
+    in property <bool> has-trailer: false;
+    in property <string> trailer-url: "";
+    in property <bool> stream-loading: false;
+    in property <bool> stream-ready: false;
+    in property <string> stream-status-text: "Checking Server 1 (MovieBox Direct)...";
+    in property <string> stream-quality-summary: "";
+    in property <[StreamDubBadge]> dubs;
+    in property <[SeasonTab]> seasons;
+    in property <int> active-season: 1;
+    in property <[EpisodeCard]> episodes;
+    in property <[CastCard]> cast;
+    in property <[WatchProviderBadge]> watch-providers;
+    in property <string> watch-providers-region: "US";
+    in property <string> watch-providers-link: "";
+    in property <[MediaCardItem]> similar-items;
+    in property <length> safe-top: 24px;
+    in property <length> safe-bottom: 16px;
+
+    callback close();
+    callback play-stream();
+    callback play-episode(int, int);
+    callback play-trailer();
+    callback toggle-list();
+    callback select-dub(string, string);
+    callback select-season(int);
+    callback open-cast-person(int);
+    callback open-watch-provider-link(string);
+    callback open-external-fallback();
+    callback open-related(int, string);
+    callback open-download-picker(int, int);
+
+    background: CinovaTheme.bg-primary;
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        interactive: true;
+        content-width: self.width;
+
+        VerticalLayout {
+            spacing: 16px;
+            padding-bottom: root.safe-bottom + 24px;
+
+            // Hero backdrop header with back button
+            Rectangle {
+                height: 280px + root.safe-top;
+                background: CinovaTheme.surface;
+                clip: true;
+
+                if root.has-backdrop: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.backdrop-img;
+                    image-fit: cover;
+                }
+
+                Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    background: @linear-gradient(180deg, #080808AA 0%, #08080855 45%, #080808FF 100%);
+                }
+
+                Rectangle {
+                    x: 16px;
+                    y: root.safe-top + 10px;
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: #141418CC;
+                    border-width: 1px;
+                    border-color: CinovaTheme.border-strong;
+                    TouchArea { clicked => { root.close(); } }
+                    CinovaIconBack {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 18px;
+                        height: 18px;
+                        icon-color: #FFFFFF;
+                    }
+                }
+
+                VerticalLayout {
+                    padding: 16px;
+                    alignment: end;
+                    spacing: 6px;
+
+                    Text {
+                        text: root.title;
+                        color: #FFFFFF;
+                        font-family: "Space Grotesk";
+                        font-size: 24px;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                    }
+
+                    if root.tagline != "": Text {
+                        text: root.tagline;
+                        color: CinovaTheme.text-secondary;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if root.rating != "": HorizontalLayout {
+                            spacing: 4px;
+                            VerticalLayout { alignment: center; CinovaIconStar { width: 12px; height: 12px; filled: true; icon-color: #FACC15; } }
+                            Text { text: root.rating; color: #FACC15; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                        }
+                        if root.year != "": Text { text: root.year; color: CinovaTheme.text-secondary; font-size: 12px; }
+                        if root.runtime-label != "": Text { text: root.runtime-label; color: CinovaTheme.text-secondary; font-size: 12px; }
+                        if root.certification != "": Rectangle {
+                            height: 18px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: CinovaTheme.border-strong;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                Text { text: root.certification; color: CinovaTheme.text-primary; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                            }
+                        }
+                    }
+
+                    if root.genres-label != "": Text {
+                        text: root.genres-label;
+                        color: CinovaTheme.text-muted;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // Primary Playback Action Row
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+
+                CinovaPrimaryButton {
+                    show-play-icon: !root.stream-loading;
+                    label: root.stream-loading ? "Resolving Native Stream..." : (root.stream-ready ? "Watch in Media3 Player" : "Open Player / Fallback");
+                    clicked => { root.play-stream(); }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    if root.has-trailer: CinovaGlassButton {
+                        horizontal-stretch: 1;
+                        label: "Watch Trailer";
+                        clicked => { root.play-trailer(); }
+                    }
+                    CinovaGlassButton {
+                        horizontal-stretch: 1;
+                        label: "Download";
+                        clicked => { root.open-download-picker(root.active-season, 1); }
+                    }
+                    CinovaGlassButton {
+                        horizontal-stretch: 1;
+                        label: root.in-list ? "In My List" : "+ My List";
+                        active: root.in-list;
+                        clicked => { root.toggle-list(); }
+                    }
+                }
+            }
+
+            // Native Stream Capability & Dub Selector Card
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Rectangle {
+                    border-radius: 14px;
+                    background: CinovaTheme.surface;
+                    border-width: 1px;
+                    border-color: CinovaTheme.border-subtle;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: "Stream Engine - Media3";
+                                color: CinovaTheme.text-primary;
+                                font-size: 13px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: root.stream-ready ? "DIRECT HD" : (root.stream-loading ? "LOADING" : "FALLBACK");
+                                color: root.stream-ready ? CinovaTheme.green : CinovaTheme.amber;
+                                font-size: 11px;
+                                font-weight: 700;
+                            }
+                        }
+                        Text {
+                            text: root.stream-status-text;
+                            color: CinovaTheme.text-secondary;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        if root.stream-quality-summary != "": Text {
+                            text: root.stream-quality-summary;
+                            color: CinovaTheme.text-muted;
+                            font-size: 11px;
+                        }
+                        if root.dubs.length > 1: VerticalLayout {
+                            spacing: 6px;
+                            Text { text: "Audio Language Dubs"; color: CinovaTheme.text-secondary; font-size: 11px; font-weight: 600; }
+                            Flickable {
+                                height: 34px;
+                                interactive: true;
+                                content-width: max(self.width, dubs-row.preferred-width);
+                                content-height: self.height;
+                                dubs-row := HorizontalLayout {
+                                    height: parent.height;
+                                    alignment: start;
+                                    spacing: 8px;
+                                    for d in root.dubs: Rectangle {
+                                        height: 30px;
+                                        width: self.preferred-width;
+                                        border-radius: 15px;
+                                        background: d.selected ? CinovaTheme.accent : CinovaTheme.bg-primary;
+                                        border-width: 1px;
+                                        border-color: CinovaTheme.border-subtle;
+                                        TouchArea { clicked => { root.select-dub(d.subject-id, d.detail-path); } }
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            Text { text: d.label; color: #FFFFFF; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !root.stream-ready && !root.stream-loading: CinovaGlassButton {
+                            btn-height: 36px;
+                            label: "Play on Embed Servers (In-App)";
+                            clicked => { root.open-external-fallback(); }
+                        }
+                    }
+                }
+            }
+
+            if root.overview != "": VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 4px;
+                Text { text: "Synopsis"; color: CinovaTheme.text-primary; font-size: 14px; font-weight: 700; }
+                Text { text: root.overview; color: CinovaTheme.text-secondary; font-size: 13px; wrap: word-wrap; }
+            }
+
+            // Seasons & Episodes Navigator (TV only)
+            if root.media-type == "tv" && root.seasons.length > 0: VerticalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text {
+                        text: "Episodes";
+                        color: CinovaTheme.text-primary;
+                        font-family: "Space Grotesk";
+                        font-size: 17px;
+                        font-weight: 700;
+                    }
+                }
+                Flickable {
+                    height: 36px;
+                    interactive: true;
+                    content-width: max(self.width, seasons-row.preferred-width);
+                    content-height: self.height;
+                    seasons-row := HorizontalLayout {
+                        height: parent.height;
+                        alignment: start;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 8px;
+                        for s in root.seasons: Rectangle {
+                            height: 32px;
+                            width: self.preferred-width;
+                            border-radius: 16px;
+                            background: root.active-season == s.season-number ? CinovaTheme.pill-active : CinovaTheme.surface;
+                            border-width: 1px;
+                            border-color: CinovaTheme.border-subtle;
+                            TouchArea { clicked => { root.select-season(s.season-number); } }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text {
+                                    text: s.name;
+                                    color: root.active-season == s.season-number ? CinovaTheme.pill-active-text : CinovaTheme.text-primary;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                for ep in root.episodes: VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Rectangle {
+                        border-radius: 14px;
+                        background: CinovaTheme.surface;
+                        border-width: 1px;
+                        border-color: CinovaTheme.border-subtle;
+                        TouchArea { clicked => { root.play-episode(ep.season, ep.episode); } }
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 108px;
+                                    height: 62px;
+                                    border-radius: 8px;
+                                    clip: true;
+                                    background: CinovaTheme.surface-alt;
+                                    if ep.has-still: Image { width: 100%; height: 100%; source: ep.still-img; image-fit: cover; }
+                                    if ep.progress-pct > 0.0: Rectangle {
+                                        x: 0; y: parent.height - 3px; width: parent.width * ep.progress-pct; height: 3px;
+                                        background: ep.watched ? CinovaTheme.green : CinovaTheme.accent;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    Text {
+                                        text: "E" + ep.episode + " · " + ep.name;
+                                        color: CinovaTheme.text-primary;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: (ep.runtime-label != "" ? ep.runtime-label + " - " : "") + ep.air-date + (ep.watched ? " - Watched" : "");
+                                        color: ep.watched ? CinovaTheme.green : CinovaTheme.text-muted;
+                                        font-size: 11px;
+                                    }
+                                }
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: #FFFFFF14;
+                                    border-width: 1px;
+                                    border-color: CinovaTheme.border-subtle;
+                                    TouchArea { clicked => { root.open-download-picker(ep.season, ep.episode); } }
+                                    CinovaIconDownload {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 15px;
+                                        height: 15px;
+                                        icon-color: CinovaTheme.text-primary;
+                                    }
+                                }
+                            }
+                            if ep.overview != "": Text {
+                                text: ep.overview;
+                                color: CinovaTheme.text-secondary;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Cast
+            if root.cast.length > 0: VerticalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text { text: "Top Cast"; color: CinovaTheme.text-primary; font-family: "Space Grotesk"; font-size: 17px; font-weight: 700; }
+                }
+                Flickable {
+                    height: 118px;
+                    interactive: true;
+                    content-width: max(self.width, cast-row.preferred-width);
+                    content-height: self.height;
+                    cast-row := HorizontalLayout {
+                        height: parent.height;
+                        alignment: start;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        for c in root.cast: VerticalLayout {
+                            width: 80px;
+                            spacing: 4px;
+                            Rectangle {
+                                width: 68px;
+                                height: 68px;
+                                border-radius: 34px;
+                                clip: true;
+                                background: CinovaTheme.surface-alt;
+                                TouchArea { clicked => { root.open-cast-person(c.person-id); } }
+                                if c.has-profile: Image { width: 100%; height: 100%; source: c.profile-img; image-fit: cover; }
+                            }
+                            Text { text: c.name; color: CinovaTheme.text-primary; font-size: 11px; font-weight: 600; overflow: elide; }
+                            Text { text: c.character; color: CinovaTheme.text-muted; font-size: 10px; overflow: elide; }
+                        }
+                    }
+                }
+            }
+
+            // Lawful Watch Providers
+            if root.watch-providers.length > 0: VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Watch Providers (" + root.watch-providers-region + ")"; color: CinovaTheme.text-primary; font-size: 14px; font-weight: 700; }
+                    if root.watch-providers-link != "": TouchArea {
+                        clicked => { root.open-watch-provider-link(root.watch-providers-link); }
+                        Text { text: "JustWatch >"; color: CinovaTheme.accent; font-size: 12px; font-weight: 700; }
+                    }
+                }
+                Flickable {
+                    height: 44px;
+                    interactive: true;
+                    content-width: max(self.width, wp-row.preferred-width);
+                    content-height: self.height;
+                    wp-row := HorizontalLayout {
+                        height: parent.height;
+                        alignment: start;
+                        spacing: 8px;
+                        for wp in root.watch-providers: Rectangle {
+                            height: 36px;
+                            width: self.preferred-width;
+                            border-radius: 10px;
+                            background: CinovaTheme.surface;
+                            border-width: 1px;
+                            border-color: CinovaTheme.border-subtle;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 6px;
+                                Text { text: wp.name + " (" + wp.kind + ")"; color: CinovaTheme.text-primary; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.similar-items.length > 0: HorizontalPosterRow {
+                title: "More Like This";
+                items: root.similar-items;
+                item-clicked(id, mt) => { root.open-related(id, mt); }
+            }
+        }
+    }
+}
+
+export component DownloadPickerOverlay inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <bool> is-loading: false;
+    in property <string> error-msg: "";
+    in property <[DownloadQualityOption]> quality-options;
+    in property <[StreamDubBadge]> dub-options;
+    in property <[DownloadSubtitleOption]> subtitle-options;
+    in property <length> safe-bottom: 16px;
+
+    callback close();
+    callback select-quality(int);
+    callback select-dub(string, string);
+    callback select-subtitle(int);
+    callback confirm-download();
+
+    background: #000000CC;
+    TouchArea { clicked => { root.close(); } }
+
+    VerticalLayout {
+        alignment: end;
+        Rectangle {
+            border-radius: 24px;
+            background: #1C1C1E;
+            border-width: 1px;
+            border-color: CinovaTheme.border-subtle;
+            TouchArea {} // block backdrop dismiss
+
+            VerticalLayout {
+                padding: 20px;
+                padding-bottom: root.safe-bottom + 20px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            text: "Download Options";
+                            color: CinovaTheme.text-primary;
+                            font-family: "Space Grotesk";
+                            font-size: 18px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.subtitle != "" ? root.title + " - " + root.subtitle : root.title;
+                            color: CinovaTheme.text-secondary;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
+                    }
+                    Rectangle {
+                        width: 34px; height: 34px; border-radius: 17px;
+                        background: #FFFFFF14;
+                        TouchArea { clicked => { root.close(); } }
+                        CinovaIconClose {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 14px; height: 14px; icon-color: #FFFFFF;
+                        }
+                    }
+                }
+
+                if root.is-loading: Text {
+                    text: "Loading available qualities, audio dubs & subtitles...";
+                    color: CinovaTheme.text-secondary;
+                    font-size: 12px;
+                }
+
+                if root.error-msg != "": Text {
+                    text: root.error-msg;
+                    color: #FF6B73;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                if root.quality-options.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Quality"; color: CinovaTheme.text-secondary; font-size: 12px; font-weight: 700; }
+                    Flickable {
+                        height: 36px;
+                        interactive: true;
+                        content-width: max(self.width, dlq-row.preferred-width);
+                        content-height: self.height;
+                        dlq-row := HorizontalLayout {
+                            height: parent.height;
+                            alignment: start;
+                            spacing: 8px;
+                            for q in root.quality-options: Rectangle {
+                                height: 34px;
+                                width: self.preferred-width;
+                                border-radius: 17px;
+                                background: q.selected ? CinovaTheme.accent : #0B0B0D;
+                                border-width: 1px;
+                                border-color: q.selected ? CinovaTheme.accent : CinovaTheme.border-subtle;
+                                TouchArea { clicked => { root.select-quality(q.index); } }
+                                HorizontalLayout {
+                                    padding-left: 14px; padding-right: 14px;
+                                    Text { text: q.label; color: #FFFFFF; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.dub-options.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Audio Language"; color: CinovaTheme.text-secondary; font-size: 12px; font-weight: 700; }
+                    Flickable {
+                        height: 36px;
+                        interactive: true;
+                        content-width: max(self.width, dld-row.preferred-width);
+                        content-height: self.height;
+                        dld-row := HorizontalLayout {
+                            height: parent.height;
+                            alignment: start;
+                            spacing: 8px;
+                            for d in root.dub-options: Rectangle {
+                                height: 34px;
+                                width: self.preferred-width;
+                                border-radius: 17px;
+                                background: d.selected ? CinovaTheme.accent : #0B0B0D;
+                                border-width: 1px;
+                                border-color: d.selected ? CinovaTheme.accent : CinovaTheme.border-subtle;
+                                TouchArea { clicked => { root.select-dub(d.subject-id, d.detail-path); } }
+                                HorizontalLayout {
+                                    padding-left: 14px; padding-right: 14px;
+                                    Text { text: d.label; color: #FFFFFF; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.subtitle-options.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Subtitles (optional)"; color: CinovaTheme.text-secondary; font-size: 12px; font-weight: 700; }
+                    Flickable {
+                        height: 36px;
+                        interactive: true;
+                        content-width: max(self.width, dls-row.preferred-width);
+                        content-height: self.height;
+                        dls-row := HorizontalLayout {
+                            height: parent.height;
+                            alignment: start;
+                            spacing: 8px;
+                            for s in root.subtitle-options: Rectangle {
+                                height: 34px;
+                                width: self.preferred-width;
+                                border-radius: 17px;
+                                background: s.selected ? CinovaTheme.pill-active : #0B0B0D;
+                                border-width: 1px;
+                                border-color: s.selected ? CinovaTheme.pill-active : CinovaTheme.border-subtle;
+                                TouchArea { clicked => { root.select-subtitle(s.index); } }
+                                HorizontalLayout {
+                                    padding-left: 14px; padding-right: 14px;
+                                    Text {
+                                        text: s.label;
+                                        color: s.selected ? CinovaTheme.pill-active-text : #FFFFFF;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                CinovaPrimaryButton {
+                    disabled: root.is-loading || root.quality-options.length == 0;
+                    label: "Start Download";
+                    clicked => { root.confirm-download(); }
+                }
+            }
+        }
+    }
+}
+
+export component PersonDetailsOverlay inherits Rectangle {
+    in property <string> name: "";
+    in property <string> department: "";
+    in property <string> birthday: "";
+    in property <string> birthplace: "";
+    in property <string> biography: "";
+    in property <bool> has-profile: false;
+    in property <image> profile-img;
+    in property <[MediaCardItem]> credits;
+    in property <length> safe-top: 24px;
+    in property <length> safe-bottom: 16px;
+
+    callback close();
+    callback open-title(int, string);
+
+    background: CinovaTheme.bg-primary;
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        interactive: true;
+        content-width: self.width;
+
+        VerticalLayout {
+            padding: 16px;
+            padding-top: root.safe-top + 12px;
+            padding-bottom: root.safe-bottom + 24px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 19px;
+                    background: CinovaTheme.surface;
+                    border-width: 1px;
+                    border-color: CinovaTheme.border-subtle;
+                    TouchArea { clicked => { root.close(); } }
+                    CinovaIconBack {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 17px;
+                        height: 17px;
+                        icon-color: #FFFFFF;
+                    }
+                }
+                Text {
+                    text: root.name;
+                    color: CinovaTheme.text-primary;
+                    font-family: "Space Grotesk";
+                    font-size: 20px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 14px;
+                Rectangle {
+                    width: 96px;
+                    height: 128px;
+                    border-radius: 14px;
+                    clip: true;
+                    background: CinovaTheme.surface-alt;
+                    if root.has-profile: Image { width: 100%; height: 100%; source: root.profile-img; image-fit: cover; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text { text: root.department; color: CinovaTheme.accent; font-size: 12px; font-weight: 700; }
+                    if root.birthday != "": Text { text: "Born: " + root.birthday; color: CinovaTheme.text-secondary; font-size: 12px; }
+                    if root.birthplace != "": Text { text: root.birthplace; color: CinovaTheme.text-muted; font-size: 11px; wrap: word-wrap; }
+                }
+            }
+
+            if root.biography != "": Text {
+                text: root.biography;
+                color: CinovaTheme.text-secondary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            if root.credits.length > 0: HorizontalPosterRow {
+                title: "Known For & Credits";
+                items: root.credits;
+                item-clicked(id, mt) => { root.open-title(id, mt); }
+            }
+        }
+    }
+}

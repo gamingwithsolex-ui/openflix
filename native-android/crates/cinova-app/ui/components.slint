@@ -1,0 +1,807 @@
+import { CinovaTheme } from "theme.slint";
+import { MediaCardItem, TopTenItem } from "types.slint";
+
+// Crisp vector SVG icons (zero font-glyph / emoji dependency)
+export component CinovaIconHome inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-secondary;
+    in property <bool> filled: false;
+    width: 20px;
+    height: 20px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M3 11.5 L12 3 L21 11.5 L21 20 C21 20.8 20.3 21.5 19.5 21.5 L14.5 21.5 L14.5 16 C14.5 14.6 13.4 13.5 12 13.5 C10.6 13.5 9.5 14.6 9.5 16 L9.5 21.5 L4.5 21.5 C3.7 21.5 3 20.8 3 20 Z";
+        fill: root.filled ? root.icon-color : transparent;
+        stroke: root.icon-color;
+        stroke-width: root.filled ? 0px : 1.9px;
+    }
+}
+
+export component CinovaIconMovies inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-secondary;
+    width: 20px;
+    height: 20px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M4 4 L20 4 C21.1 4 22 4.9 22 6 L22 18 C22 19.1 21.1 20 20 20 L4 20 C2.9 20 2 19.1 2 18 L2 6 C2 4.9 2.9 4 4 4 Z M7 4 L7 20 M17 4 L17 20 M2 9.5 L7 9.5 M2 14.5 L7 14.5 M17 9.5 L22 9.5 M17 14.5 L22 14.5";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.8px;
+    }
+}
+
+export component CinovaIconTv inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-secondary;
+    width: 20px;
+    height: 20px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M4 5.5 L20 5.5 C21.1 5.5 22 6.4 22 7.5 L22 15.5 C22 16.6 21.1 17.5 20 17.5 L4 17.5 C2.9 17.5 2 16.6 2 15.5 L2 7.5 C2 6.4 2.9 5.5 4 5.5 Z M8.5 21 L15.5 21 M12 17.5 L12 21";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.8px;
+    }
+}
+
+export component CinovaIconSearch inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-primary;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M11 4 A7 7 0 1 0 11 18 A7 7 0 1 0 11 4 Z M20.5 20.5 L16.2 16.2";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 2px;
+    }
+}
+
+export component CinovaIconBell inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-primary;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M18 8 A6 6 0 0 0 6 8 C6 15 3 17 3 17 L21 17 C21 17 18 15 18 8 Z M13.73 21 A2 2 0 0 1 10.27 21";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.9px;
+    }
+}
+
+export component CinovaIconSettings inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-primary;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z M19.4 15 A1.65 1.65 0 0 0 19.73 16.82 L19.79 16.88 A2 2 0 1 1 16.96 19.71 L16.9 19.65 A1.65 1.65 0 0 0 15.08 19.32 A1.65 1.65 0 0 0 14 20.83 L14 21 A2 2 0 1 1 10 21 L10 20.91 A1.65 1.65 0 0 0 9 19.4 A1.65 1.65 0 0 0 7.18 19.73 L7.12 19.79 A2 2 0 1 1 4.29 16.96 L4.35 16.9 A1.65 1.65 0 0 0 4.68 15.08 A1.65 1.65 0 0 0 3.17 14 L3 14 A2 2 0 1 1 3 10 L3.09 10 A1.65 1.65 0 0 0 4.6 9 A1.65 1.65 0 0 0 4.27 7.18 L4.21 7.12 A2 2 0 1 1 7.04 4.29 L7.1 4.35 A1.65 1.65 0 0 0 8.92 4.68 A1.65 1.65 0 0 0 10 3.17 L10 3 A2 2 0 1 1 14 3 L14 3.09 A1.65 1.65 0 0 0 15 4.6 A1.65 1.65 0 0 0 16.82 4.27 L16.88 4.21 A2 2 0 1 1 19.71 7.04 L19.65 7.1 A1.65 1.65 0 0 0 19.32 8.92 A1.65 1.65 0 0 0 20.83 10 L21 10 A2 2 0 1 1 21 14 L20.91 14 A1.65 1.65 0 0 0 19.4 15 Z";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.7px;
+    }
+}
+
+export component CinovaIconStar inherits Rectangle {
+    in property <color> icon-color: #FACC15;
+    in property <bool> filled: false;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 2.5 L14.95 8.5 L21.5 9.45 L16.75 14.1 L17.87 20.6 L12 17.5 L6.13 20.6 L7.25 14.1 L2.5 9.45 L9.05 8.5 Z";
+        fill: root.filled ? root.icon-color : transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.9px;
+    }
+}
+
+export component CinovaIconPlay inherits Rectangle {
+    in property <color> icon-color: #FFFFFF;
+    width: 12px;
+    height: 12px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M6 4 L20 12 L6 20 Z";
+        fill: root.icon-color;
+    }
+}
+
+export component CinovaIconBack inherits Rectangle {
+    in property <color> icon-color: #FFFFFF;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M19 12 L5 12 M12 19 L5 12 L12 5";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 2.1px;
+    }
+}
+
+export component CinovaIconClose inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-secondary;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M6 6 L18 18 M18 6 L6 18";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 2.2px;
+    }
+}
+
+export component CinovaIconChevronLeft inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-secondary;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M15 18 L9 12 L15 6";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 2.2px;
+    }
+}
+
+export component CinovaIconChevronRight inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-secondary;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M9 18 L15 12 L9 6";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 2.2px;
+    }
+}
+
+export component CinovaIconBookmark inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-secondary;
+    in property <bool> filled: false;
+    width: 20px;
+    height: 20px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M6 4 C6 3.2 6.7 2.5 7.5 2.5 L16.5 2.5 C17.3 2.5 18 3.2 18 4 L18 21 L12 16.5 L6 21 Z";
+        fill: root.filled ? root.icon-color : transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.9px;
+    }
+}
+
+export component CinovaIconDownload inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-secondary;
+    width: 20px;
+    height: 20px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 3 L12 15 M7 10.5 L12 15.5 L17 10.5 M4 19.5 L20 19.5";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 2px;
+    }
+}
+
+export component CinovaIconTrash inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.text-secondary;
+    width: 16px;
+    height: 16px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M3 6 L21 6 M8 6 L8 4 L16 4 L16 6 M6 6 L7 20 C7 20.6 7.5 21 8 21 L16 21 C16.5 21 17 20.6 17 20 L18 6 M10 11 L10 17 M14 11 L14 17";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 1.9px;
+    }
+}
+
+export component CinovaIconArrowUpRight inherits Rectangle {
+    in property <color> icon-color: CinovaTheme.accent;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M7 17 L17 7 M8 7 L17 7 L17 16";
+        fill: transparent;
+        stroke: root.icon-color;
+        stroke-width: 2.2px;
+    }
+}
+
+// 4-color Google "G" vector logo (official geometric arcs)
+export component CinovaIconGoogleLogo inherits Rectangle {
+    width: 18px;
+    height: 18px;
+    background: transparent;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M22.56 12.25 C22.56 11.47 22.49 10.72 22.36 10 L12 10 L12 14.26 L17.92 14.26 C17.66 15.63 16.88 16.79 15.71 17.57 L15.71 20.34 L19.28 20.34 C21.36 18.42 22.56 15.6 22.56 12.25 Z";
+        fill: #4285F4;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 23 C14.97 23 17.46 22.02 19.28 20.34 L15.71 17.57 C14.73 18.23 13.48 18.63 12 18.63 C9.14 18.63 6.71 16.7 5.84 14.1 L2.18 14.1 L2.18 16.94 C3.99 20.53 7.7 23 12 23 Z";
+        fill: #34A853;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M5.84 14.09 C5.62 13.43 5.49 12.73 5.49 12 C5.49 11.27 5.62 10.57 5.84 9.91 L5.84 7.07 L2.18 7.07 C1.43 8.55 1 10.22 1 12 C1 13.78 1.43 15.45 2.18 16.93 L5.84 14.09 Z";
+        fill: #FBBC05;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M12 5.38 C13.62 5.38 15.06 5.94 16.21 7.02 L19.36 3.87 C17.45 2.09 14.97 1 12 1 C7.7 1 3.99 3.47 2.18 7.07 L5.84 9.91 C6.71 7.31 9.14 5.38 12 5.38 Z";
+        fill: #EA4335;
+    }
+}
+
+export component CinovaPrimaryButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> disabled: false;
+    in property <bool> show-play-icon: false;
+    in property <length> btn-height: 44px;
+    callback clicked();
+
+    height: root.btn-height;
+    border-radius: 12px;
+    background: root.disabled ? #3A1518 : (ta.pressed ? #C50710 : CinovaTheme.accent);
+    opacity: root.disabled ? 0.65 : 1.0;
+
+    ta := TouchArea {
+        enabled: !root.disabled;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+
+        if root.show-play-icon: VerticalLayout {
+            alignment: center;
+            CinovaIconPlay {
+                width: 12px;
+                height: 12px;
+                icon-color: #FFFFFF;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: #FFFFFF;
+            font-size: 13px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component CinovaGlassButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <length> btn-height: 44px;
+    callback clicked();
+
+    height: root.btn-height;
+    border-radius: 12px;
+    background: root.active ? CinovaTheme.pill-active : (ta.pressed ? #FFFFFF26 : CinovaTheme.surface);
+    border-width: 1px;
+    border-color: root.active ? CinovaTheme.pill-active : CinovaTheme.border-subtle;
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    Text {
+        text: root.label;
+        color: root.active ? CinovaTheme.pill-active-text : CinovaTheme.text-primary;
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component CinovaInputField inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <bool> is-password: false;
+    callback accepted();
+    callback edited(string);
+
+    height: 46px;
+    border-radius: 12px;
+    background: CinovaTheme.bg-primary;
+    border-width: 1px;
+    border-color: ti.has-focus ? CinovaTheme.accent : CinovaTheme.border-subtle;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+
+        ti := TextInput {
+            text <=> root.text;
+            input-type: root.is-password ? InputType.password : InputType.text;
+            color: CinovaTheme.text-primary;
+            font-size: 14px;
+            vertical-alignment: center;
+            single-line: true;
+            accepted => { root.accepted(); }
+            edited => { root.edited(self.text); }
+        }
+    }
+
+    if root.text == "": Text {
+        x: 14px;
+        width: parent.width - 28px;
+        height: parent.height;
+        text: root.placeholder;
+        color: CinovaTheme.text-muted;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+}
+
+export component PosterTile inherits Rectangle {
+    in property <MediaCardItem> item;
+    in property <length> card-width: 126px;
+    in property <length> card-height: 186px;
+    callback clicked(int, string);
+
+    width: root.card-width;
+    height: root.card-height + 42px;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 6px;
+
+        Rectangle {
+            width: root.card-width;
+            height: root.card-height;
+            border-radius: 14px;
+            clip: true;
+            background: CinovaTheme.surface-alt;
+            border-width: 1px;
+            border-color: card-ta.pressed ? CinovaTheme.accent : CinovaTheme.border-subtle;
+
+            if root.item.has-poster: Image {
+                width: 100%;
+                height: 100%;
+                source: root.item.poster-img;
+                image-fit: cover;
+            }
+
+            if !root.item.has-poster: VerticalLayout {
+                alignment: center;
+                padding: 10px;
+                Text {
+                    text: root.item.title;
+                    color: CinovaTheme.text-secondary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+            }
+
+            // Rating & Badge overlay chips
+            if root.item.rating != "": Rectangle {
+                x: 6px;
+                y: 6px;
+                width: self.preferred-width;
+                height: 20px;
+                border-radius: 6px;
+                background: #080808CC;
+                HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 6px;
+                    spacing: 3px;
+                    alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        CinovaIconStar { width: 10px; height: 10px; filled: true; icon-color: #FACC15; }
+                    }
+                    Text {
+                        text: root.item.rating;
+                        color: #FACC15;
+                        font-size: 10px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.item.media-type == "tv": Rectangle {
+                x: parent.width - 36px;
+                y: 6px;
+                width: 30px;
+                height: 18px;
+                border-radius: 5px;
+                background: #E50914CC;
+                Text {
+                    text: "TV";
+                    color: #FFFFFF;
+                    font-size: 9px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            card-ta := TouchArea {
+                clicked => { root.clicked(root.item.tmdb-id, root.item.media-type); }
+            }
+        }
+
+        Text {
+            text: root.item.title;
+            color: CinovaTheme.text-primary;
+            font-size: 12px;
+            font-weight: 600;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.item.year != "" ? root.item.year : root.item.badge;
+            color: CinovaTheme.text-muted;
+            font-size: 11px;
+            overflow: elide;
+        }
+    }
+}
+
+export component SectionHeaderBar inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> action-label: "";
+    callback action-clicked();
+
+    vertical-stretch: 0;
+    padding-left: 16px;
+    padding-right: 16px;
+    spacing: 8px;
+    alignment: space-between;
+
+    VerticalLayout {
+        vertical-stretch: 0;
+        alignment: start;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            color: CinovaTheme.text-primary;
+            font-family: "Space Grotesk";
+            font-size: 18px;
+            font-weight: 700;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            color: CinovaTheme.text-muted;
+            font-size: 11px;
+        }
+    }
+
+    if root.action-label != "": TouchArea {
+        width: 84px;
+        height: 28px;
+        clicked => { root.action-clicked(); }
+        Text {
+            text: root.action-label;
+            color: CinovaTheme.text-secondary;
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component HorizontalPosterRow inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> action-label: "";
+    in property <[MediaCardItem]> items;
+    callback item-clicked(int, string);
+    callback action-clicked();
+
+    spacing: 10px;
+
+    SectionHeaderBar {
+        title: root.title;
+        subtitle: root.subtitle;
+        action-label: root.action-label;
+        action-clicked => { root.action-clicked(); }
+    }
+
+    Flickable {
+        height: 232px;
+        interactive: true;
+        content-width: max(self.width, row.preferred-width);
+        content-height: self.height;
+
+        row := HorizontalLayout {
+            height: parent.height;
+            alignment: start;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 12px;
+
+            for item in root.items: PosterTile {
+                item: item;
+                clicked(id, mt) => { root.item-clicked(id, mt); }
+            }
+        }
+    }
+}
+
+export component CategoryChipRail inherits Flickable {
+    in property <string> active-tab: "home";
+    callback select-tab(string);
+
+    height: 44px;
+    interactive: true;
+    content-width: max(self.width, chips-row.preferred-width);
+    content-height: self.height;
+
+    chips-row := HorizontalLayout {
+        height: parent.height;
+        alignment: start;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 8px;
+
+        for chip in [
+            { id: "home", label: "All", w: 58px },
+            { id: "movies", label: "Movies", w: 80px },
+            { id: "tv", label: "TV Shows", w: 94px },
+            { id: "kdrama", label: "K-Drama", w: 88px },
+            { id: "anime", label: "Anime", w: 74px },
+            { id: "trending", label: "Trending", w: 88px },
+        ]: Rectangle {
+            height: 34px;
+            width: chip.w;
+            border-radius: 17px;
+            background: root.active-tab == chip.id ? CinovaTheme.pill-active : #141418D8;
+            border-width: 1px;
+            border-color: root.active-tab == chip.id ? CinovaTheme.pill-active : CinovaTheme.border-subtle;
+
+            TouchArea {
+                clicked => { root.select-tab(chip.id); }
+            }
+
+            Text {
+                text: chip.label;
+                color: root.active-tab == chip.id ? CinovaTheme.pill-active-text : CinovaTheme.text-primary;
+                font-size: 12px;
+                font-weight: root.active-tab == chip.id ? 700 : 500;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+export component SegmentedMediaToggle inherits Rectangle {
+    in property <string> active-value: "movies";
+    callback changed(string);
+
+    height: 34px;
+    width: 166px;
+    border-radius: 17px;
+    background: CinovaTheme.surface;
+    border-width: 1px;
+    border-color: CinovaTheme.border-subtle;
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 4px;
+
+        for opt in [
+            { id: "movies", label: "Movies" },
+            { id: "tv", label: "TV Shows" },
+        ]: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 14px;
+            background: root.active-value == opt.id ? CinovaTheme.pill-active : transparent;
+
+            TouchArea {
+                clicked => { root.changed(opt.id); }
+            }
+
+            Text {
+                text: opt.label;
+                color: root.active-value == opt.id ? CinovaTheme.pill-active-text : CinovaTheme.text-secondary;
+                font-size: 11px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component MobileBottomBar inherits Rectangle {
+    in property <string> active-tab: "home";
+    in property <int> downloads-count: 0;
+    in property <length> safe-bottom: 12px;
+    callback navigate(string);
+
+    height: 60px + root.safe-bottom + 14px;
+    background: transparent;
+
+    // Floating dark-glass pill navigation dock
+    Rectangle {
+        x: 14px;
+        y: 0px;
+        width: parent.width - 28px;
+        height: 60px;
+        border-radius: 30px;
+        background: #141418E6;
+        border-width: 1px;
+        border-color: #FFFFFF22;
+        drop-shadow-blur: 20px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #000000B0;
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            padding-top: 5px;
+            padding-bottom: 5px;
+            spacing: 2px;
+
+            for nav in [
+                { id: "home", label: "Home" },
+                { id: "movies", label: "Movies" },
+                { id: "tv", label: "TV" },
+                { id: "search", label: "Search" },
+                { id: "downloads", label: "Downloads" },
+            ]: Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 25px;
+                background: root.active-tab == nav.id ? #E5091422 : transparent;
+
+                TouchArea {
+                    clicked => { root.navigate(nav.id); }
+                }
+
+                // Active top crimson pill indicator
+                if root.active-tab == nav.id: Rectangle {
+                    x: (parent.width - 20px) / 2;
+                    y: 2px;
+                    width: 20px;
+                    height: 2.5px;
+                    border-radius: 1.5px;
+                    background: CinovaTheme.accent;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    padding-top: 2px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        if nav.id == "home": CinovaIconHome {
+                            width: 19px;
+                            height: 19px;
+                            filled: root.active-tab == "home";
+                            icon-color: root.active-tab == "home" ? CinovaTheme.accent : #B8B8C2;
+                        }
+                        if nav.id == "movies": CinovaIconMovies {
+                            width: 19px;
+                            height: 19px;
+                            icon-color: root.active-tab == "movies" ? CinovaTheme.accent : #B8B8C2;
+                        }
+                        if nav.id == "tv": CinovaIconTv {
+                            width: 19px;
+                            height: 19px;
+                            icon-color: root.active-tab == "tv" ? CinovaTheme.accent : #B8B8C2;
+                        }
+                        if nav.id == "search": CinovaIconSearch {
+                            width: 19px;
+                            height: 19px;
+                            icon-color: root.active-tab == "search" ? CinovaTheme.accent : #B8B8C2;
+                        }
+                        if nav.id == "downloads": CinovaIconDownload {
+                            width: 19px;
+                            height: 19px;
+                            icon-color: root.active-tab == "downloads" ? CinovaTheme.accent : #B8B8C2;
+                        }
+                    }
+
+                    Text {
+                        text: nav.id == "downloads" && root.downloads-count > 0
+                            ? "Down (" + root.downloads-count + ")"
+                            : nav.label;
+                        color: root.active-tab == nav.id ? CinovaTheme.accent : #B8B8C2;
+                        font-size: 9.5px;
+                        font-weight: root.active-tab == nav.id ? 700 : 500;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}

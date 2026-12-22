@@ -169,10 +169,10 @@ export default function Navbar({
     <header
       className={`animate-cinova-bar-in fixed top-0 inset-x-0 z-40 transition-colors duration-300 ${
         mobileMenuOpen
-          ? 'bg-[#0B0B0D]/92 backdrop-blur-xl border-b border-white/10 shadow-lg'
+          ? 'bg-black/95 backdrop-blur-xl border-b border-white/[0.12] shadow-lg'
           : scrolled
-          ? 'bg-[#0B0B0D]/68 backdrop-blur-xl border-b border-white/10 shadow-lg'
-          : 'bg-gradient-to-b from-[#0B0B0D]/72 via-[#0B0B0D]/35 to-transparent'
+          ? 'bg-black/95 backdrop-blur-xl border-b border-white/[0.12] shadow-lg'
+          : 'bg-gradient-to-b from-black/82 via-black/35 to-transparent'
       }`}
     >
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14 h-16 sm:h-[70px] flex items-center justify-between gap-3">
@@ -191,7 +191,7 @@ export default function Navbar({
           </button>
 
           <nav
-            className="hidden md:flex items-center gap-1 p-1 rounded-full bg-[#141418]/78 backdrop-blur-xl border border-white/[0.08] min-w-0 overflow-x-auto no-scrollbar"
+            className="hidden md:flex items-center gap-1 p-1 rounded-full bg-white/[0.10] backdrop-blur-xl border border-white/[0.14] min-w-0 overflow-x-auto no-scrollbar"
             aria-label="Primary navigation"
           >
             {NAV_ITEMS.map((item) => {
@@ -203,8 +203,8 @@ export default function Navbar({
                   onClick={() => onNavigate(item.id)}
                   className={`relative shrink-0 whitespace-nowrap text-xs lg:text-[13px] transition-all cursor-pointer px-3.5 py-1.5 rounded-full ${
                     isActive
-                      ? 'bg-[#F4F4F5] text-[#0B0B0D] font-semibold shadow-sm'
-                      : 'text-[#D4D4D8] hover:text-white hover:bg-white/[0.08] font-medium'
+                      ? 'bg-white text-black font-semibold shadow-sm'
+                      : 'text-[rgba(235,235,245,0.78)] hover:text-white hover:bg-white/[0.08] font-medium'
                   }`}
                 >
                   <span className="inline-flex items-center gap-1.5">
@@ -277,9 +277,9 @@ export default function Navbar({
               onNavigate('search');
             }}
             aria-label="Search"
-            className="sm:hidden p-2 rounded-full text-white/90 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            className="sm:hidden w-10 h-10 flex items-center justify-center rounded-full bg-white/[0.10] border border-white/[0.14] text-white hover:bg-white/[0.16] transition cursor-pointer shrink-0"
           >
-            <Search className="w-5 h-5" />
+            <Search className="w-[18px] h-[18px]" />
           </button>
 
           {/* Notifications Dropdown */}
@@ -288,11 +288,11 @@ export default function Navbar({
               type="button"
               onClick={handleToggleNotif}
               aria-label="Notifications"
-              className="relative p-2 sm:w-10 sm:h-10 sm:flex sm:items-center sm:justify-center rounded-full text-white/90 hover:text-white hover:bg-white/10 sm:bg-[#141418]/75 sm:backdrop-blur-xl sm:border sm:border-white/[0.08] transition cursor-pointer"
+              className="relative w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-full bg-white/[0.10] backdrop-blur-xl border border-white/[0.14] text-white hover:bg-white/[0.16] transition cursor-pointer shrink-0"
             >
-              <Bell className="w-5 h-5" />
+              <Bell className="w-[18px] h-[18px]" />
               {unreadCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 w-2 h-2 rounded-full bg-[#E50914] ring-2 ring-[#0B0B0D]" />
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#FF453A] ring-2 ring-black" />
               )}
             </button>
 

@@ -5,12 +5,13 @@
 
 #![forbid(unsafe_code)]
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 
-const LATEST_ANDROID_APP_VERSION: &str = "1.4.0";
-const LATEST_ANDROID_VERSION_CODE: i64 = 5;
-const MIN_SUPPORTED_ANDROID_APP_VERSION: &str = "1.4.0";
-const MIN_SUPPORTED_ANDROID_VERSION_CODE: f64 = 5.0;
+const LATEST_ANDROID_APP_VERSION: &str = "1.4.2";
+const LATEST_ANDROID_VERSION_CODE: i64 = 6;
+const MIN_SUPPORTED_ANDROID_APP_VERSION: &str = "1.4.2";
+const MIN_SUPPORTED_ANDROID_VERSION_CODE: f64 = 6.0;
 
 const THIRD_PARTY_BROWSERS: &[&str] = &[
     "edga",
@@ -58,13 +59,24 @@ fn js_trim(s: &str) -> &str {
 fn contains_ascii_ci(hay: &str, needle_lower: &str) -> bool {
     let hb = hay.as_bytes();
     let nb = needle_lower.as_bytes();
-    if nb.is_empty() {
+    let Some(&first) = nb.first() else {
         return true;
-    }
-    if nb.len() > hb.len() {
+    };
+    let nlen = nb.len();
+    if nlen > hb.len() {
         return false;
     }
-    hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb))
+    let first_upper = first.to_ascii_uppercase();
+    let last = hb.len() - nlen;
+    let mut i = 0;
+    while i <= last {
+        let b = hb[i];
+        if (b == first || b == first_upper) && hb[i..i + nlen].eq_ignore_ascii_case(nb) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn take_digits(b: &[u8], i: usize) -> usize {
@@ -90,10 +102,35 @@ fn parse_radix(digits: &str, radix: u32) -> f64 {
     acc
 }
 
+fn parse_ascii_digits_f64(bytes: &[u8]) -> Option<f64> {
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes.len() <= 15 {
+        let mut n: u64 = 0;
+        for &b in bytes {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            n = n * 10 + u64::from(b - b'0');
+        }
+        return Some(n as f64);
+    }
+    std::str::from_utf8(bytes).ok()?.parse::<f64>().ok()
+}
+
 fn parse_js_number(raw: &str) -> f64 {
     let s = js_trim(raw);
     if s.is_empty() {
         return 0.0;
+    }
+    let b = s.as_bytes();
+    if b.len() <= 15 && b.iter().all(u8::is_ascii_digit) {
+        let mut n: u64 = 0;
+        for &d in b {
+            n = n * 10 + u64::from(d - b'0');
+        }
+        return n as f64;
     }
     if s == "Infinity" || s == "+Infinity" {
         return f64::INFINITY;
@@ -110,7 +147,6 @@ fn parse_js_number(raw: &str) -> f64 {
     if let Some(rest) = s.strip_prefix("0o").or_else(|| s.strip_prefix("0O")) {
         return parse_radix(rest, 8);
     }
-    let b = s.as_bytes();
     let has_digit = b.iter().any(u8::is_ascii_digit);
     let valid_chars = b
         .iter()
@@ -133,13 +169,13 @@ fn parse_semver_parts(version: &str) -> Option<[f64; 3]> {
     if end2 == start2 {
         return None;
     }
-    let p1 = s[..end1].parse::<f64>().ok()?;
-    let p2 = s[start2..end2].parse::<f64>().ok()?;
+    let p1 = parse_ascii_digits_f64(&b[..end1])?;
+    let p2 = parse_ascii_digits_f64(&b[start2..end2])?;
     let p3 = if b.get(end2) == Some(&b'.') {
         let start3 = end2 + 1;
         let end3 = take_digits(b, start3);
         if end3 > start3 {
-            s[start3..end3].parse::<f64>().ok()?
+            parse_ascii_digits_f64(&b[start3..end3])?
         } else {
             0.0
         }
@@ -149,37 +185,38 @@ fn parse_semver_parts(version: &str) -> Option<[f64; 3]> {
     Some([p1, p2, p3])
 }
 
-fn extract_cinova_app_version(ua: &str) -> Option<String> {
+fn extract_cinova_app_version(ua: &str) -> Option<&str> {
     let b = ua.as_bytes();
     let needle = b"cinovaapp/";
-    for i in 0..b.len() {
-        if i > 0 && is_ascii_word(b[i - 1]) {
-            continue;
-        }
-        let Some(prefix) = b.get(i..i + needle.len()) else {
-            break;
-        };
-        if !prefix.eq_ignore_ascii_case(needle) {
-            continue;
-        }
-        let start1 = i + needle.len();
-        let end1 = take_digits(b, start1);
-        if end1 == start1 || b.get(end1) != Some(&b'.') {
-            continue;
-        }
-        let start2 = end1 + 1;
-        let end2 = take_digits(b, start2);
-        if end2 == start2 {
-            continue;
-        }
-        let mut end = end2;
-        if b.get(end2) == Some(&b'.') {
-            let end3 = take_digits(b, end2 + 1);
-            if end3 > end2 + 1 {
-                end = end3;
+    if b.len() < needle.len() + 3 {
+        return None;
+    }
+    let last = b.len() - needle.len();
+    let mut i = 0;
+    while i <= last {
+        let ch = b[i];
+        if (ch == b'c' || ch == b'C')
+            && (i == 0 || !is_ascii_word(b[i - 1]))
+            && b[i..i + needle.len()].eq_ignore_ascii_case(needle)
+        {
+            let start1 = i + needle.len();
+            let end1 = take_digits(b, start1);
+            if end1 > start1 && b.get(end1) == Some(&b'.') {
+                let start2 = end1 + 1;
+                let end2 = take_digits(b, start2);
+                if end2 > start2 {
+                    let mut end = end2;
+                    if b.get(end2) == Some(&b'.') {
+                        let end3 = take_digits(b, end2 + 1);
+                        if end3 > end2 + 1 {
+                            end = end3;
+                        }
+                    }
+                    return ua.get(start1..end);
+                }
             }
         }
-        return Some(ua[start1..end].to_string());
+        i += 1;
     }
     None
 }
@@ -230,41 +267,61 @@ fn json_number(v: f64) -> Value {
     }
 }
 
-fn clean_path(pathname: Option<&str>) -> String {
+fn clean_path(pathname: Option<&str>) -> Cow<'_, str> {
     let raw = match pathname {
         Some(p) if !p.is_empty() => p,
         _ => "/",
     };
-    raw.split('?').next().unwrap_or("/").to_lowercase()
+    let head = match raw.as_bytes().iter().position(|&b| b == b'?') {
+        Some(idx) => &raw[..idx],
+        None => raw,
+    };
+    if head
+        .bytes()
+        .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+    {
+        Cow::Borrowed(head)
+    } else {
+        Cow::Owned(head.to_lowercase())
+    }
+}
+
+fn compare_app_versions_ref(a: &str, b: &str) -> Option<f64> {
+    let (Some(pa), Some(pb)) = (parse_semver_parts(a), parse_semver_parts(b)) else {
+        return None;
+    };
+    for i in 0..3 {
+        if pa[i] != pb[i] {
+            return Some(if pa[i] < pb[i] { -1.0 } else { 1.0 });
+        }
+    }
+    Some(0.0)
 }
 
 /// Port of `compareAppVersions` (`shared/appUpdatePolicyCore.mjs:19`).
 pub fn compare_app_versions(a: String, b: String) -> Result<Option<f64>, String> {
-    let (Some(pa), Some(pb)) = (parse_semver_parts(&a), parse_semver_parts(&b)) else {
-        return Ok(None);
-    };
-    for i in 0..3 {
-        if pa[i] != pb[i] {
-            return Ok(Some(if pa[i] < pb[i] { -1.0 } else { 1.0 }));
-        }
-    }
-    Ok(Some(0.0))
+    Ok(compare_app_versions_ref(&a, &b))
+}
+
+fn is_download_route_path_ref(pathname: Option<&str>) -> bool {
+    let c = clean_path(pathname);
+    matches!(
+        c.as_ref(),
+        "/download" | "/download-app" | "/download app" | "/download%20app"
+    )
 }
 
 /// Port of `isDownloadRoutePath` (`shared/appUpdatePolicyCore.mjs:35`).
 pub fn is_download_route_path(pathname: Option<String>) -> Result<bool, String> {
-    let c = clean_path(pathname.as_deref());
-    Ok(matches!(
-        c.as_str(),
-        "/download" | "/download-app" | "/download app" | "/download%20app"
-    ))
+    Ok(is_download_route_path_ref(pathname.as_deref()))
 }
 
 /// Port of `isUpdateEnforcementExemptPath` (`shared/appUpdatePolicyCore.mjs:49`).
 pub fn is_update_enforcement_exempt_path(pathname: Option<String>) -> Result<bool, String> {
     let c = clean_path(pathname.as_deref());
+    let s = c.as_ref();
     Ok(matches!(
-        c.as_str(),
+        s,
         "/download"
             | "/download-app"
             | "/download app"
@@ -275,10 +332,10 @@ pub fn is_update_enforcement_exempt_path(pathname: Option<String>) -> Result<boo
             | "/manifest.json"
             | "/robots.txt"
             | "/sitemap.xml"
-    ) || c.starts_with("/assets/")
-        || c.starts_with("/ads/")
-        || c.starts_with("/favicon")
-        || c.starts_with("/cinova-logo"))
+    ) || s.starts_with("/assets/")
+        || s.starts_with("/ads/")
+        || s.starts_with("/favicon")
+        || s.starts_with("/cinova-logo"))
 }
 
 /// Port of `shouldRedirectDownloadUa` (`shared/appUpdatePolicyCore.mjs:76`).
@@ -287,15 +344,17 @@ pub fn should_redirect_download_ua(
     pathname: Option<String>,
     min_version: Option<String>,
 ) -> Result<bool, String> {
-    if !is_download_route_path(pathname)? {
+    if !is_download_route_path_ref(pathname.as_deref()) {
         return Ok(false);
     }
     let ua = js_trim(user_agent.as_deref().unwrap_or(""));
     let Some(ver) = extract_cinova_app_version(ua) else {
         return Ok(false);
     };
-    let min = min_version.unwrap_or_else(|| MIN_SUPPORTED_ANDROID_APP_VERSION.to_string());
-    Ok(compare_app_versions(ver, min)?.is_some_and(|cmp| cmp < 0.0))
+    let min = min_version
+        .as_deref()
+        .unwrap_or(MIN_SUPPORTED_ANDROID_APP_VERSION);
+    Ok(compare_app_versions_ref(ver, min).is_some_and(|cmp| cmp < 0.0))
 }
 
 /// Port of `classifyCinovaAppHeaders` (`shared/appUpdatePolicyCore.mjs:99`).
@@ -313,41 +372,60 @@ pub fn classify_cinova_app_headers(
     let ver_clean = js_trim(header_version.as_deref().unwrap_or(""));
     let code_clean = js_trim(header_code_raw.as_deref().unwrap_or(""));
     let legacy_clean = js_trim(header_legacy.as_deref().unwrap_or(""));
-    let min_ver = min_version.unwrap_or_else(|| MIN_SUPPORTED_ANDROID_APP_VERSION.to_string());
+    let min_ver = min_version
+        .as_deref()
+        .unwrap_or(MIN_SUPPORTED_ANDROID_APP_VERSION);
     let min_code = min_version_code.unwrap_or(MIN_SUPPORTED_ANDROID_VERSION_CODE);
 
-    let ua_ver = extract_cinova_app_version(ua_clean);
-    let current_version = if !ver_clean.is_empty() {
-        Some(ver_clean.to_string())
+    let current_version: Option<&str> = if !ver_clean.is_empty() {
+        Some(ver_clean)
     } else {
-        ua_ver
+        extract_cinova_app_version(ua_clean)
     };
 
-    let parsed_code = if code_clean.is_empty() {
-        f64::NAN
+    let current_code = if code_clean.is_empty() {
+        None
     } else {
-        parse_js_number(code_clean)
+        let parsed = parse_js_number(code_clean);
+        (parsed.is_finite() && parsed > 0.0).then_some(parsed)
     };
-    let current_code = (parsed_code.is_finite() && parsed_code > 0.0).then_some(parsed_code);
 
-    let make = |is_app: bool, is_blocked: bool, reason: &str, ver: Option<&str>| {
-        json!({
-            "isApp": is_app,
-            "isBlocked": is_blocked,
-            "reason": reason,
-            "currentVersion": ver,
-            "currentVersionCode": current_code.map(json_number),
-            "minVersion": min_ver,
-            "minVersionCode": json_number(min_code),
-            "latestVersion": LATEST_ANDROID_APP_VERSION,
-            "latestVersionCode": LATEST_ANDROID_VERSION_CODE,
-        })
+    let make = |is_app: bool, is_blocked: bool, reason: &'static str, ver: Option<&str>| {
+        let mut map = Map::with_capacity(9);
+        map.insert("isApp".to_string(), Value::Bool(is_app));
+        map.insert("isBlocked".to_string(), Value::Bool(is_blocked));
+        map.insert("reason".to_string(), Value::String(reason.to_string()));
+        map.insert(
+            "currentVersion".to_string(),
+            match ver {
+                Some(v) => Value::String(v.to_string()),
+                None => Value::Null,
+            },
+        );
+        map.insert(
+            "currentVersionCode".to_string(),
+            match current_code {
+                Some(c) => json_number(c),
+                None => Value::Null,
+            },
+        );
+        map.insert("minVersion".to_string(), Value::String(min_ver.to_string()));
+        map.insert("minVersionCode".to_string(), json_number(min_code));
+        map.insert(
+            "latestVersion".to_string(),
+            Value::String(LATEST_ANDROID_APP_VERSION.to_string()),
+        );
+        map.insert(
+            "latestVersionCode".to_string(),
+            json!(LATEST_ANDROID_VERSION_CODE),
+        );
+        Value::Object(map)
     };
 
     if current_code.is_some() || current_version.is_some() {
         let blocked_by_code = current_code.is_some_and(|c| c < min_code);
-        let cmp = match &current_version {
-            Some(v) => compare_app_versions(v.clone(), min_ver.clone())?,
+        let cmp = match current_version {
+            Some(v) => compare_app_versions_ref(v, min_ver),
             None => None,
         };
         let blocked_by_ver = cmp.is_some_and(|c| c < 0.0);
@@ -357,10 +435,10 @@ pub fn classify_cinova_app_headers(
         } else {
             "supported_app_version"
         };
-        return Ok(make(true, is_blocked, reason, current_version.as_deref()));
+        return Ok(make(true, is_blocked, reason, current_version));
     }
 
-    if legacy_clean == "1" || legacy_clean.to_lowercase() == "true" {
+    if legacy_clean == "1" || legacy_clean.eq_ignore_ascii_case("true") {
         return Ok(make(true, true, "legacy_client_signal", Some("1.0.0")));
     }
 
@@ -383,7 +461,7 @@ pub fn classify_cinova_app_headers(
         }
     }
 
-    Ok(make(false, false, "ok", current_version.as_deref()))
+    Ok(make(false, false, "ok", current_version))
 }
 
 #[cfg(test)]

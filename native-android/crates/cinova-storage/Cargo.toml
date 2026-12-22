@@ -1,0 +1,19 @@
+[package]
+name = "cinova-storage"
+version.workspace = true
+edition.workspace = true
+description = "SQLite local persistence, offline sync queue, and SWR response cache for CINOVA"
+
+[dependencies]
+cinova-core = { path = "../cinova-core" }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[lints.rust]
+unsafe_code = "forbid"

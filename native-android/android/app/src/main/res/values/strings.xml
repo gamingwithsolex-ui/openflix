@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CINOVA</string>
+    <string name="cinova_app_url">https://cinova.coderxx.workers.dev/</string>
+    <string name="player_channel_name">CINOVA Notifications</string>
+    <string name="player_channel_desc">New releases, watchlist updates, and playback reminders</string>
+</resources>

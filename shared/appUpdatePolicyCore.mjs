@@ -3,10 +3,10 @@
  * Zero Web API (`Request`/`Headers`/`Response`) dependencies so it can be gated and ported to Rust.
  */
 
-export const LATEST_ANDROID_APP_VERSION = '1.4.0';
-export const LATEST_ANDROID_VERSION_CODE = 5;
-export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.4.0';
-export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 5;
+export const LATEST_ANDROID_APP_VERSION = '1.4.2';
+export const LATEST_ANDROID_VERSION_CODE = 6;
+export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.4.2';
+export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 6;
 
 const THIRD_PARTY_ANDROID_BROWSER_RE =
   /EdgA|SamsungBrowser|OPR|Firefox|DuckDuckGo|Brave|UCBrowser|YaBrowser|Vivaldi|MiuiBrowser|Kiwi|XiaoMi|Puffin|Whale|Focus/i;

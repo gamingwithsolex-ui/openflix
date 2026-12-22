@@ -40,7 +40,12 @@ export function createRelayServer({
 } = {}) {
   return http.createServer(async (req, res) => {
     const host = req.headers.host || '127.0.0.1';
-    const url = new URL(req.url || '/', `http://${host}`);
+    let url;
+    try {
+      url = new URL(req.url || '/', `http://${host}`);
+    } catch {
+      return json(res, 400, { ok: false, error: 'Invalid request URL' });
+    }
 
     if (
       url.pathname === NETMIRROR_MOUNT_PREFIX ||
@@ -92,6 +97,8 @@ export function createRelayServer({
         .filter(Boolean);
       const titles = Array.from(new Set([title, ...altTitles].filter(Boolean)));
       const subjectId = (url.searchParams.get('subjectId') || '').trim();
+      const rawDetailPath = (url.searchParams.get('detailPath') || '').trim();
+      const detailPath = /^[a-zA-Z0-9._-]{1,160}$/.test(rawDetailPath) ? rawDetailPath : '';
       const year = (url.searchParams.get('year') || '').trim();
       const mediaType = url.searchParams.get('mediaType') === 'tv' ? 'tv' : 'movie';
       const season = Math.max(1, Number(url.searchParams.get('season') || 1) || 1);
@@ -101,8 +108,9 @@ export function createRelayServer({
         return json(res, 400, { ok: false, error: 'Missing title or subjectId query parameter.' });
       }
 
-      const resolveCacheKey = `relay:resolve:v1:${mediaType}:${subjectId || titles.join('|')}:${year}:${season}:${episode}`;
-      const cachedResolve = memoryCache.get(resolveCacheKey);
+      const forceRefresh = url.searchParams.get('refresh') === '1';
+      const resolveCacheKey = `relay:resolve:v3:${mediaType}:${subjectId || titles.join('|')}:${detailPath}:${year}:${season}:${episode}`;
+      const cachedResolve = forceRefresh ? null : memoryCache.get(resolveCacheKey);
       if (cachedResolve) {
         return json(res, 200, cachedResolve);
       }
@@ -115,6 +123,7 @@ export function createRelayServer({
           season,
           episode,
           subjectId,
+          detailPath,
           memoryCache,
           fetchImpl,
           proxyUrls: false,
@@ -124,7 +133,7 @@ export function createRelayServer({
           ...result,
         };
         if (payload.ok) {
-          memoryCache.set(resolveCacheKey, payload, 5 * 60 * 1000);
+          memoryCache.set(resolveCacheKey, payload, 3 * 60 * 1000);
         }
         return json(res, 200, payload);
       } catch {
@@ -153,17 +162,37 @@ export function createRelayServer({
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 15000);
       try {
-        const upstream = await fetchImpl(rawUrl, {
-          method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-          headers: upstreamHeaders,
-          redirect: 'follow',
-          signal: controller.signal,
-        });
+        let currentUrl = rawUrl;
+        let upstream = null;
+        for (let hop = 0; hop <= 3; hop++) {
+          if (!isAllowedMovieBoxMediaUrl(currentUrl)) {
+            clearTimeout(timer);
+            return json(res, 403, { ok: false, error: 'Blocked redirect target.' });
+          }
+          upstream = await fetchImpl(currentUrl, {
+            method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+            headers: upstreamHeaders,
+            redirect: 'manual',
+            signal: controller.signal,
+          });
+          if (upstream.status >= 300 && upstream.status < 400) {
+            const loc = upstream.headers.get('location');
+            await upstream.body?.cancel?.().catch(() => {});
+            if (!loc || hop === 3) {
+              clearTimeout(timer);
+              return json(res, 502, { ok: false, error: 'Invalid media redirect.' });
+            }
+            currentUrl = new URL(loc, currentUrl).toString();
+            continue;
+          }
+          break;
+        }
         clearTimeout(timer);
 
         const outHeaders = {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+          'X-Content-Type-Options': 'nosniff',
           'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
           'Cache-Control': 'private, max-age=300',
         };

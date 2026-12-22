@@ -92,6 +92,7 @@ const MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
   '.apk': 'application/vnd.android.package-archive',
 };
 
@@ -362,7 +363,11 @@ function serveStatic(req, res, url) {
   }
   const safePath = path.normalize(url.pathname).replace(/^(\.\.[/\\])+/, '');
   let filePath = path.join(DIST_DIR, safePath === '/' ? 'index.html' : safePath);
-  if (!filePath.startsWith(DIST_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+  if (
+    (filePath !== DIST_DIR && !filePath.startsWith(DIST_DIR + path.sep)) ||
+    !fs.existsSync(filePath) ||
+    fs.statSync(filePath).isDirectory()
+  ) {
     filePath = path.join(DIST_DIR, 'index.html');
   }
   const ext = path.extname(filePath).toLowerCase();
@@ -379,9 +384,16 @@ function serveStatic(req, res, url) {
   fs.createReadStream(filePath).pipe(res);
 }
 
-async function readNodeRequestBody(req) {
+async function readNodeRequestBody(req, maxBytes = 1024 * 1024) {
   const chunks = [];
+  let total = 0;
   for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      const err = new Error('Payload too large');
+      err.status = 413;
+      throw err;
+    }
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -419,14 +431,21 @@ export function createServer({
   const apiHandler = createApiHandler({
     db: database,
     memoryCache: memoryCacheAdapter,
-    secrets: { ENVIRONMENT: 'development', ...process.env },
+    secrets: { ENVIRONMENT: process.env.ENVIRONMENT || 'development', ...process.env },
     tmdbFetch,
     fetchImpl: effectiveFetch,
   });
 
   const server = http.createServer(async (req, res) => {
     const host = req.headers.host || 'localhost';
-    const url = new URL(req.url || '/', `http://${host}`);
+    let url;
+    try {
+      url = new URL(req.url || '/', `http://${host}`);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'Invalid request URL' }));
+      return;
+    }
 
     if (url.pathname.startsWith('/api/')) {
       const headers = new Headers();

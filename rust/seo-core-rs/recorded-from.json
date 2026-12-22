@@ -1,9 +1,9 @@
 {
   "unit": "shared/seoCore.mjs",
   "files": 1,
-  "fingerprint": "520e0a8373be327e",
+  "fingerprint": "cc60d50672b89f4d",
   "file_sha256": {
-    "shared/seoCore.mjs": "f111269f35e9d313c60300cab0ffa2afbdb6237c17a61f86a9f6ea7adc53e0f5"
+    "shared/seoCore.mjs": "172c19e1d34e1fedd61da2f267d9bdc80bb3fd02420134c51d13856048427dc4"
   },
   "closure": 2,
   "loosened": {
@@ -21,21 +21,21 @@
     "LC_MESSAGES": null,
     "LANG": null
   },
-  "cases": 1093,
-  "cases_hash": "1669450865c58158",
+  "cases": 1069,
+  "cases_hash": "2a811ca07ff4bf5f",
   "coverage": {
     "lines": 90,
-    "reached": 90,
+    "reached": 82,
     "files": [
       {
         "file": "shared/seoCore.mjs",
         "lines": 90,
-        "reached": 90,
-        "missed": ""
+        "reached": 82,
+        "missed": "55-58, 70-71, 84-85"
       }
     ]
   },
-  "generated": 1093,
+  "generated": 1069,
   "dropped": 0,
   "inapplicable": 0,
   "explored": [],
@@ -56,9 +56,7 @@
   "invocation": {
     "args": [
       "record",
-      "c:\\Users\\amal joe\\Downloads\\cinova-mobile-fallbacks-fixed\\cinova\\rust\\seo-core-rs",
-      "--inputs",
-      "C:\\Users\\amal joe\\.gemini\\antigravity\\brain\\379c8ef6-803f-44ac-a5ed-2ef8a6806fdd\\scratch\\seo_core_inputs.jsonl"
+      "c:\\Users\\amal joe\\Downloads\\cinova-mobile-fallbacks-fixed\\cinova\\rust\\seo-core-rs"
     ],
     "cwd": "../../.."
   }

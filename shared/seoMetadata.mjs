@@ -154,7 +154,7 @@ export const FAQ_ITEMS = [
   },
 ];
 
-export function escapeHtml(str) {
+function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -163,8 +163,15 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+export { escapeHtml };
+
 export function safeJsonLd(value) {
-  return JSON.stringify(value).replace(/</g, '\\u003c');
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 export function parseTitlePath(pathname = '/') {
@@ -216,7 +223,7 @@ export function parseInitialLocation(loc = typeof window !== 'undefined' ? windo
 }
 
 export function getPathForTab(tab, query = '') {
-  const basePath = TAB_TO_PATH[tab] || '/';
+  const basePath = Object.hasOwn(TAB_TO_PATH, tab) ? TAB_TO_PATH[tab] : '/';
   if (tab === 'search' && query && query.trim()) {
     return `/search?q=${encodeURIComponent(query.trim())}`;
   }
@@ -489,59 +496,60 @@ export function injectSeoIntoHtml(html, payload, trendingItems = []) {
   if (!html || !payload) return html;
   let out = String(html);
 
-  out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(payload.title)}</title>`);
+  out = out.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapeHtml(payload.title)}</title>`);
   out = out.replace(
     /<meta\s+name="description"[\s\S]*?\/>/i,
-    `<meta name="description" content="${escapeHtml(payload.description)}" />`
+    () => `<meta name="description" content="${escapeHtml(payload.description)}" />`
   );
   out = out.replace(
     /<meta\s+name="robots"[\s\S]*?\/>/i,
-    `<meta name="robots" content="${escapeHtml(payload.robots)}" />`
+    () => `<meta name="robots" content="${escapeHtml(payload.robots)}" />`
   );
   out = out.replace(
     /<link\s+rel="canonical"[\s\S]*?\/>/i,
-    `<link rel="canonical" href="${escapeHtml(payload.canonicalUrl)}" />`
+    () => `<link rel="canonical" href="${escapeHtml(payload.canonicalUrl)}" />`
   );
   out = out.replace(
     /<meta\s+property="og:type"[\s\S]*?\/>/i,
-    `<meta property="og:type" content="${escapeHtml(payload.ogType || 'website')}" />`
+    () => `<meta property="og:type" content="${escapeHtml(payload.ogType || 'website')}" />`
   );
   out = out.replace(
     /<meta\s+property="og:title"[\s\S]*?\/>/i,
-    `<meta property="og:title" content="${escapeHtml(payload.title)}" />`
+    () => `<meta property="og:title" content="${escapeHtml(payload.title)}" />`
   );
   out = out.replace(
     /<meta\s+property="og:description"[\s\S]*?\/>/i,
-    `<meta property="og:description" content="${escapeHtml(payload.description)}" />`
+    () => `<meta property="og:description" content="${escapeHtml(payload.description)}" />`
   );
   out = out.replace(
     /<meta\s+property="og:url"[\s\S]*?\/>/i,
-    `<meta property="og:url" content="${escapeHtml(payload.canonicalUrl)}" />`
+    () => `<meta property="og:url" content="${escapeHtml(payload.canonicalUrl)}" />`
   );
   out = out.replace(
     /<meta\s+property="og:image"[\s\S]*?\/>/i,
-    `<meta property="og:image" content="${escapeHtml(payload.ogImage || DEFAULT_OG_IMAGE)}" />`
+    () => `<meta property="og:image" content="${escapeHtml(payload.ogImage || DEFAULT_OG_IMAGE)}" />`
   );
   out = out.replace(
     /<meta\s+name="twitter:title"[\s\S]*?\/>/i,
-    `<meta name="twitter:title" content="${escapeHtml(payload.title)}" />`
+    () => `<meta name="twitter:title" content="${escapeHtml(payload.title)}" />`
   );
   out = out.replace(
     /<meta\s+name="twitter:description"[\s\S]*?\/>/i,
-    `<meta name="twitter:description" content="${escapeHtml(payload.description)}" />`
+    () => `<meta name="twitter:description" content="${escapeHtml(payload.description)}" />`
   );
   out = out.replace(
     /<meta\s+name="twitter:image"[\s\S]*?\/>/i,
-    `<meta name="twitter:image" content="${escapeHtml(payload.ogImage || DEFAULT_OG_IMAGE)}" />`
+    () => `<meta name="twitter:image" content="${escapeHtml(payload.ogImage || DEFAULT_OG_IMAGE)}" />`
   );
   out = out.replace(
     /<script\s+type="application\/ld\+json">[\s\S]*?<\/script>/i,
-    `<script type="application/ld+json">${safeJsonLd({
-      '@context': 'https://schema.org',
-      '@graph': payload.jsonLdGraph || [],
-    })}</script>`
+    () =>
+      `<script type="application/ld+json">${safeJsonLd({
+        '@context': 'https://schema.org',
+        '@graph': payload.jsonLdGraph || [],
+      })}</script>`
   );
-  out = out.replace(/<noscript>[\s\S]*?<\/noscript>/i, buildNoscriptHtml(payload, trendingItems));
+  out = out.replace(/<noscript>[\s\S]*?<\/noscript>/i, () => buildNoscriptHtml(payload, trendingItems));
 
   return out;
 }

@@ -1,0 +1,815 @@
+import "../assets/fonts/Inter-Regular.ttf";
+import "../assets/fonts/Inter-Medium.ttf";
+import "../assets/fonts/Inter-SemiBold.ttf";
+import "../assets/fonts/Inter-Bold.ttf";
+import "../assets/fonts/SpaceGrotesk-Bold.ttf";
+
+import { CinovaTheme } from "theme.slint";
+import {
+    CastCard,
+    ContinueWatchingCard,
+    DownloadItem,
+    DownloadQualityOption,
+    DownloadSubtitleOption,
+    EpisodeCard,
+    GenreTag,
+    HeroSlideItem,
+    HistoryCard,
+    MediaCardItem,
+    NotificationEntry,
+    PersonCard,
+    SeasonTab,
+    StreamDubBadge,
+    TopTenItem,
+    WatchProviderBadge,
+} from "types.slint";
+import {
+    CinovaGlassButton,
+    CinovaIconBell,
+    CinovaIconSearch,
+    CinovaIconSettings,
+    CinovaPrimaryButton,
+    MobileBottomBar,
+} from "components.slint";
+import { HomeView } from "home_view.slint";
+import { SearchView } from "search_view.slint";
+import { DownloadsView, HistoryView, MyListView } from "library_views.slint";
+import { DownloadPickerOverlay, MovieDetailsOverlay, PersonDetailsOverlay } from "details_views.slint";
+import { AccountSecurityOverlay, AuthModalOverlay } from "auth_security.slint";
+import { BiometricLockOverlay, NotificationsOverlay, SettingsOverlay } from "settings_view.slint";
+
+export {
+    MediaCardItem,
+    TopTenItem,
+    ContinueWatchingCard,
+    HistoryCard,
+    HeroSlideItem,
+    PersonCard,
+    CastCard,
+    SeasonTab,
+    EpisodeCard,
+    WatchProviderBadge,
+    StreamDubBadge,
+    GenreTag,
+    NotificationEntry,
+    DownloadItem,
+    DownloadQualityOption,
+    DownloadSubtitleOption,
+}
+
+export component MainWindow inherits Window {
+    title: "CINOVA";
+    background: CinovaTheme.bg-primary;
+    default-font-family: "Inter";
+    default-font-size: 14px;
+    preferred-width: 392px;
+    preferred-height: 820px;
+
+    // Platform Insets & Connectivity
+    in-out property <length> safe-top: 24px;
+    in-out property <length> safe-bottom: 16px;
+    in-out property <string> active-tab: "home";
+    in-out property <bool> is-online: true;
+    in-out property <string> sync-status: "Local Device";
+    in-out property <int> unread-notif-count: 0;
+    in-out property <bool> biometric-locked: false;
+    in-out property <string> biometric-lock-error: "";
+    in-out property <bool> biometric-hardware-supported: false;
+
+    // Signed-in Profile
+    in-out property <bool> user-signed-in: false;
+    in-out property <string> user-initials: "CN";
+    in-out property <string> user-avatar-url: "";
+    in-out property <bool> user-has-avatar: false;
+    in-out property <image> user-avatar-img;
+    in-out property <string> user-display-name: "Guest";
+    in-out property <string> user-identifier: "";
+    in-out property <string> user-auth-provider: "local";
+    in-out property <bool> user-email-verified: false;
+    in-out property <int> user-recovery-codes-remaining: 0;
+
+    // Overlay visibility
+    in-out property <bool> details-open: false;
+    in-out property <bool> person-open: false;
+    in-out property <bool> auth-open: false;
+    in-out property <bool> security-open: false;
+    in-out property <bool> settings-open: false;
+    in-out property <bool> notifications-open: false;
+    in-out property <bool> about-open: false;
+    in-out property <string> about-title: "";
+    in-out property <string> about-body: "";
+    in-out property <bool> update-required: false;
+    in-out property <string> update-required-message: "A newer version of CINOVA is required to continue. Please update via Chrome.";
+
+    // Home & Category catalogs
+    in-out property <bool> catalog-loading: true;
+    in-out property <string> catalog-error: "";
+    in-out property <int> hero-count: 1;
+    in-out property <int> hero-index: 0;
+    in-out property <HeroSlideItem> current-hero;
+    in-out property <[TopTenItem]> top-ten-items;
+    in-out property <[ContinueWatchingCard]> continue-watching-items;
+    in-out property <[MediaCardItem]> recently-watched-preview;
+    in-out property <string> popular-segment: "movies";
+    in-out property <[MediaCardItem]> popular-items;
+    in-out property <string> top-rated-segment: "movies";
+    in-out property <[MediaCardItem]> top-rated-items;
+    in-out property <[MediaCardItem]> upcoming-items;
+    in-out property <string> active-genre-key: "actionMovies";
+    in-out property <[MediaCardItem]> genre-explorer-items;
+    in-out property <[MediaCardItem]> trending-movies-items;
+    in-out property <[MediaCardItem]> trending-tv-items;
+    in-out property <string> tab-heading: "";
+    in-out property <[MediaCardItem]> tab-primary-items;
+    in-out property <[MediaCardItem]> tab-secondary-items;
+
+    // Search
+    in-out property <string> search-query: "";
+    in-out property <bool> search-loading: false;
+    in-out property <string> search-error: "";
+    in-out property <bool> search-fuzzy-fallback: false;
+    in-out property <string> search-suggested-title: "";
+    in-out property <int> selected-genre-id: 0;
+    in-out property <[string]> recent-searches;
+    in-out property <[GenreTag]> matched-genres;
+    in-out property <[PersonCard]> search-people;
+    in-out property <[MediaCardItem]> search-results;
+    in-out property <[MediaCardItem]> search-trending-suggestions;
+
+    // Downloads & Library
+    in-out property <[DownloadItem]> downloads-items;
+    in-out property <int> downloads-count: 0;
+    in-out property <string> downloads-storage-label: "0 MB";
+    in-out property <int> downloads-watched-count: 0;
+    in-out property <bool> download-picker-open: false;
+    in-out property <bool> download-picker-loading: false;
+    in-out property <string> download-picker-title: "";
+    in-out property <string> download-picker-subtitle: "";
+    in-out property <string> download-picker-error: "";
+    in-out property <[DownloadQualityOption]> download-picker-qualities;
+    in-out property <[StreamDubBadge]> download-picker-dubs;
+    in-out property <[DownloadSubtitleOption]> download-picker-subtitles;
+
+    // Watchlist & History
+    in-out property <[MediaCardItem]> watchlist-items;
+    in-out property <int> watchlist-count: 0;
+    in-out property <[HistoryCard]> history-items;
+
+    // Movie / Series Details
+    in-out property <bool> details-loading: false;
+    in-out property <int> details-tmdb-id: 0;
+    in-out property <string> details-media-type: "movie";
+    in-out property <string> details-title: "";
+    in-out property <string> details-tagline: "";
+    in-out property <string> details-year: "";
+    in-out property <string> details-runtime: "";
+    in-out property <string> details-certification: "";
+    in-out property <string> details-rating: "";
+    in-out property <string> details-genres: "";
+    in-out property <string> details-overview: "";
+    in-out property <bool> details-in-list: false;
+    in-out property <bool> details-has-backdrop: false;
+    in-out property <image> details-backdrop-img;
+    in-out property <bool> details-has-trailer: false;
+    in-out property <string> details-trailer-url: "";
+    in-out property <bool> details-stream-loading: false;
+    in-out property <bool> details-stream-ready: false;
+    in-out property <string> details-stream-status: "";
+    in-out property <string> details-stream-qualities: "";
+    in-out property <[StreamDubBadge]> details-dubs;
+    in-out property <[SeasonTab]> details-seasons;
+    in-out property <int> details-active-season: 1;
+    in-out property <[EpisodeCard]> details-episodes;
+    in-out property <[CastCard]> details-cast;
+    in-out property <[WatchProviderBadge]> details-watch-providers;
+    in-out property <string> details-watch-region: "US";
+    in-out property <string> details-watch-link: "";
+    in-out property <[MediaCardItem]> details-similar;
+
+    // Person Details
+    in-out property <string> person-name: "";
+    in-out property <string> person-dept: "";
+    in-out property <string> person-birthday: "";
+    in-out property <string> person-birthplace: "";
+    in-out property <string> person-bio: "";
+    in-out property <bool> person-has-profile: false;
+    in-out property <image> person-profile-img;
+    in-out property <[MediaCardItem]> person-credits;
+
+    // Auth & Account Security
+    in-out property <bool> auth-busy: false;
+    in-out property <string> auth-error: "";
+    in-out property <string> auth-info: "";
+    in-out property <[string]> auth-recovery-codes;
+    in-out property <bool> security-busy: false;
+    in-out property <string> security-error: "";
+    in-out property <string> security-info: "";
+    in-out property <string> sec-current-password: "";
+    in-out property <string> sec-new-password: "";
+    in-out property <[string]> security-fresh-codes;
+
+    // Settings & Notifications
+    in-out property <string> pref-region: "US";
+    in-out property <bool> pref-show-watch-providers: true;
+    in-out property <bool> pref-autoplay-next: true;
+    in-out property <bool> pref-biometric-lock: false;
+    in-out property <int> pending-sync-count: 0;
+    in-out property <string> settings-info: "";
+    in-out property <[NotificationEntry]> notifications-items;
+
+    // Callbacks handled cleanly by Rust AppController
+    callback navigate(string);
+    callback retry-catalog();
+    callback open-auth-or-security();
+    callback open-notifications();
+    callback open-settings();
+    callback open-about(string);
+    callback handle-back-key();
+
+    callback hero-play(HeroSlideItem);
+    callback hero-info(HeroSlideItem);
+    callback hero-toggle-list(HeroSlideItem);
+    callback hero-next();
+    callback hero-prev();
+
+    callback change-popular-segment(string);
+    callback change-top-rated-segment(string);
+    callback change-genre-explorer(string);
+    callback resume-continue(ContinueWatchingCard);
+    callback dismiss-continue(string);
+
+    callback open-details(int, string);
+    callback close-details();
+    callback play-details-stream();
+    callback play-details-episode(int, int);
+    callback play-details-trailer();
+    callback toggle-details-list();
+    callback select-details-dub(string, string);
+    callback select-details-season(int);
+    callback open-external-stream-fallback();
+    callback open-external-url(string);
+    callback open-person(int);
+    callback close-person();
+
+    callback search-edited(string);
+    callback search-submitted();
+    callback apply-recent-search(string);
+    callback remove-recent-search(string);
+    callback clear-recent-searches();
+    callback select-search-genre(int, string);
+
+    callback remove-watchlist(int, string);
+    callback play-history(HistoryCard);
+    callback remove-history(string);
+    callback clear-history();
+
+    callback open-download-picker(int, int);
+    callback close-download-picker();
+    callback dl-picker-select-quality(int);
+    callback dl-picker-select-dub(string, string);
+    callback dl-picker-select-subtitle(int);
+    callback dl-picker-confirm();
+    callback play-download(string);
+    callback delete-download(string);
+    callback delete-watched-downloads();
+
+    callback auth-signin(string, string);
+    callback auth-register(string, string, string);
+    callback auth-recovery-reset(string, string, string);
+    callback auth-google();
+    callback auth-password-reset(string);
+    callback auth-biometric-unlock();
+    callback auth-copy-codes();
+    callback auth-share-codes();
+    callback sec-change-password(string, string);
+    callback sec-regenerate-codes(string);
+    callback sec-revoke-sessions();
+    callback sec-sign-out();
+    callback sec-copy-codes();
+    callback sec-share-codes();
+
+    callback set-region(string);
+    callback toggle-watch-providers();
+    callback toggle-autoplay();
+    callback toggle-biometric-lock();
+    callback sync-now();
+    callback request-notif-permission();
+    callback retry-biometric-lock();
+    callback biometric-fallback-signout();
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if (event.text == Key.Back || event.text == Key.Escape) {
+                if (root.update-required) {
+                    return accept;
+                }
+                if (root.download-picker-open || root.details-open || root.person-open || root.auth-open || root.security-open ||
+                    root.settings-open || root.notifications-open || root.about-open || root.active-tab != "home") {
+                    root.handle-back-key();
+                    return accept;
+                }
+            }
+            reject
+        }
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+
+            // Safe Top Status Bar Spacer + Obsidian Sticky Header
+            Rectangle {
+                height: root.safe-top + 6px + 56px;
+                background: #080808EB;
+
+                // Clean bottom hairline only (no 4-sided box border)
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: CinovaTheme.border-subtle;
+                }
+
+                VerticalLayout {
+                    Rectangle { height: root.safe-top + 6px; background: transparent; }
+
+                    HorizontalLayout {
+                        height: 56px;
+                        padding-left: 16px;
+                        padding-right: 14px;
+                        alignment: space-between;
+
+                        TouchArea {
+                            width: 108px;
+                            clicked => { root.navigate("home"); }
+                            HorizontalLayout {
+                                alignment: start;
+                                Image {
+                                    source: @image-url("../assets/cinova-logo.png");
+                                    height: 26px;
+                                    width: 100px;
+                                    image-fit: contain;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            // Search Quick Icon
+                            Rectangle {
+                                width: 36px; height: 36px; border-radius: 18px;
+                                background: #141418D8; border-width: 1px; border-color: CinovaTheme.border-subtle;
+                                TouchArea { clicked => { root.navigate("search"); } }
+                                CinovaIconSearch {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 17px;
+                                    height: 17px;
+                                    icon-color: CinovaTheme.text-primary;
+                                }
+                            }
+
+                            // Notifications Bell
+                            Rectangle {
+                                width: 36px; height: 36px; border-radius: 18px;
+                                background: #141418D8; border-width: 1px; border-color: CinovaTheme.border-subtle;
+                                TouchArea { clicked => { root.open-notifications(); } }
+                                CinovaIconBell {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 17px;
+                                    height: 17px;
+                                    icon-color: CinovaTheme.text-primary;
+                                }
+                                if root.unread-notif-count > 0: Rectangle {
+                                    x: 22px; y: 7px; width: 7px; height: 7px; border-radius: 3.5px; background: CinovaTheme.accent;
+                                }
+                            }
+
+                            // Settings Gear
+                            Rectangle {
+                                width: 36px; height: 36px; border-radius: 18px;
+                                background: #141418D8; border-width: 1px; border-color: CinovaTheme.border-subtle;
+                                TouchArea { clicked => { root.open-settings(); } }
+                                CinovaIconSettings {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 17px;
+                                    height: 17px;
+                                    icon-color: CinovaTheme.text-primary;
+                                }
+                            }
+
+                            // User Profile / Auth Badge
+                            Rectangle {
+                                width: root.user-signed-in ? 36px : 62px;
+                                height: 36px;
+                                border-radius: root.user-signed-in ? 11px : 18px;
+                                clip: true;
+                                background: root.user-signed-in
+                                    ? @linear-gradient(135deg, #E50914 0%, #B00610 100%)
+                                    : #141418D8;
+                                border-width: 1px;
+                                border-color: root.user-signed-in ? #FFFFFF33 : CinovaTheme.border-strong;
+                                if root.user-signed-in && root.user-has-avatar: Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: root.user-avatar-img;
+                                    image-fit: cover;
+                                }
+                                if !root.user-signed-in || !root.user-has-avatar: Text {
+                                    text: root.user-signed-in ? root.user-initials : "Sign In";
+                                    color: #FFFFFF;
+                                    font-size: root.user-signed-in ? 12px : 11px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea { clicked => { root.open-auth-or-security(); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !root.is-online: Rectangle {
+                height: 28px;
+                background: #78350FCC;
+                Text {
+                    text: "Offline Mode - Cached catalog & local sync queue active";
+                    color: #FEF3C7;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Active Page Body
+            Rectangle {
+                vertical-stretch: 1;
+                background: CinovaTheme.bg-canvas;
+                clip: true;
+
+                if root.active-tab == "home" || root.active-tab == "movies" || root.active-tab == "tv" ||
+                   root.active-tab == "kdrama" || root.active-tab == "anime" || root.active-tab == "trending": HomeView {
+                    width: 100%;
+                    height: 100%;
+                    active-tab: root.active-tab;
+                    is-loading: root.catalog-loading;
+                    error-message: root.catalog-error;
+                    current-hero: root.current-hero;
+                    hero-index: root.hero-index;
+                    hero-count: root.hero-count;
+                    top-ten-items: root.top-ten-items;
+                    continue-watching-items: root.continue-watching-items;
+                    recently-watched-preview: root.recently-watched-preview;
+                    popular-segment: root.popular-segment;
+                    popular-items: root.popular-items;
+                    top-rated-segment: root.top-rated-segment;
+                    top-rated-items: root.top-rated-items;
+                    upcoming-items: root.upcoming-items;
+                    active-genre-key: root.active-genre-key;
+                    genre-explorer-items: root.genre-explorer-items;
+                    trending-movies-items: root.trending-movies-items;
+                    trending-tv-items: root.trending-tv-items;
+                    tab-heading: root.tab-heading;
+                    tab-primary-items: root.tab-primary-items;
+                    tab-secondary-items: root.tab-secondary-items;
+
+                    navigate(t) => { root.navigate(t); }
+                    retry-catalog => { root.retry-catalog(); }
+                    hero-play(s) => { root.hero-play(s); }
+                    hero-info(s) => { root.hero-info(s); }
+                    hero-toggle-list(s) => { root.hero-toggle-list(s); }
+                    hero-next => { root.hero-next(); }
+                    hero-prev => { root.hero-prev(); }
+                    open-details(id, mt) => { root.open-details(id, mt); }
+                    resume-continue(cw) => { root.resume-continue(cw); }
+                    dismiss-continue(k) => { root.dismiss-continue(k); }
+                    change-popular-segment(s) => { root.change-popular-segment(s); }
+                    change-top-rated-segment(s) => { root.change-top-rated-segment(s); }
+                    change-genre-explorer(k) => { root.change-genre-explorer(k); }
+                    open-settings => { root.open-settings(); }
+                    open-about => { root.open-about("about"); }
+                    open-external-url(u) => { root.open-external-url(u); }
+                }
+
+                if root.active-tab == "search": SearchView {
+                    width: 100%;
+                    height: 100%;
+                    query <=> root.search-query;
+                    is-searching: root.search-loading;
+                    search-error: root.search-error;
+                    suggested-title: root.search-suggested-title;
+                    used-fuzzy-fallback: root.search-fuzzy-fallback;
+                    recent-searches: root.recent-searches;
+                    matched-genres: root.matched-genres;
+                    selected-genre-id: root.selected-genre-id;
+                    people: root.search-people;
+                    results: root.search-results;
+                    trending-suggestions: root.search-trending-suggestions;
+
+                    query-edited(q) => { root.search-edited(q); }
+                    search-submitted => { root.search-submitted(); }
+                    apply-recent(q) => { root.apply-recent-search(q); }
+                    remove-recent(q) => { root.remove-recent-search(q); }
+                    clear-recent => { root.clear-recent-searches(); }
+                    select-genre(id, nm) => { root.select-search-genre(id, nm); }
+                    open-person(id) => { root.open-person(id); }
+                    open-details(id, mt) => { root.open-details(id, mt); }
+                }
+
+                if root.active-tab == "downloads": DownloadsView {
+                    width: 100%;
+                    height: 100%;
+                    items: root.downloads-items;
+                    total-storage-label: root.downloads-storage-label;
+                    watched-count: root.downloads-watched-count;
+                    play-download(k) => { root.play-download(k); }
+                    delete-download(k) => { root.delete-download(k); }
+                    delete-watched => { root.delete-watched-downloads(); }
+                    open-details(id, mt) => { root.open-details(id, mt); }
+                    browse-home => { root.navigate("home"); }
+                }
+
+                if root.active-tab == "mylist": MyListView {
+                    width: 100%;
+                    height: 100%;
+                    items: root.watchlist-items;
+                    sync-status: root.sync-status;
+                    open-details(id, mt) => { root.open-details(id, mt); }
+                    remove-item(id, mt) => { root.remove-watchlist(id, mt); }
+                    browse-home => { root.navigate("home"); }
+                }
+
+                if root.active-tab == "history": HistoryView {
+                    width: 100%;
+                    height: 100%;
+                    items: root.history-items;
+                    play-history(h) => { root.play-history(h); }
+                    remove-history(k) => { root.remove-history(k); }
+                    clear-all => { root.clear-history(); }
+                    browse-home => { root.navigate("home"); }
+                }
+            }
+        }
+
+        // Floating dark-glass pill navigation dock overlaid cleanly at the bottom
+        MobileBottomBar {
+            x: 0px;
+            y: parent.height - self.height;
+            width: parent.width;
+            active-tab: root.active-tab;
+            downloads-count: root.downloads-count;
+            safe-bottom: root.safe-bottom;
+            navigate(t) => { root.navigate(t); }
+        }
+
+        // MODALS & OVERLAYS (Rendered natively on top with z-order cleanly)
+        if root.details-open: MovieDetailsOverlay {
+            width: 100%; height: 100%;
+            is-loading: root.details-loading;
+            tmdb-id: root.details-tmdb-id;
+            media-type: root.details-media-type;
+            title: root.details-title;
+            tagline: root.details-tagline;
+            year: root.details-year;
+            runtime-label: root.details-runtime;
+            certification: root.details-certification;
+            rating: root.details-rating;
+            genres-label: root.details-genres;
+            overview: root.details-overview;
+            in-list: root.details-in-list;
+            has-backdrop: root.details-has-backdrop;
+            backdrop-img: root.details-backdrop-img;
+            has-trailer: root.details-has-trailer;
+            trailer-url: root.details-trailer-url;
+            stream-loading: root.details-stream-loading;
+            stream-ready: root.details-stream-ready;
+            stream-status-text: root.details-stream-status;
+            stream-quality-summary: root.details-stream-qualities;
+            dubs: root.details-dubs;
+            seasons: root.details-seasons;
+            active-season: root.details-active-season;
+            episodes: root.details-episodes;
+            cast: root.details-cast;
+            watch-providers: root.details-watch-providers;
+            watch-providers-region: root.details-watch-region;
+            watch-providers-link: root.details-watch-link;
+            similar-items: root.details-similar;
+            safe-top: root.safe-top;
+            safe-bottom: root.safe-bottom;
+
+            close => { root.close-details(); }
+            play-stream => { root.play-details-stream(); }
+            play-episode(s, e) => { root.play-details-episode(s, e); }
+            play-trailer => { root.play-details-trailer(); }
+            toggle-list => { root.toggle-details-list(); }
+            select-dub(sid, dp) => { root.select-details-dub(sid, dp); }
+            select-season(s) => { root.select-details-season(s); }
+            open-cast-person(pid) => { root.open-person(pid); }
+            open-watch-provider-link(u) => { root.open-external-url(u); }
+            open-external-fallback => { root.open-external-stream-fallback(); }
+            open-related(id, mt) => { root.open-details(id, mt); }
+            open-download-picker(s, e) => { root.open-download-picker(s, e); }
+        }
+
+        if root.download-picker-open: DownloadPickerOverlay {
+            width: 100%; height: 100%;
+            title: root.download-picker-title;
+            subtitle: root.download-picker-subtitle;
+            is-loading: root.download-picker-loading;
+            error-msg: root.download-picker-error;
+            quality-options: root.download-picker-qualities;
+            dub-options: root.download-picker-dubs;
+            subtitle-options: root.download-picker-subtitles;
+            safe-bottom: root.safe-bottom;
+            close => { root.close-download-picker(); }
+            select-quality(idx) => { root.dl-picker-select-quality(idx); }
+            select-dub(sid, dp) => { root.dl-picker-select-dub(sid, dp); }
+            select-subtitle(idx) => { root.dl-picker-select-subtitle(idx); }
+            confirm-download => { root.dl-picker-confirm(); }
+        }
+
+        if root.person-open: PersonDetailsOverlay {
+            width: 100%; height: 100%;
+            name: root.person-name;
+            department: root.person-dept;
+            birthday: root.person-birthday;
+            birthplace: root.person-birthplace;
+            biography: root.person-bio;
+            has-profile: root.person-has-profile;
+            profile-img: root.person-profile-img;
+            credits: root.person-credits;
+            safe-top: root.safe-top;
+            safe-bottom: root.safe-bottom;
+            close => { root.close-person(); }
+            open-title(id, mt) => { root.open-person(0); root.close-person(); root.open-details(id, mt); }
+        }
+
+        if root.auth-open: AuthModalOverlay {
+            width: 100%; height: 100%;
+            is-busy: root.auth-busy;
+            error-msg: root.auth-error;
+            info-msg: root.auth-info;
+            generated-recovery-codes: root.auth-recovery-codes;
+            biometric-available: root.biometric-hardware-supported;
+            safe-top: root.safe-top;
+            safe-bottom: root.safe-bottom;
+
+            close => { root.auth-open = false; }
+            submit-signin(id, pw) => { root.auth-signin(id, pw); }
+            submit-register(id, dn, pw) => { root.auth-register(id, dn, pw); }
+            submit-recovery-reset(id, rc, npw) => { root.auth-recovery-reset(id, rc, npw); }
+            google-signin => { root.auth-google(); }
+            send-password-reset(em) => { root.auth-password-reset(em); }
+            biometric-unlock => { root.auth-biometric-unlock(); }
+            copy-recovery-codes => { root.auth-copy-codes(); }
+            share-recovery-codes => { root.auth-share-codes(); }
+            done-recovery-codes => { root.auth-recovery-codes = []; root.auth-open = false; }
+        }
+
+        if root.security-open: AccountSecurityOverlay {
+            width: 100%; height: 100%;
+            display-name: root.user-display-name;
+            initials: root.user-initials;
+            has-avatar: root.user-has-avatar;
+            avatar-img: root.user-avatar-img;
+            identifier: root.user-identifier;
+            auth-provider: root.user-auth-provider;
+            email-verified: root.user-email-verified;
+            recovery-codes-remaining: root.user-recovery-codes-remaining;
+            current-password <=> root.sec-current-password;
+            new-password <=> root.sec-new-password;
+            is-busy: root.security-busy;
+            error-msg: root.security-error;
+            info-msg: root.security-info;
+            fresh-recovery-codes: root.security-fresh-codes;
+            safe-top: root.safe-top;
+            safe-bottom: root.safe-bottom;
+
+            close => { root.security-open = false; }
+            change-password(cp, np) => { root.sec-change-password(cp, np); }
+            regenerate-codes(cp) => { root.sec-regenerate-codes(cp); }
+            revoke-sessions => { root.sec-revoke-sessions(); }
+            sign-out => { root.sec-sign-out(); }
+            copy-codes => { root.sec-copy-codes(); }
+            share-codes => { root.sec-share-codes(); }
+        }
+
+        if root.settings-open: SettingsOverlay {
+            width: 100%; height: 100%;
+            region: root.pref-region;
+            show-watch-providers: root.pref-show-watch-providers;
+            autoplay-next-episode: root.pref-autoplay-next;
+            biometric-lock-enabled: root.pref-biometric-lock;
+            biometric-hardware-supported: root.biometric-hardware-supported;
+            pending-sync-count: root.pending-sync-count;
+            is-online: root.is-online;
+            info-msg: root.settings-info;
+            safe-top: root.safe-top;
+            safe-bottom: root.safe-bottom;
+
+            close => { root.settings-open = false; }
+            set-region(r) => { root.set-region(r); }
+            toggle-watch-providers => { root.toggle-watch-providers(); }
+            toggle-autoplay => { root.toggle-autoplay(); }
+            toggle-biometric-lock => { root.toggle-biometric-lock(); }
+            sync-now => { root.sync-now(); }
+            request-notif-permission => { root.request-notif-permission(); }
+            open-about-doc(k) => { root.open-about(k); }
+        }
+
+        if root.notifications-open: NotificationsOverlay {
+            width: 100%; height: 100%;
+            items: root.notifications-items;
+            safe-top: root.safe-top;
+            safe-bottom: root.safe-bottom;
+            close => { root.notifications-open = false; }
+            open-title(id, mt) => { root.notifications-open = false; root.open-details(id, mt); }
+        }
+
+        if root.about-open: Rectangle {
+            width: 100%; height: 100%;
+            background: #000000CC;
+            TouchArea { clicked => { root.about-open = false; } }
+            VerticalLayout {
+                padding: 24px;
+                alignment: center;
+                Rectangle {
+                    border-radius: 18px;
+                    background: CinovaTheme.surface;
+                    border-width: 1px;
+                    border-color: CinovaTheme.border-strong;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        Text { text: root.about-title; color: CinovaTheme.text-primary; font-family: "Space Grotesk"; font-size: 18px; font-weight: 700; }
+                        Text { text: root.about-body; color: CinovaTheme.text-secondary; font-size: 13px; wrap: word-wrap; }
+                        CinovaPrimaryButton { label: "Close"; clicked => { root.about-open = false; } }
+                    }
+                }
+            }
+        }
+
+        if root.update-required: Rectangle {
+            width: 100%; height: 100%;
+            background: #000000EB;
+            TouchArea {} // non-dismissible: swallow all taps
+            VerticalLayout {
+                padding: 24px;
+                alignment: center;
+                Rectangle {
+                    border-radius: 20px;
+                    background: #1C1C1E;
+                    border-width: 1px;
+                    border-color: #E5091480;
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 14px;
+                        Text {
+                            text: "UPDATE REQUIRED";
+                            color: #FF453A;
+                            font-size: 11px;
+                            font-weight: 800;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Update CINOVA to Continue";
+                            color: #FFFFFF;
+                            font-family: "Space Grotesk";
+                            font-size: 21px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.update-required-message;
+                            color: #D4D4D8;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        CinovaPrimaryButton {
+                            btn-height: 46px;
+                            label: "Update in Chrome";
+                            clicked => { root.open-external-url("https://cinova.coderxx.workers.dev/download"); }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.biometric-locked: BiometricLockOverlay {
+            width: 100%; height: 100%;
+            error-msg: root.biometric-lock-error;
+            retry-biometric => { root.retry-biometric-lock(); }
+            fallback-signout => { root.biometric-fallback-signout(); }
+        }
+    }
+}

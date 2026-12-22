@@ -16,7 +16,7 @@ import {
 } from './movieboxProvider.mjs';
 
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
-const ALLOWED_TMDB_PATH = /^[a-zA-Z0-9_/-]+$/;
+const ALLOWED_TMDB_PATH = /^(?:trending|discover|search|genre|movie|tv|person)\/[a-zA-Z0-9_/-]+$/;
 const SESSION_COOKIE_NAME = 'cinova_session';
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const PBKDF2_ITERATIONS = 100000;
@@ -25,16 +25,28 @@ const RECOVERY_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const RECOVERY_CODE_COUNT = 8;
 const APP_AUTH_TICKET_TTL_SECONDS = 120;
 const appAuthTicketFallbackStore = new Map();
+// Module-scoped so Cloudflare Workers reuse rate-limit buckets & in-flight dedup within an isolate
+const sharedRateLimitBuckets = new Map();
+const sharedInFlightTmdbRequests = new Map();
+const MAX_RATE_LIMIT_BUCKETS = 5000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+function normalizeTmdbSubPath(rawPath) {
+  const cleaned = String(rawPath || '').replace(/^\/+/, '').replace(/\/+$/, '');
+  if (!cleaned || cleaned.includes('..') || cleaned.includes('//') || !ALLOWED_TMDB_PATH.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
 
 /**
  * Validates and builds an upstream TMDB URL without exposing credentials.
  */
 export function buildTmdbTarget(rawPath, searchParams) {
-  const cleanPath = String(rawPath || '').replace(/^\/+/, '');
-  if (!cleanPath || cleanPath.includes('..') || !ALLOWED_TMDB_PATH.test(cleanPath)) {
+  const cleanPath = normalizeTmdbSubPath(rawPath);
+  if (!cleanPath) {
     return null;
   }
   const target = new URL(`${TMDB_BASE_URL}/${cleanPath}`);
@@ -363,28 +375,33 @@ export function buildTmdbImageTarget(pathname) {
   };
 }
 
-const KV_ALLOWED_TMDB_PARAMS = new Set([
-  'language',
-  'page',
-  'region',
-  'append_to_response',
-  'sort_by',
-  'include_adult',
-  'with_genres',
-  'with_original_language',
-  'vote_count.gte',
-  'vote_average.gte',
-  'primary_release_date.gte',
-  'primary_release_date.lte',
-  'first_air_date.gte',
-  'first_air_date.lte',
-  'with_release_type',
-]);
+const KV_PARAM_VALIDATORS = {
+  language: (v) => /^[a-z]{2}(?:-[A-Z]{2})?$/.test(v),
+  page: (v) => v === '1',
+  region: (v) => /^[A-Z]{2}$/.test(v),
+  append_to_response: (v) =>
+    v === 'credits,videos,similar,recommendations,watch/providers,release_dates' ||
+    v === 'credits,videos,similar,recommendations,watch/providers,content_ratings',
+  sort_by: (v) => /^[a-z_]+\.(?:asc|desc)$/.test(v),
+  include_adult: (v) => v === 'true' || v === 'false',
+  with_genres: (v) => /^\d{1,5}(?:[|,]\d{1,5})*$/.test(v),
+  with_original_language: (v) => /^[a-z]{2}$/.test(v),
+  'vote_count.gte': (v) => /^\d{1,6}$/.test(v),
+  'vote_average.gte': (v) => /^\d(?:\.\d)?$/.test(v),
+  'primary_release_date.gte': (v) => /^\d{4}-\d{2}-\d{2}$/.test(v),
+  'primary_release_date.lte': (v) => /^\d{4}-\d{2}-\d{2}$/.test(v),
+  'first_air_date.gte': (v) => /^\d{4}-\d{2}-\d{2}$/.test(v),
+  'first_air_date.lte': (v) => /^\d{4}-\d{2}-\d{2}$/.test(v),
+  with_release_type: (v) => /^[1-6](?:[|,][1-6])*$/.test(v),
+};
 
 function hasOnlyAllowedKvParams(searchParams) {
   if (!searchParams) return true;
-  for (const key of searchParams.keys()) {
-    if (!KV_ALLOWED_TMDB_PARAMS.has(key)) return false;
+  const seen = new Set();
+  for (const [key, val] of searchParams.entries()) {
+    const validator = KV_PARAM_VALIDATORS[key];
+    if (!validator || seen.has(key) || !validator(val)) return false;
+    seen.add(key);
   }
   return true;
 }
@@ -395,9 +412,8 @@ function shouldPersistInKv(tmdbPath, searchParams = null) {
   if (tmdbPath.startsWith('genre/') || /^(movie|tv)\/\d+(\/season\/\d+)?$/.test(tmdbPath)) {
     return true;
   }
-  const page = searchParams?.get?.('page');
-  const isFirstPage = !page || page === '1';
-  if (!isFirstPage) return false;
+  const pages = searchParams?.getAll?.('page') || [];
+  if (pages.length > 1 || (pages.length === 1 && pages[0] !== '1')) return false;
   return (
     tmdbPath.startsWith('trending/') ||
     tmdbPath.startsWith('discover/') ||
@@ -685,11 +701,43 @@ function resolveCorsHeaders(request, secrets = {}) {
 }
 
 async function readJsonBody(request, maxBytes = 65536) {
-  const text = await request.text();
-  if (text.length > maxBytes) {
+  const declaredLen = Number(request.headers?.get?.('content-length') || 0);
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
     const err = new Error('Payload too large');
     err.status = 413;
     throw err;
+  }
+  let text = '';
+  if (request.body && typeof request.body.getReader === 'function') {
+    const reader = request.body.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        const err = new Error('Payload too large');
+        err.status = 413;
+        throw err;
+      }
+      chunks.push(value);
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    text = decoder.decode(merged);
+  } else {
+    text = await request.text();
+    if (text.length > maxBytes) {
+      const err = new Error('Payload too large');
+      err.status = 413;
+      throw err;
+    }
   }
   if (!text.trim()) return {};
   try {
@@ -805,11 +853,18 @@ function mapPreferencesRow(row) {
   };
 }
 
-function createRateLimiter() {
-  const buckets = new Map();
+function createRateLimiter(buckets = new Map()) {
   return function checkLimit(key, limit, windowMs) {
     const now = Date.now();
-    if (buckets.size > 1000) buckets.clear();
+    if (buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+      for (const [k, v] of buckets.entries()) {
+        if (now > v.resetAt) buckets.delete(k);
+      }
+      if (buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey !== undefined) buckets.delete(oldestKey);
+      }
+    }
     const entry = buckets.get(key);
     if (!entry || now > entry.resetAt) {
       buckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -835,8 +890,8 @@ export function createApiHandler({
   fetchImpl = fetch,
   verifyFirebaseToken = verifyFirebaseIdToken,
 } = {}) {
-  const inFlightTmdbRequests = new Map();
-  const checkRateLimit = createRateLimiter();
+  const inFlightTmdbRequests = sharedInFlightTmdbRequests;
+  const checkRateLimit = createRateLimiter(sharedRateLimitBuckets);
 
   async function saveAppAuthTicket(ticket, payload) {
     const key = `auth:app-ticket:${ticket}`;
@@ -912,18 +967,38 @@ export function createApiHandler({
             corsHeaders
           );
         }
-        await db
-          .prepare(
-            'UPDATE users SET firebase_uid = ?, email = ?, email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?'
-          )
-          .bind(decoded.uid, cleanEmail, now, now, matchedByEmail.id)
-          .run();
-        userRow = {
-          ...matchedByEmail,
-          firebase_uid: decoded.uid,
-          email: cleanEmail,
-          email_verified_at: matchedByEmail.email_verified_at || now,
-        };
+        if (!matchedByEmail.email_verified_at) {
+          // Prevent pre-account takeover: unverified local email could have been pre-registered by an attacker.
+          // Replace password, delete attacker recovery codes, and bump token_version to revoke prior sessions.
+          const nextTv = Number(matchedByEmail.token_version || 1) + 1;
+          await db.batch([
+            db
+              .prepare(
+                "UPDATE users SET firebase_uid = ?, password_hash = ?, email = ?, email_verified_at = ?, token_version = ?, updated_at = ? WHERE id = ?"
+              )
+              .bind(decoded.uid, `firebase_auth_only$${crypto.randomUUID()}`, cleanEmail, now, nextTv, now, matchedByEmail.id),
+            db.prepare('DELETE FROM user_recovery_codes WHERE user_id = ?').bind(matchedByEmail.id),
+          ]);
+          userRow = {
+            ...matchedByEmail,
+            firebase_uid: decoded.uid,
+            email: cleanEmail,
+            email_verified_at: now,
+            token_version: nextTv,
+          };
+        } else {
+          await db
+            .prepare(
+              'UPDATE users SET firebase_uid = ?, email = ?, updated_at = ? WHERE id = ?'
+            )
+            .bind(decoded.uid, cleanEmail, now, matchedByEmail.id)
+            .run();
+          userRow = {
+            ...matchedByEmail,
+            firebase_uid: decoded.uid,
+            email: cleanEmail,
+          };
+        }
       }
     }
 
@@ -1332,9 +1407,9 @@ export function createApiHandler({
   }
 
   async function handleTmdbProxy(request, url, corsHeaders) {
-    const subPath = url.pathname.replace(/^\/api\/tmdb\/?/, '');
-    const target = buildTmdbTarget(subPath, url.searchParams);
-    if (!target) {
+    const subPath = normalizeTmdbSubPath(url.pathname.replace(/^\/api\/tmdb\/?/, ''));
+    const target = subPath ? buildTmdbTarget(subPath, url.searchParams) : null;
+    if (!target || !subPath) {
       return jsonResponse({ error: 'Invalid TMDB endpoint path' }, 400, {}, corsHeaders);
     }
 
@@ -1374,7 +1449,7 @@ export function createApiHandler({
           if (h.startsWith('access-control-')) outHeaders.delete(h);
         }
         outHeaders.delete('pragma');
-        outHeaders.delete('vary');
+        outHeaders.set('Vary', 'Origin');
         outHeaders.set('X-Cache', 'EDGE-HIT');
         Object.entries(corsHeaders).forEach(([k, v]) => outHeaders.set(k, v));
         return new Response(edgeHit.body, { status: edgeHit.status, headers: outHeaders });
@@ -1383,7 +1458,7 @@ export function createApiHandler({
 
     // 2. Check optional KV cache for high-reuse metadata (supports stale-while-revalidate)
     const cacheControl = `public, max-age=${ttlSec}, stale-while-revalidate=3600, stale-if-error=3600`;
-    const persistKv = Boolean(kv && shouldPersistInKv(subPath, url.searchParams));
+    const persistKv = Boolean(kv && shouldPersistInKv(subPath, target.searchParams));
     const fetchAndStoreUpstream = () => {
       if (inFlightTmdbRequests.has(cacheKey)) {
         return inFlightTmdbRequests.get(cacheKey);
@@ -1482,9 +1557,11 @@ export function createApiHandler({
       if (kvEntry?.payload) {
         const ageMs = kvEntry.cachedAt > 0 ? Date.now() - kvEntry.cachedAt : Infinity;
         const isStale = ageMs > ttlSec * 1000;
+        const remainingSec = Math.max(1, Math.floor(ttlSec - ageMs / 1000));
+        const freshCacheControl = `public, max-age=${remainingSec}, stale-while-revalidate=3600, stale-if-error=3600`;
         const clientCacheControl = isStale
           ? 'public, max-age=0, stale-while-revalidate=60'
-          : cacheControl;
+          : freshCacheControl;
         const res = jsonResponse(
           kvEntry.payload,
           200,
@@ -1492,7 +1569,7 @@ export function createApiHandler({
           corsHeaders
         );
         if (!isStale && edgeCache && edgeCacheReq) {
-          bg(edgeCache.put(edgeCacheReq, buildPublicCacheResponse(kvEntry.payload, cacheControl)));
+          bg(edgeCache.put(edgeCacheReq, buildPublicCacheResponse(kvEntry.payload, freshCacheControl)));
         }
         if (isStale) {
           bg(
@@ -1604,6 +1681,10 @@ export function createApiHandler({
 
     const outHeaders = new Headers();
     outHeaders.set('Content-Type', upstream.headers.get('content-type') || inferredType);
+    if (lower.endsWith('.svg') || String(outHeaders.get('content-type') || '').toLowerCase().includes('svg')) {
+      outHeaders.set('Content-Security-Policy', "sandbox; default-src 'none'");
+      outHeaders.set('Content-Disposition', 'attachment');
+    }
     outHeaders.set('Cache-Control', 'public, max-age=604800, stale-if-error=86400, immutable');
     outHeaders.set('X-Content-Type-Options', 'nosniff');
     outHeaders.set('Access-Control-Allow-Origin', '*');
@@ -1668,6 +1749,42 @@ export function createApiHandler({
     return `bytes=${start}-${start + maxChunkBytes - 1}`;
   }
 
+  const MEDIA_ALLOWED_CONTENT_TYPE_RE = /^(?:video\/|audio\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl))/i;
+
+  async function fetchAllowlistedWithRedirects(initialUrl, method, headers, timeoutMs = 15000) {
+    let currentUrl = initialUrl;
+    for (let hop = 0; hop <= 3; hop++) {
+      if (!isAllowedMovieBoxMediaUrl(currentUrl)) {
+        throw new Error('Blocked redirect target.');
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let res;
+      try {
+        res = await fetchImpl(currentUrl, {
+          method,
+          headers,
+          redirect: 'manual',
+          cf: { cacheTtl: -1, cacheEverything: false },
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        await res.body?.cancel?.().catch(() => {});
+        if (!loc || hop === 3) {
+          throw new Error('Too many or missing redirect target.');
+        }
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+      return res;
+    }
+    throw new Error('Redirect loop.');
+  }
+
   async function handleMediaProxy(request, url, corsHeaders) {
     const rawUrl = url.searchParams.get('u') || '';
     if (!isAllowedMovieBoxMediaUrl(rawUrl)) {
@@ -1692,19 +1809,21 @@ export function createApiHandler({
     try {
       let upstream;
       try {
-        upstream = await fetchUpstreamMedia(rawUrl, method, upstreamHeaders);
+        upstream = await fetchAllowlistedWithRedirects(rawUrl, method, upstreamHeaders);
       } catch (err) {
         if (!relayTarget) throw err;
         upstream = await fetchUpstreamMedia(relayTarget, method, relayHeaders);
       }
 
       if (relayTarget && (upstream.status >= 500 || [403, 427, 428, 429].includes(upstream.status))) {
+        await upstream.body?.cancel?.().catch(() => {});
         upstream = await fetchUpstreamMedia(relayTarget, method, relayHeaders);
       }
 
       const outHeaders = new Headers();
       outHeaders.set('Access-Control-Allow-Origin', '*');
       outHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      outHeaders.set('X-Content-Type-Options', 'nosniff');
       for (const hName of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
         const val = upstream.headers.get(hName);
         if (val) outHeaders.set(hName, val);
@@ -1712,7 +1831,8 @@ export function createApiHandler({
       if (!outHeaders.get('accept-ranges')) {
         outHeaders.set('Accept-Ranges', 'bytes');
       }
-      if (!outHeaders.get('content-type') || outHeaders.get('content-type') === 'application/octet-stream') {
+      const rawContentType = outHeaders.get('content-type') || '';
+      if (!MEDIA_ALLOWED_CONTENT_TYPE_RE.test(rawContentType)) {
         outHeaders.set('Content-Type', rawUrl.toLowerCase().includes('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp4');
       }
       outHeaders.set('Cache-Control', 'private, max-age=300');
@@ -1727,6 +1847,8 @@ export function createApiHandler({
     }
   }
 
+  const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
+
   async function handleSubtitleProxy(url, corsHeaders) {
     const rawUrl = url.searchParams.get('u') || '';
     if (!isAllowedMovieBoxMediaUrl(rawUrl)) {
@@ -1737,29 +1859,54 @@ export function createApiHandler({
       referer: url.searchParams.get('rf') || '',
     });
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      const upstream = await fetchImpl(rawUrl, {
-        method: 'GET',
-        headers: upstreamHeaders,
-        redirect: 'follow',
-        signal: controller.signal,
-      });
+      const upstream = await fetchAllowlistedWithRedirects(rawUrl, 'GET', upstreamHeaders, 10000);
       if (!upstream.ok) {
+        await upstream.body?.cancel?.().catch(() => {});
         return jsonResponse({ error: 'Subtitle unavailable.' }, 502, {}, corsHeaders);
       }
-      const rawText = await upstream.text();
+      const declaredLen = Number(upstream.headers.get('content-length') || 0);
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_SUBTITLE_BYTES) {
+        await upstream.body?.cancel?.().catch(() => {});
+        return jsonResponse({ error: 'Subtitle file is too large.' }, 413, {}, corsHeaders);
+      }
+      let rawText = '';
+      if (upstream.body && typeof upstream.body.getReader === 'function') {
+        const reader = upstream.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_SUBTITLE_BYTES) {
+            await reader.cancel().catch(() => {});
+            return jsonResponse({ error: 'Subtitle file is too large.' }, 413, {}, corsHeaders);
+          }
+          chunks.push(value);
+        }
+        const merged = new Uint8Array(total);
+        let offset = 0;
+        for (const c of chunks) {
+          merged.set(c, offset);
+          offset += c.byteLength;
+        }
+        rawText = decoder.decode(merged);
+      } else {
+        rawText = await upstream.text();
+        if (rawText.length > MAX_SUBTITLE_BYTES) {
+          return jsonResponse({ error: 'Subtitle file is too large.' }, 413, {}, corsHeaders);
+        }
+      }
       const vttBody = convertSrtToVtt(rawText);
       const outHeaders = new Headers(corsHeaders);
       outHeaders.set('Access-Control-Allow-Origin', '*');
+      outHeaders.set('X-Content-Type-Options', 'nosniff');
       outHeaders.set('Content-Type', 'text/vtt; charset=utf-8');
       outHeaders.set('Cache-Control', 'public, max-age=1800');
       return new Response(vttBody, { status: 200, headers: outHeaders });
     } catch {
       return jsonResponse({ error: 'Unable to fetch subtitle.' }, 502, {}, corsHeaders);
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -1773,9 +1920,18 @@ export function createApiHandler({
     const season = url.searchParams.get('season');
     const episode = url.searchParams.get('episode');
     const startAt = url.searchParams.get('startAt');
+    const subjectIdParam = (url.searchParams.get('subjectId') || '').trim();
+    const detailPathParam = (url.searchParams.get('detailPath') || '').trim();
+    const forceRefresh = url.searchParams.get('refresh') === '1';
 
     if ((season && !/^\d+$/.test(season)) || (episode && !/^\d+$/.test(episode))) {
       return jsonResponse({ error: 'Invalid season or episode parameter.' }, 400, {}, corsHeaders);
+    }
+    if (subjectIdParam && !/^\d{1,32}$/.test(subjectIdParam)) {
+      return jsonResponse({ error: 'Invalid subjectId parameter.' }, 400, {}, corsHeaders);
+    }
+    if (detailPathParam && !/^[a-zA-Z0-9._-]{1,160}$/.test(detailPathParam)) {
+      return jsonResponse({ error: 'Invalid detailPath parameter.' }, 400, {}, corsHeaders);
     }
 
     const resolvedSeason = mediaType === 'tv' ? Number(season ?? 1) : undefined;
@@ -1832,10 +1988,13 @@ export function createApiHandler({
     const providerUrl = secrets.STREAM_PROVIDER_URL?.trim();
     if (!providerUrl) {
       if (secrets.MOVIEBOX_ENABLED !== 'false') {
-        const mbCacheKeyUrl = `https://cinova.internal/moviebox-resolved/v2/${mediaType}/${id}/s${resolvedSeason ?? 0}e${resolvedEpisode ?? 0}`;
+        const dubCacheSuffix = subjectIdParam
+          ? `/dub-${subjectIdParam}-${detailPathParam || 'x'}`
+          : '';
+        const mbCacheKeyUrl = `https://cinova.internal/moviebox-resolved/v4/${mediaType}/${id}/s${resolvedSeason ?? 0}e${resolvedEpisode ?? 0}${dubCacheSuffix}`;
         let movieboxResult = null;
 
-        if (edgeCache) {
+        if (!forceRefresh && edgeCache) {
           try {
             const cachedMb = await edgeCache.match(new Request(mbCacheKeyUrl, { method: 'GET' }));
             if (cachedMb) movieboxResult = await cachedMb.json().catch(() => null);
@@ -1850,18 +2009,21 @@ export function createApiHandler({
             id,
             season: resolvedSeason ?? 1,
             episode: resolvedEpisode ?? 1,
+            subjectId: subjectIdParam,
+            detailPath: detailPathParam,
+            forceRefresh,
             tmdbFetch,
             memoryCache,
             kvCache: kv,
             secrets,
             fetchImpl,
-          }).catch(() => ({ sources: [], subtitles: [] }));
+          }).catch(() => ({ sources: [], subtitles: [], dubs: [] }));
 
           if (edgeCache && movieboxResult?.sources?.length > 0) {
             const cacheRes = new Response(JSON.stringify(movieboxResult), {
               headers: {
                 'Content-Type': 'application/json',
-                'Cache-Control': 'public, max-age=600',
+                'Cache-Control': 'public, max-age=180',
               },
             });
             bg(edgeCache.put(new Request(mbCacheKeyUrl, { method: 'GET' }), cacheRes));
@@ -1883,6 +2045,8 @@ export function createApiHandler({
               season: resolvedSeason,
               episode: resolvedEpisode,
               subjectId: movieboxResult.subjectId || '',
+              detailPath: movieboxResult.detailPath || '',
+              dubs: Array.isArray(movieboxResult.dubs) ? movieboxResult.dubs : [],
               sources: movieboxResult.sources,
               subtitles: movieboxResult.subtitles || [],
               embedUrl: embedProviders[0]?.url || '',
@@ -2286,8 +2450,8 @@ export function createApiHandler({
           const identifier = String(body.identifier || '').trim().toLowerCase();
           const password = String(body.password || '');
 
-          if (!identifier || !password) {
-            return jsonResponse({ error: 'Identifier and password are required.' }, 400, {}, corsHeaders);
+          if (!identifier || !password || password.length > 128) {
+            return jsonResponse({ error: 'Identifier and valid password are required.' }, 400, {}, corsHeaders);
           }
 
           const userRow = await db
@@ -2297,15 +2461,9 @@ export function createApiHandler({
             .bind(identifier, identifier)
             .first();
 
-          if (!userRow || !(await verifyPassword(password, userRow.password_hash))) {
-            if (userRow?.firebase_uid && String(userRow.password_hash || '').startsWith('firebase_auth_only$')) {
-              return jsonResponse(
-                { error: 'Invalid credentials. Try signing in with Google or resetting your password.' },
-                401,
-                {},
-                corsHeaders
-              );
-            }
+          const dummyHash = `pbkdf2_sha256$${PBKDF2_ITERATIONS}$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000`;
+          const validPassword = await verifyPassword(password, userRow?.password_hash || dummyHash);
+          if (!userRow || !validPassword) {
             return jsonResponse({ error: 'Invalid credentials.' }, 401, {}, corsHeaders);
           }
 
@@ -2881,8 +3039,10 @@ export function createApiHandler({
 
         // Watch History (Recently Watched — independent of Continue Watching)
         if (request.method === 'GET' && url.pathname === '/api/user/history') {
-          const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 20)));
-          const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+          const parsedLimit = Number(url.searchParams.get('limit') || 20);
+          const parsedOffset = Number(url.searchParams.get('offset') || 0);
+          const limit = Number.isFinite(parsedLimit) ? Math.min(50, Math.max(1, Math.trunc(parsedLimit))) : 20;
+          const offset = Number.isFinite(parsedOffset) ? Math.max(0, Math.trunc(parsedOffset)) : 0;
           const [rowsRes, countRes] = await db.batch([
             db
               .prepare(
@@ -2932,14 +3092,14 @@ export function createApiHandler({
         const histDelByMedia = url.pathname.match(/^\/api\/user\/history\/(movie|tv)\/(\d+)$/);
         if (request.method === 'DELETE' && histDelByMedia) {
           const [, mediaType, idStr] = histDelByMedia;
-          const season = url.searchParams.get('season');
-          const episode = url.searchParams.get('episode');
+          const season = validateNonNegativeInt(url.searchParams.get('season'), null);
+          const episode = validateNonNegativeInt(url.searchParams.get('episode'), null);
           if (mediaType === 'tv' && season !== null && episode !== null) {
             await db
               .prepare(
                 'DELETE FROM watch_history WHERE user_id = ? AND tmdb_id = ? AND media_type = ? AND season_number = ? AND episode_number = ?'
               )
-              .bind(userId, Number(idStr), mediaType, Number(season), Number(episode))
+              .bind(userId, Number(idStr), mediaType, season, episode)
               .run();
           } else {
             await db
@@ -2964,14 +3124,14 @@ export function createApiHandler({
         const cwDelMatch = url.pathname.match(/^\/api\/user\/progress\/continue\/(movie|tv)\/(\d+)$/);
         if (request.method === 'DELETE' && cwDelMatch) {
           const [, mediaType, idStr] = cwDelMatch;
-          const season = url.searchParams.get('season');
-          const episode = url.searchParams.get('episode');
+          const season = validateNonNegativeInt(url.searchParams.get('season'), null);
+          const episode = validateNonNegativeInt(url.searchParams.get('episode'), null);
           if (mediaType === 'tv' && season !== null && episode !== null) {
             await db
               .prepare(
                 'UPDATE playback_progress SET dismissed_from_continue = 1 WHERE user_id = ? AND tmdb_id = ? AND media_type = ? AND season_number = ? AND episode_number = ?'
               )
-              .bind(userId, Number(idStr), mediaType, Number(season), Number(episode))
+              .bind(userId, Number(idStr), mediaType, season, episode)
               .run();
           } else {
             await db

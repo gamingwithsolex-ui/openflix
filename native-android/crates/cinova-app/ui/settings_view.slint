@@ -1,0 +1,289 @@
+import { CinovaTheme } from "theme.slint";
+import { NotificationEntry } from "types.slint";
+import { CinovaGlassButton, CinovaPrimaryButton } from "components.slint";
+
+export component SettingsOverlay inherits Rectangle {
+    in property <string> region: "US";
+    in property <bool> show-watch-providers: true;
+    in property <bool> autoplay-next-episode: true;
+    in property <bool> biometric-lock-enabled: false;
+    in property <bool> biometric-hardware-supported: false;
+    in property <int> pending-sync-count: 0;
+    in property <bool> is-online: true;
+    in property <string> info-msg: "";
+    in property <length> safe-top: 24px;
+    in property <length> safe-bottom: 16px;
+
+    callback close();
+    callback set-region(string);
+    callback toggle-watch-providers();
+    callback toggle-autoplay();
+    callback toggle-biometric-lock();
+    callback sync-now();
+    callback request-notif-permission();
+    callback open-about-doc(string);
+
+    background: CinovaTheme.bg-primary;
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        interactive: true;
+        content-width: self.width;
+
+        VerticalLayout {
+            padding: 20px;
+            padding-top: root.safe-top + 14px;
+            padding-bottom: root.safe-bottom + 24px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Settings"; color: CinovaTheme.text-primary; font-family: "Space Grotesk"; font-size: 20px; font-weight: 700; vertical-alignment: center; }
+                CinovaGlassButton { width: 72px; btn-height: 34px; label: "Done"; clicked => { root.close(); } }
+            }
+
+            if root.info-msg != "": Rectangle {
+                border-radius: 10px;
+                background: #46D36922;
+                border-width: 1px;
+                border-color: CinovaTheme.green;
+                VerticalLayout { padding: 10px; Text { text: root.info-msg; color: #FFFFFF; font-size: 12px; wrap: word-wrap; } }
+            }
+
+            // Content Region
+            Rectangle {
+                border-radius: 16px;
+                background: CinovaTheme.surface;
+                border-width: 1px;
+                border-color: CinovaTheme.border-subtle;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Text { text: "Streaming Region (" + root.region + ")"; color: CinovaTheme.text-primary; font-size: 14px; font-weight: 700; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for reg in ["US", "IN", "GB", "CA", "AU"]: Rectangle {
+                            horizontal-stretch: 1;
+                            height: 34px;
+                            border-radius: 10px;
+                            background: root.region == reg ? CinovaTheme.accent : CinovaTheme.bg-primary;
+                            TouchArea { clicked => { root.set-region(reg); } }
+                            Text { text: reg; color: #FFFFFF; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+
+            // Playback & Security Toggles
+            Rectangle {
+                border-radius: 16px;
+                background: CinovaTheme.surface;
+                border-width: 1px;
+                border-color: CinovaTheme.border-subtle;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Text { text: "Playback & Security"; color: CinovaTheme.text-primary; font-size: 14px; font-weight: 700; }
+
+                    CinovaGlassButton {
+                        label: root.show-watch-providers ? "Lawful Watch Providers: Shown" : "Lawful Watch Providers: Hidden";
+                        active: root.show-watch-providers;
+                        clicked => { root.toggle-watch-providers(); }
+                    }
+
+                    CinovaGlassButton {
+                        label: root.autoplay-next-episode ? "Auto-Play Next Episode: On" : "Auto-Play Next Episode: Off";
+                        active: root.autoplay-next-episode;
+                        clicked => { root.toggle-autoplay(); }
+                    }
+
+                    CinovaGlassButton {
+                        label: root.biometric-hardware-supported
+                            ? (root.biometric-lock-enabled ? "Fingerprint Lock: Enabled" : "Fingerprint Lock: Disabled")
+                            : "Biometric Hardware Unavailable";
+                        active: root.biometric-lock-enabled;
+                        clicked => { root.toggle-biometric-lock(); }
+                    }
+
+                    CinovaGlassButton {
+                        label: "Enable Release Notifications Permission";
+                        clicked => { root.request-notif-permission(); }
+                    }
+                }
+            }
+
+            // Cloud Sync & Storage Status
+            Rectangle {
+                border-radius: 16px;
+                background: CinovaTheme.surface;
+                border-width: 1px;
+                border-color: CinovaTheme.border-subtle;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+                    Text { text: "Sync & Native Runtime"; color: CinovaTheme.text-primary; font-size: 14px; font-weight: 700; }
+                    Text {
+                        text: "Network: " + (root.is-online ? "Online" : "Offline") + " · Queued updates: " + root.pending-sync-count;
+                        color: root.is-online ? CinovaTheme.green : CinovaTheme.amber;
+                        font-size: 12px;
+                    }
+                    Text {
+                        text: "Core: Rust 1.95+ · UI: Slint Native (OpenGL ES) · Playback: Jetpack Media3 · Vault: Android Keystore AES-256-GCM · Storage: SQLite";
+                        color: CinovaTheme.text-secondary;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    CinovaPrimaryButton {
+                        label: "Sync Cloud Library Now";
+                        clicked => { root.sync-now(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                border-radius: 16px;
+                background: CinovaTheme.surface;
+                border-width: 1px;
+                border-color: CinovaTheme.border-subtle;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+                    Text { text: "About CINOVA"; color: CinovaTheme.text-primary; font-size: 14px; font-weight: 700; }
+                    Text {
+                        text: "CINOVA v1.4.0 (Build 5) · Designed & engineered by Amal Joe · amaljoe.dev@gmail.com";
+                        color: CinovaTheme.text-secondary;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        CinovaGlassButton { horizontal-stretch: 1; btn-height: 36px; label: "Privacy"; clicked => { root.open-about-doc("privacy"); } }
+                        CinovaGlassButton { horizontal-stretch: 1; btn-height: 36px; label: "Terms"; clicked => { root.open-about-doc("terms"); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component NotificationsOverlay inherits Rectangle {
+    in property <[NotificationEntry]> items;
+    in property <length> safe-top: 24px;
+    in property <length> safe-bottom: 16px;
+    callback close();
+    callback open-title(int, string);
+
+    background: #080808EE;
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        interactive: true;
+        content-width: self.width;
+
+        VerticalLayout {
+            padding: 20px;
+            padding-top: root.safe-top + 14px;
+            padding-bottom: root.safe-bottom + 24px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Notifications"; color: CinovaTheme.text-primary; font-family: "Space Grotesk"; font-size: 20px; font-weight: 700; vertical-alignment: center; }
+                CinovaGlassButton { width: 72px; btn-height: 34px; label: "Close"; clicked => { root.close(); } }
+            }
+
+            if root.items.length == 0: Text {
+                text: "No release alerts right now.";
+                color: CinovaTheme.text-secondary;
+                font-size: 13px;
+            }
+
+            for n in root.items: Rectangle {
+                height: 82px;
+                border-radius: 14px;
+                background: CinovaTheme.surface;
+                border-width: 1px;
+                border-color: n.is-unread ? CinovaTheme.accent : CinovaTheme.border-subtle;
+                TouchArea { clicked => { root.open-title(n.tmdb-id, n.media-type); } }
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 44px;
+                        height: 62px;
+                        border-radius: 8px;
+                        clip: true;
+                        background: CinovaTheme.surface-alt;
+                        if n.has-poster: Image { width: 100%; height: 100%; source: n.poster-img; image-fit: cover; }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 3px;
+                        Text { text: n.title; color: CinovaTheme.text-primary; font-size: 13px; font-weight: 700; overflow: elide; }
+                        Text { text: n.subtitle; color: CinovaTheme.text-secondary; font-size: 11px; overflow: elide; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component BiometricLockOverlay inherits Rectangle {
+    in property <string> message: "CINOVA is locked with your device fingerprint";
+    in property <string> error-msg: "";
+    callback retry-biometric();
+    callback fallback-signout();
+
+    background: CinovaTheme.bg-primary;
+
+    VerticalLayout {
+        padding: 28px;
+        alignment: center;
+        spacing: 18px;
+
+        Image {
+            source: @image-url("../assets/cinova-logo.png");
+            height: 40px;
+            image-fit: contain;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Biometric Unlock";
+            color: CinovaTheme.text-primary;
+            font-family: "Space Grotesk";
+            font-size: 22px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: root.message;
+            color: CinovaTheme.text-secondary;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+
+        if root.error-msg != "": Text {
+            text: root.error-msg;
+            color: CinovaTheme.accent;
+            font-size: 12px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+
+        CinovaPrimaryButton {
+            label: "Verify Fingerprint";
+            clicked => { root.retry-biometric(); }
+        }
+
+        CinovaGlassButton {
+            label: "Sign Out & Continue as Guest";
+            clicked => { root.fallback-signout(); }
+        }
+    }
+}

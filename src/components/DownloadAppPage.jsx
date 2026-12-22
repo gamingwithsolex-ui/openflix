@@ -11,15 +11,22 @@ import {
   Download,
   ExternalLink,
   Film,
+  Fingerprint,
+  HardDrive,
+  Home,
   Layers,
   Lock,
   Maximize2,
   Play,
+  Search,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Star,
   Tv,
+  Wifi,
   Zap,
 } from 'lucide-react';
 import { SITE_URL } from '../../shared/seoMetadata.mjs';
@@ -28,6 +35,7 @@ import {
   LATEST_ANDROID_VERSION_CODE,
 } from '../../shared/appUpdatePolicy.mjs';
 import { detectLegacyCinovaAndroidApp } from '../utils/appVersion';
+import { getImageUrl, getTrendingAll, IMAGE_SIZES } from '../services/tmdbService.js';
 
 const APK_DOWNLOAD_PATH = '/cinova.apk';
 const APK_FILENAME = `CINOVA-v${LATEST_ANDROID_APP_VERSION}.apk`;
@@ -65,10 +73,10 @@ const BENTO_FEATURES = [
   },
   {
     icon: Smartphone,
-    title: '191 KB Featherweight APK',
+    title: '14.5 MB Native Rust APK',
     badge: 'Android 7.0 – 16',
     description:
-      'R8-shrunk native Kotlin shell (com.cinova.app) with built-in network-layer ad blocking, external Chrome update launcher, edge-to-edge OLED styling, and instant cold launch.',
+      'Standalone Rust + Slint + Jetpack Media3 native app (com.cinova.app, arm64-v8a) with Keystore encryption, offline downloads, and landscape playback.',
   },
   {
     icon: Layers,
@@ -83,7 +91,7 @@ const INSTALL_STEPS = [
   {
     step: '01',
     title: 'Download CINOVA APK',
-    summary: `Tap "Download APK" to fetch the official 191 KB v${LATEST_ANDROID_APP_VERSION} release package directly from CINOVA.`,
+    summary: `Tap "Download APK" to fetch the official 14.5 MB v${LATEST_ANDROID_APP_VERSION} release package directly from CINOVA.`,
     tip: `File saved as ${APK_FILENAME} in your browser Downloads folder.`,
   },
   {
@@ -102,12 +110,45 @@ const INSTALL_STEPS = [
   },
 ];
 
+const APP_HIGHLIGHTS = [
+  {
+    icon: Smartphone,
+    title: 'Native Rust + Slint UI',
+    detail: 'Pure native OLED (#080808 / #E50914) interface — no website wrapper, fast cold launch, and smooth scrolling.',
+  },
+  {
+    icon: HardDrive,
+    title: 'Offline Downloads',
+    detail: 'Save movies & episodes with selectable quality, audio dub language, optional subtitles, and Delete Watched.',
+  },
+  {
+    icon: Maximize2,
+    title: 'In-App Servers 1–5',
+    detail: 'Jetpack Media3 landscape player for Server 1 HD plus in-app Servers 2–5 with 3s auto-hiding tap-to-reveal controls.',
+  },
+  {
+    icon: SlidersHorizontal,
+    title: 'Fixed Carousel Swiping',
+    detail: 'Dominant-axis touch lock eliminates accidental vertical scroll hijacks on Top 10, chips, and poster rows.',
+  },
+  {
+    icon: Fingerprint,
+    title: 'Keystore & Biometric Lock',
+    detail: 'Google Sign-In with avatar sync, Android Keystore AES-256-GCM storage, and native fingerprint BiometricPrompt.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Dynamic Cutout & Bar Fit',
+    detail: 'Adapts automatically to every phone’s status bar, camera cutout, and gesture bar across Android 7.0–16.',
+  },
+];
+
 const SECURITY_SPECS = [
   { label: 'Package ID', value: 'com.cinova.app' },
   { label: 'Version', value: `v${LATEST_ANDROID_APP_VERSION} (Build ${LATEST_ANDROID_VERSION_CODE})` },
-  { label: 'APK Size', value: '191 KB (Minified)' },
+  { label: 'APK Size', value: '14.5 MB (arm64-v8a)' },
   { label: 'Min Android', value: 'Android 7.0+ (API 24)' },
-  { label: 'Permissions', value: 'INTERNET, NETWORK_STATE' },
+  { label: 'Permissions', value: 'INTERNET, BIOMETRIC, NOTIF.' },
   { label: 'Transport', value: 'HTTPS Enforced' },
 ];
 
@@ -116,8 +157,8 @@ const CREATOR_STACK = [
   'Tailwind CSS v4',
   'Cloudflare Workers',
   'D1 SQLite + KV',
-  'Android Kotlin',
-  'HLS.js Engine',
+  'Rust + Slint',
+  'Jetpack Media3',
 ];
 
 function SpotlightCard({ children, className = '', delayMs = 0 }) {
@@ -167,6 +208,45 @@ export default function DownloadAppPage({ onNavigate }) {
   const [activeStep, setActiveStep] = useState(0);
   const [showStickyBar, setShowStickyBar] = useState(false);
   const [isLegacyAndroidApp] = useState(() => detectLegacyCinovaAndroidApp());
+  const [previewItems, setPreviewItems] = useState([]);
+  const [activePreviewIdx, setActivePreviewIdx] = useState(0);
+  const [failedImages, setFailedImages] = useState({});
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  // Load real trending posters & hero backdrop through CINOVA's cached TMDB proxy
+  useEffect(() => {
+    const controller = new AbortController();
+    getTrendingAll('day', { signal: controller.signal })
+      .then((items) => {
+        if (!Array.isArray(items)) return;
+        const withArt = items.filter((item) => item?.posterPath && item?.backdropPath).slice(0, 6);
+        setPreviewItems(withArt);
+      })
+      .catch(() => {
+        // Keep cinematic gradient fallback when offline or blocked
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (previewItems.length <= 1) return undefined;
+    const timer = setInterval(() => {
+      setActivePreviewIdx((idx) => (idx + 1) % Math.min(previewItems.length, 4));
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [previewItems.length]);
+
+  const markImageFailed = (key) => {
+    setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  };
+
+  const heroPreview = previewItems[activePreviewIdx] || previewItems[0] || null;
+  const heroBackdropUrl =
+    heroPreview && !failedImages[`bd-${heroPreview.id}`]
+      ? getImageUrl(heroPreview.backdropPath, IMAGE_SIZES.backdropMd)
+      : null;
+  const posterStrip = previewItems.slice(0, 3);
+  const continueStrip = previewItems.slice(2, 4);
 
   // Scroll-triggered staggered card reveals
   useEffect(() => {
@@ -312,7 +392,7 @@ export default function DownloadAppPage({ onNavigate }) {
             </h1>
 
             <p className="text-sm sm:text-base lg:text-lg text-[#B3B3B3] max-w-2xl leading-relaxed">
-              Every single CINOVA feature distilled into a blazing-fast <strong className="text-white font-semibold">191 KB</strong> native Android app — MovieBox HTML5 Server 1, Vumeto Server 2, VidGold Server 3, MoonFlix Server 4, and VidRift Server 5, network-level ad blocking, Chrome download launcher, true landscape fullscreen, K-Drama &amp; Anime hubs, and persistent Watchlist sync.
+              Every single CINOVA feature built into a fast <strong className="text-white font-semibold">14.5 MB</strong> native Rust &amp; Slint Android app — Media3 landscape player, in-app Servers 2–5 with auto-hiding controls, offline Downloads, Google Sign-In, K-Drama &amp; Anime hubs, and cloud Watchlist sync.
             </p>
 
             {isLegacyAndroidApp && (
@@ -366,7 +446,7 @@ export default function DownloadAppPage({ onNavigate }) {
                     <Download className="w-5 h-5 transition-transform duration-300 group-hover:translate-y-0.5" />
                     <span>Download Android APK</span>
                     <span className="px-2 py-0.5 rounded-md bg-black/30 text-[11px] font-semibold tracking-wide text-white/95">
-                      191 KB
+                      14.5 MB
                     </span>
                   </>
                 )}
@@ -432,25 +512,25 @@ export default function DownloadAppPage({ onNavigate }) {
             </div>
           </div>
 
-          {/* Interactive 3D Phone Preview Stage */}
+          {/* Interactive 3D Titanium iPhone Preview Stage */}
           <div
-            className="lg:col-span-5 flex items-center justify-center py-4"
+            className="lg:col-span-5 flex items-center justify-center py-6 sm:py-4"
             onMouseMove={handlePhoneMove}
             onMouseLeave={resetPhoneTilt}
           >
             <div
-              className="relative w-[280px] sm:w-[306px]"
-              style={{ perspective: '1200px' }}
+              className="relative w-[292px] sm:w-[318px]"
+              style={{ perspective: '1400px' }}
             >
               {/* Glowing Back Halo */}
               <div
                 aria-hidden="true"
-                className="animate-cinova-aurora absolute -inset-8 rounded-[48px] bg-[radial-gradient(circle,rgba(229,9,20,0.34),transparent_68%)] blur-2xl"
+                className="animate-cinova-aurora absolute -inset-10 rounded-[60px] bg-[radial-gradient(circle,rgba(229,9,20,0.34),transparent_68%)] blur-3xl"
               />
 
-              {/* Floating Official App Icon Badge (Top Left) */}
-              <div className="animate-cinova-float-slow absolute -left-4 sm:-left-10 top-10 z-30 flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-[#141414]/95 backdrop-blur-xl border border-white/15 shadow-2xl">
-                <div className="relative cinova-pulse-ring w-11 h-11 rounded-xl bg-[#080808] border border-[#E50914]/45 flex items-center justify-center p-1.5 shadow-lg">
+              {/* Floating Official App Icon Badge (placed clear of the screen) */}
+              <div className="hidden sm:flex animate-cinova-float-slow absolute -left-20 top-14 z-30 items-center gap-2.5 px-3 py-2 rounded-2xl bg-[#141416]/95 backdrop-blur-xl border border-white/15 shadow-2xl">
+                <div className="relative cinova-pulse-ring w-10 h-10 rounded-xl bg-[#080808] border border-[#E50914]/45 flex items-center justify-center p-1.5 shadow-lg">
                   <img
                     src="/cinova-logo.png"
                     alt="CINOVA App Icon"
@@ -458,23 +538,23 @@ export default function DownloadAppPage({ onNavigate }) {
                   />
                 </div>
                 <div className="pr-1">
-                  <p className="text-[11px] font-bold text-white leading-tight">Official Icon</p>
-                  <p className="text-[10px] text-[#B3B3B3]">CINOVA Logo</p>
+                  <p className="text-[11px] font-bold text-white leading-tight">v{LATEST_ANDROID_APP_VERSION} Live</p>
+                  <p className="text-[10px] text-[#B3B3B3]">14.5 MB · arm64</p>
                 </div>
               </div>
 
-              {/* Floating Security Badge (Bottom Right) */}
-              <div className="animate-cinova-float absolute -right-3 sm:-right-8 bottom-12 z-30 flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-[#141414]/95 backdrop-blur-xl border border-[#46D369]/35 shadow-2xl">
+              {/* Floating Security Badge (placed clear of the bottom dock) */}
+              <div className="hidden sm:flex animate-cinova-float absolute -right-14 bottom-20 z-30 items-center gap-2 px-3 py-2 rounded-2xl bg-[#141416]/95 backdrop-blur-xl border border-[#46D369]/35 shadow-2xl">
                 <ShieldCheck className="w-4 h-4 text-[#46D369] shrink-0" />
                 <div>
                   <p className="text-[11px] font-bold text-white leading-tight">Ad-Shield Active</p>
-                  <p className="text-[10px] text-[#B3B3B3]">HTTPS · Zero Trackers</p>
+                  <p className="text-[10px] text-[#B3B3B3]">HTTPS · Keystore</p>
                 </div>
               </div>
 
-              {/* Phone Body */}
+              {/* 3D Titanium iPhone Body */}
               <div
-                className="animate-cinova-float relative z-20 rounded-[40px] p-2.5 bg-gradient-to-b from-[#2f2f2f] via-[#1a1a1a] to-[#0f0f0f] border border-white/20 shadow-[0_30px_80px_rgba(0,0,0,0.9)] transition-transform duration-200 ease-out"
+                className="animate-cinova-float relative z-20 transition-transform duration-200 ease-out"
                 style={{
                   transform: tilt.hovering
                     ? `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) scale(1.02)`
@@ -482,102 +562,335 @@ export default function DownloadAppPage({ onNavigate }) {
                   transformStyle: 'preserve-3d',
                 }}
               >
-                {/* Inner Screen */}
-                <div className="relative rounded-[31px] bg-[#080808] overflow-hidden border border-black aspect-[9/19]">
-                  {/* Punch-Hole Camera & Status Bar */}
-                  <div className="px-5 pt-3 pb-2 flex items-center justify-between text-[10px] font-semibold text-white/80">
-                    <img src="/cinova-logo.png" alt="CINOVA" className="h-3 w-auto object-contain" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-black ring-1 ring-white/20" />
-                    <span className="text-[#46D369]">HD</span>
-                  </div>
+                {/* Left Hardware Buttons: Action + Volume Up + Volume Down */}
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-[3.5px] top-[102px] w-[3.5px] h-7 rounded-l-[2px] bg-gradient-to-b from-[#6e6c67] via-[#3d3b37] to-[#23221f] shadow-[-1px_0_2px_rgba(0,0,0,0.75)]"
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-[3.5px] top-[148px] w-[3.5px] h-12 rounded-l-[2px] bg-gradient-to-b from-[#6e6c67] via-[#3d3b37] to-[#23221f] shadow-[-1px_0_2px_rgba(0,0,0,0.75)]"
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-[3.5px] top-[208px] w-[3.5px] h-12 rounded-l-[2px] bg-gradient-to-b from-[#6e6c67] via-[#3d3b37] to-[#23221f] shadow-[-1px_0_2px_rgba(0,0,0,0.75)]"
+                />
+                {/* Right Hardware Button: Side / Power */}
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-[3.5px] top-[168px] w-[3.5px] h-16 rounded-r-[2px] bg-gradient-to-b from-[#6e6c67] via-[#3d3b37] to-[#23221f] shadow-[1px_0_2px_rgba(0,0,0,0.75)]"
+                />
 
-                  {/* Mini Navbar inside Phone */}
-                  <div className="px-4 py-2 flex items-center justify-between border-b border-white/5">
-                    <img src="/cinova-logo.png" alt="" className="h-4 w-auto object-contain" />
-                    <div className="flex items-center gap-1.5">
-                      <span className="px-2 py-0.5 rounded bg-white/10 text-[9px] text-white/90">
-                        K-Drama
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-[#E50914] text-[9px] font-bold text-white">
-                        Anime
-                      </span>
-                    </div>
-                  </div>
+                {/* Outer Brushed Titanium Frame */}
+                <div className="rounded-[52px] p-[3px] bg-gradient-to-br from-[#78746d] via-[#2b2a27] to-[#57544f] shadow-[0_36px_90px_rgba(0,0,0,0.92),inset_0_1px_1px_rgba(255,255,255,0.28)]">
+                  {/* Black OLED Bezel */}
+                  <div className="rounded-[49px] p-[7px] bg-[#050506] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]">
+                    {/* Inner Display */}
+                    <div className="relative rounded-[42px] bg-[#080808] overflow-hidden aspect-[9/19.5] flex flex-col">
+                      {/* Diagonal Glass Specular Reflection */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 z-30 bg-[linear-gradient(118deg,rgba(255,255,255,0.08)_0%,rgba(255,255,255,0.015)_28%,transparent_46%)]"
+                      />
 
-                  {/* Mini Hero Stage inside Phone */}
-                  <div className="mx-3 mt-3 rounded-2xl bg-gradient-to-br from-[#2a0709] via-[#171717] to-[#0c0c0c] border border-white/10 p-3.5 relative overflow-hidden">
-                    <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#E50914]">
-                      <Film className="w-3 h-3" />
-                      <span>Top 10 Trending</span>
-                    </div>
-                    <p
-                      style={{ fontFamily: 'var(--font-display)' }}
-                      className="text-base font-bold text-white mt-1"
-                    >
-                      Stream Without Limits
-                    </p>
-                    <p className="text-[10px] text-[#B3B3B3] mt-1 line-clamp-2">
-                      Zero-ad Server 1-5 embeds + MovieBox HD, landscape mode &amp; tracking.
-                    </p>
-                    <div className="mt-3 flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#E50914] text-[10px] font-bold text-white shadow">
-                        <Play className="w-2.5 h-2.5 fill-current" />
-                        Play Now
-                      </span>
-                      <span className="px-2.5 py-1 rounded-md bg-white/10 text-[10px] font-semibold text-white">
-                        + My List
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Mini Continue Watching Cards */}
-                  <div className="px-3.5 mt-4 space-y-2.5">
-                    <div className="flex items-center justify-between text-[10px] font-bold text-white">
-                      <span>Continue Watching</span>
-                      <span className="text-[#E50914]">D1 Synced</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {[
-                        { label: 'Server 1 · 1080p', pct: '68%' },
-                        { label: 'S2 · E04 Up Next', pct: '42%' },
-                      ].map((card) => (
-                        <div
-                          key={card.label}
-                          className="rounded-xl bg-[#141414] border border-white/10 p-2 space-y-2"
-                        >
-                          <div className="h-12 rounded-lg skeleton-shimmer" />
-                          <p className="text-[9px] font-semibold text-[#E5E5E5] truncate">
-                            {card.label}
-                          </p>
-                          <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
-                            <div
-                              className="h-full bg-[#E50914] rounded-full"
-                              style={{ width: card.pct }}
-                            />
-                          </div>
+                      {/* Dynamic Island + iOS Status Bar */}
+                      <div className="relative z-20 px-5 pt-2.5 pb-1.5 flex items-center justify-between text-[10px] font-semibold text-white">
+                        <span className="tracking-tight pl-1">9:41</span>
+                        <div className="absolute left-1/2 -translate-x-1/2 top-2 w-[88px] h-[24px] rounded-full bg-black ring-1 ring-white/[0.08] flex items-center justify-end pr-2.5 shadow-[inset_0_1px_3px_rgba(0,0,0,0.9)]">
+                          <span className="w-2.5 h-2.5 rounded-full bg-[radial-gradient(circle_at_35%_35%,#2b3d5c_0%,#0b1020_55%,#000_100%)] ring-1 ring-white/10" />
                         </div>
-                      ))}
-                    </div>
-                  </div>
+                        <div className="flex items-center gap-1 pr-0.5">
+                          <span className="flex items-end gap-[1.5px] h-2.5" aria-hidden="true">
+                            <span className="w-[2px] h-[4px] rounded-full bg-white" />
+                            <span className="w-[2px] h-[6px] rounded-full bg-white" />
+                            <span className="w-[2px] h-[8px] rounded-full bg-white" />
+                            <span className="w-[2px] h-[10px] rounded-full bg-white" />
+                          </span>
+                          <Wifi className="w-2.5 h-2.5 text-white" strokeWidth={2.5} />
+                          <span className="flex items-center gap-[1px]" aria-hidden="true">
+                            <span className="w-[15px] h-[8.5px] rounded-[2.5px] border border-white/60 p-[1px] flex">
+                              <span className="w-[85%] h-full rounded-[1px] bg-[#46D369]" />
+                            </span>
+                            <span className="w-[1.5px] h-[4px] rounded-r-full bg-white/50" />
+                          </span>
+                        </div>
+                      </div>
 
-                  {/* Mini Bottom Navigation Pill */}
-                  <div className="absolute inset-x-3 bottom-3 rounded-2xl bg-[#141414]/95 border border-white/10 px-3 py-2 flex items-center justify-around text-[9px] text-[#B3B3B3]">
-                    <span className="text-white font-bold flex items-center gap-1">
-                      <Film className="w-3 h-3 text-[#E50914]" />
-                      Movies
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Tv className="w-3 h-3" />
-                      Series
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <ShieldCheck className="w-3 h-3 text-[#46D369]" />
-                      Sync
-                    </span>
+                      {/* Mini App Header */}
+                      <div className="px-3.5 pt-1 pb-1.5 flex items-center justify-between">
+                        <img src="/cinova-logo.png" alt="CINOVA" className="h-3.5 w-auto object-contain" />
+                        <div className="flex items-center gap-1">
+                          <span className="w-5 h-5 rounded-full bg-white/[0.08] border border-white/10 flex items-center justify-center">
+                            <Search className="w-2.5 h-2.5 text-white/80" />
+                          </span>
+                          <span className="px-1.5 h-5 rounded-full bg-[#E50914] text-[8px] font-bold text-white inline-flex items-center">
+                            AJ
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Mini Category Chip Rail */}
+                      <div className="px-3 pb-2 flex items-center gap-1 overflow-hidden">
+                        {['All', 'Movies', 'TV', 'K-Drama', 'Anime'].map((chip, idx) => (
+                          <span
+                            key={chip}
+                            className={`px-2 py-0.5 rounded-full text-[8px] font-semibold shrink-0 ${
+                              idx === 0
+                                ? 'bg-white text-black'
+                                : 'bg-[#141418] text-white/75 border border-white/10'
+                            }`}
+                          >
+                            {chip}
+                          </span>
+                        ))}
+                      </div>
+
+                      {/* Real Film Hero Card */}
+                      <div className="mx-3 rounded-2xl border border-white/12 overflow-hidden relative h-[196px] bg-gradient-to-br from-[#2a0709] via-[#171717] to-[#0c0c0c] shrink-0">
+                        {heroBackdropUrl && (
+                          <img
+                            src={heroBackdropUrl}
+                            alt={heroPreview?.title || 'Featured title'}
+                            onError={() => markImageFailed(`bd-${heroPreview.id}`)}
+                            className="absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-500"
+                          />
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#080808] via-[#080808]/55 to-[#080808]/15" />
+
+                        <div className="relative z-10 h-full p-2.5 flex flex-col justify-end gap-1">
+                          <div className="flex items-center gap-1.5 text-[8px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#E50914]/25 border border-[#E50914]/50 text-[#ff8b91]">
+                              {heroPreview?.mediaType === 'tv' ? 'Trending Series' : 'Trending Film'}
+                            </span>
+                            {heroPreview?.voteAverage > 0 && (
+                              <span className="inline-flex items-center gap-0.5 text-[#FACC15]">
+                                <Star className="w-2.5 h-2.5 fill-current" />
+                                {heroPreview.voteAverage.toFixed(1)}
+                                {heroPreview.year ? ` · ${heroPreview.year}` : ''}
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            style={{ fontFamily: 'var(--font-display)' }}
+                            className="text-[14px] font-bold text-white leading-tight line-clamp-1"
+                          >
+                            {heroPreview?.title || 'Cinema Without Limits'}
+                          </p>
+                          <p className="text-[8.5px] text-white/75 line-clamp-2 leading-snug">
+                            {heroPreview?.overview ||
+                              'Direct Server 1 HD playback, in-app Servers 2–5, offline downloads & cloud sync.'}
+                          </p>
+                          <div className="pt-1 flex items-center gap-1.5">
+                            <span className="flex-1 inline-flex items-center justify-center gap-1 py-1 rounded-lg bg-[#E50914] text-[9px] font-bold text-white shadow">
+                              <Play className="w-2.5 h-2.5 fill-current" />
+                              Watch Now
+                            </span>
+                            <span className="px-2 py-1 rounded-lg bg-white/15 backdrop-blur-sm text-[8.5px] font-semibold text-white">
+                              + List
+                            </span>
+                          </div>
+                          {previewItems.length > 1 && (
+                            <div className="flex items-center justify-center gap-1 pt-0.5">
+                              {previewItems.slice(0, 4).map((it, idx) => (
+                                <button
+                                  key={it.id}
+                                  type="button"
+                                  aria-label={`Preview ${it.title}`}
+                                  onClick={() => setActivePreviewIdx(idx)}
+                                  className={`h-1 rounded-full transition-all cursor-pointer ${
+                                    idx === activePreviewIdx
+                                      ? 'w-3.5 bg-[#E50914]'
+                                      : 'w-1 bg-white/35 hover:bg-white/60'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Real Film Posters: Top 10 Trending */}
+                      <div className="px-3 pt-3 space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-[#E50914] text-[7px] font-extrabold text-white tracking-wide">
+                            TOP 10
+                          </span>
+                          <span className="text-[10px] font-bold text-white">
+                            Trending Today
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          {(posterStrip.length > 0 ? posterStrip : [null, null, null]).map((item, idx) => {
+                            const url =
+                              item && !failedImages[`p-${item.id}`]
+                                ? getImageUrl(item.posterPath, IMAGE_SIZES.posterSm)
+                                : null;
+                            return (
+                              <div key={item?.id || `ph-${idx}`} className="relative pl-2.5">
+                                <span
+                                  style={{ fontFamily: 'var(--font-display)' }}
+                                  className="absolute -left-0.5 bottom-3 z-10 text-[30px] font-black leading-none text-[#E50914] drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] select-none"
+                                >
+                                  {idx + 1}
+                                </span>
+                                <div className="aspect-[2/3] rounded-lg overflow-hidden bg-[#18181b] border border-white/10">
+                                  {url ? (
+                                    <img
+                                      src={url}
+                                      alt={item.title}
+                                      loading="lazy"
+                                      onError={() => markImageFailed(`p-${item.id}`)}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full skeleton-shimmer" />
+                                  )}
+                                </div>
+                                <p className="mt-1 text-[7.5px] font-semibold text-white/90 truncate pl-0.5">
+                                  {item?.title || 'Loading...'}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Real Stills: Continue Watching */}
+                      <div className="px-3 pt-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[9.5px] font-bold text-white">
+                          <span>Continue Watching</span>
+                          <span className="text-[7.5px] text-[#46D369] font-semibold">Synced</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(continueStrip.length > 0 ? continueStrip : [null, null]).map((item, idx) => {
+                            const url =
+                              item && !failedImages[`cw-${item.id}`]
+                                ? getImageUrl(item.backdropPath, IMAGE_SIZES.still)
+                                : null;
+                            const pct = idx === 0 ? '68%' : '42%';
+                            const meta = idx === 0 ? 'Server 1 · 1080p' : 'Offline Ready';
+                            return (
+                              <div
+                                key={item?.id || `cw-${idx}`}
+                                className="rounded-lg overflow-hidden bg-[#141418] border border-white/10"
+                              >
+                                <div className="relative h-11 bg-[#1b1b1f]">
+                                  {url ? (
+                                    <img
+                                      src={url}
+                                      alt={item.title}
+                                      loading="lazy"
+                                      onError={() => markImageFailed(`cw-${item.id}`)}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full skeleton-shimmer" />
+                                  )}
+                                  <div className="absolute inset-x-0 bottom-0 h-[2px] bg-white/20">
+                                    <div className="h-full bg-[#E50914]" style={{ width: pct }} />
+                                  </div>
+                                </div>
+                                <p className="px-1.5 py-1 text-[7.5px] text-white/80 font-medium truncate">
+                                  {item ? item.title : meta}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Floating Pill Bottom Dock */}
+                      <div className="mt-auto px-2.5 pb-1.5 pt-2">
+                        <div className="rounded-2xl bg-[#16161a]/95 backdrop-blur-xl border border-white/10 px-2 py-1.5 flex items-center justify-around text-[7px] text-white/60">
+                          <span className="flex flex-col items-center gap-0.5 text-[#E50914] font-bold">
+                            <Home className="w-3 h-3" />
+                            Home
+                          </span>
+                          <span className="flex flex-col items-center gap-0.5">
+                            <Film className="w-3 h-3" />
+                            Movies
+                          </span>
+                          <span className="flex flex-col items-center gap-0.5">
+                            <Tv className="w-3 h-3" />
+                            TV
+                          </span>
+                          <span className="flex flex-col items-center gap-0.5">
+                            <Search className="w-3 h-3" />
+                            Search
+                          </span>
+                          <span className="flex flex-col items-center gap-0.5">
+                            <Download className="w-3 h-3" />
+                            Downloads
+                          </span>
+                        </div>
+                        {/* iPhone Home Indicator */}
+                        <div className="mt-1.5 mb-0.5 mx-auto w-[96px] h-[3.5px] rounded-full bg-white/80" />
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
+
+              {/* Mobile Compact Badges (below phone, never blocking screen) */}
+              <div className="flex sm:hidden items-center justify-center gap-2 mt-4">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#141416] border border-white/12 text-[10px] font-semibold text-white">
+                  <img src="/cinova-logo.png" alt="" className="h-2.5 w-auto object-contain" />
+                  v{LATEST_ANDROID_APP_VERSION} · 14.5 MB
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#141416] border border-[#46D369]/35 text-[10px] font-semibold text-[#d9ffe3]">
+                  <ShieldCheck className="w-3 h-3 text-[#46D369]" />
+                  Ad-Shield · Keystore
+                </span>
+              </div>
             </div>
+          </div>
+        </section>
+
+        {/* WHAT'S INSIDE v1.4.2 */}
+        <section
+          data-reveal
+          className="cinova-reveal rounded-3xl bg-gradient-to-br from-[#141418] via-[#0e0e10] to-[#0a0a0c] border border-white/10 p-6 sm:p-8 space-y-6"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-white/10">
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#E50914]">
+                What&apos;s Inside v{LATEST_ANDROID_APP_VERSION} (Build {LATEST_ANDROID_VERSION_CODE})
+              </p>
+              <h2
+                style={{ fontFamily: 'var(--font-display)' }}
+                className="text-xl sm:text-3xl font-bold text-white"
+              >
+                Rebuilt natively for speed, offline viewing, and touch precision.
+              </h2>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#46D369]/10 border border-[#46D369]/30 text-[11px] font-semibold text-[#46D369] shrink-0 self-start sm:self-auto">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Android 7.0 – 16 Ready
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {APP_HIGHLIGHTS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.title}
+                  className="rounded-2xl bg-black/35 border border-white/[0.08] p-4 flex items-start gap-3"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-[#E50914]/15 border border-[#E50914]/35 flex items-center justify-center text-[#ff6b72] shrink-0">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <h3 className="text-sm font-bold text-white leading-snug">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs text-[#B3B3B3] leading-relaxed">
+                      {item.detail}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -865,9 +1178,26 @@ export default function DownloadAppPage({ onNavigate }) {
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5">
-                    <div className="relative cinova-pulse-ring w-12 h-12 rounded-2xl bg-gradient-to-br from-[#E50914] to-[#7a040a] flex items-center justify-center font-extrabold text-lg text-white shadow-lg">
-                      AJ
-                    </div>
+                    <a
+                      href="https://github.com/gamingwithsolex-ui"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="amaljoe on GitHub"
+                      title="View @gamingwithsolex-ui on GitHub"
+                      className="relative cinova-pulse-ring w-12 h-12 rounded-2xl overflow-hidden bg-gradient-to-br from-[#E50914] to-[#7a040a] flex items-center justify-center font-extrabold text-lg text-white shadow-lg border border-white/15 shrink-0 hover:scale-105 transition-transform"
+                    >
+                      {avatarFailed ? (
+                        'AJ'
+                      ) : (
+                        <img
+                          src="https://avatars.githubusercontent.com/u/285100164?v=4"
+                          alt="Amal Joe GitHub avatar"
+                          referrerPolicy="no-referrer"
+                          onError={() => setAvatarFailed(true)}
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                    </a>
                     <div>
                       <p className="text-[11px] uppercase tracking-[0.18em] text-[#ff8b91] font-bold">
                         Creator &amp; Engineer
@@ -934,7 +1264,7 @@ export default function DownloadAppPage({ onNavigate }) {
             className="cinova-shine-btn w-full inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-[#E50914] text-white font-bold text-sm shadow-lg shadow-[#E50914]/35"
           >
             <Download className="w-4 h-4" />
-            <span>{downloadStarted ? 'Downloading APK...' : 'Download CINOVA APK (191 KB)'}</span>
+            <span>{downloadStarted ? 'Downloading APK...' : 'Download CINOVA APK (14.5 MB)'}</span>
           </a>
         </div>
       )}

@@ -130,7 +130,9 @@ export default function Hero({
     setEnriched(null);
     const timer = setTimeout(() => {
       getTitleHeroMeta(currentItem.mediaType, currentItem.id, { signal: controller.signal })
-        .then((details) => setEnriched(details))
+        .then((details) => {
+          if (!controller.signal.aborted) setEnriched(details);
+        })
         .catch(() => {});
     }, 220);
     return () => {
@@ -244,7 +246,7 @@ export default function Hero({
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
       onKeyDown={handleCarouselKeyDown}
-      className="relative mx-4 sm:mx-0 mt-1 sm:mt-0 h-[465px] sm:h-[82vh] sm:min-h-[600px] sm:max-h-[880px] rounded-3xl sm:rounded-none ring-1 ring-white/10 sm:ring-0 bg-[#0B0B0D] overflow-hidden select-none shadow-2xl sm:shadow-none"
+      className="relative mx-0 mt-0 h-[540px] sm:h-[82vh] sm:min-h-[600px] sm:max-h-[880px] rounded-none bg-black overflow-hidden select-none"
       aria-label={isSponsoredSlide ? `Sponsored feature: ${currentItem.brandName}` : 'Featured title'}
       aria-roledescription="carousel"
     >
@@ -292,9 +294,15 @@ export default function Hero({
               }`}
             />
           )}
-          {/* Cinematic gradients for crisp readability */}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0B0B0D]/90 via-[#0B0B0D]/55 to-transparent" />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0B0D] via-[#0B0B0D]/30 to-transparent sm:to-[#0B0B0D]/60" />
+          {/* Cinematic OLED vertical + left gradients for crisp readability */}
+          <div className="pointer-events-none hidden sm:block absolute inset-0 bg-gradient-to-r from-black/90 via-black/45 to-transparent" />
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0) 34%, rgba(0,0,0,0) 38%, rgba(0,0,0,0.9) 80%, #000000 100%)',
+            }}
+          />
         </>
       )}
 
@@ -366,20 +374,30 @@ export default function Hero({
           </div>
         ) : (
           <div key={`hero-${currentItem.mediaType}-${currentItem.id}`} className="max-w-2xl pb-1 sm:pb-4">
-            {/* Spotlight badge */}
+            {/* Spotlight eyebrow matching redesign */}
             <div
-              className="animate-cinova-stagger inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E50914] sm:bg-white/10 sm:backdrop-blur-md sm:border sm:border-white/15 mb-3 sm:mb-4 shadow-sm"
+              className="animate-cinova-stagger flex flex-wrap items-center gap-2 text-xs mb-2.5 sm:mb-3"
               style={{ '--stagger-delay': '40ms' }}
             >
-              <span className="hidden sm:inline-block w-2 h-2 rounded-full bg-[#E50914]" />
-              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white">
-                Featured {display.mediaType === 'tv' ? 'Series' : 'Film'}
+              <span className="font-extrabold uppercase tracking-[0.12em] text-[#FF453A]">
+                Trending {display.mediaType === 'tv' ? 'Series' : 'Film'}
               </span>
+              {display.voteAverage > 0 && (
+                <span className="inline-flex items-center gap-1 font-semibold text-[rgba(235,235,245,0.72)]">
+                  <Star className="w-3.5 h-3.5 fill-[#FFD60A] text-[#FFD60A]" />
+                  {display.voteAverage.toFixed(1)}
+                </span>
+              )}
+              {display.year && (
+                <span className="font-semibold text-[rgba(235,235,245,0.72)]">
+                  · {display.year}
+                </span>
+              )}
             </div>
 
             <h1
               style={{ fontFamily: 'var(--font-display)', '--stagger-delay': '100ms' }}
-              className="animate-cinova-stagger text-[34px] sm:text-5xl lg:text-6xl font-bold sm:font-black tracking-tight text-white leading-[1.04] mb-2.5 sm:mb-4 drop-shadow-lg line-clamp-2"
+              className="animate-cinova-stagger text-[38px] sm:text-5xl lg:text-6xl font-extrabold tracking-[-0.03em] text-white leading-[1.04] mb-2.5 sm:mb-4 drop-shadow-lg line-clamp-2"
             >
               {display.title}
             </h1>
@@ -430,48 +448,48 @@ export default function Hero({
 
             {display.overview && (
               <p
-                className="hidden sm:line-clamp-3 animate-cinova-stagger text-sm sm:text-base text-[#E5E5E5] leading-relaxed mb-5 sm:mb-7 max-w-xl drop-shadow"
+                className="line-clamp-3 animate-cinova-stagger text-[15px] sm:text-base text-[rgba(235,235,245,0.72)] leading-[1.45] mb-4 sm:mb-7 max-w-xl"
                 style={{ '--stagger-delay': '220ms' }}
               >
                 {display.overview}
               </p>
             )}
 
-            {/* Action buttons */}
+            {/* Action buttons: Apple TV x Netflix white pill Play + circular glass + / i */}
             <div
-              className="animate-cinova-stagger flex items-center gap-2.5 sm:gap-3.5"
+              className="animate-cinova-stagger flex items-center gap-3"
               style={{ '--stagger-delay': '280ms' }}
             >
               <button
                 type="button"
                 onClick={() => onPlayTrailer({ ...display, preferredMode: 'stream' })}
-                className="cinova-shine-btn flex-1 sm:flex-none h-12 sm:h-auto whitespace-nowrap inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-7 sm:py-3 rounded-2xl bg-[#E50914] hover:bg-[#F40612] text-white font-bold text-[13px] sm:text-base shadow-lg shadow-[#E50914]/30 transition transform active:scale-95 cursor-pointer"
+                className="flex-1 sm:flex-none h-[50px] whitespace-nowrap inline-flex items-center justify-center gap-2 px-6 sm:px-8 rounded-full bg-white hover:bg-white/92 text-black font-bold text-[17px] sm:text-base shadow-lg transition transform active:scale-95 cursor-pointer"
               >
-                <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current shrink-0" />
-                {streamEnabled ? 'Play Now' : 'Play trailer'}
+                <Play className="w-[18px] h-[18px] fill-current shrink-0" />
+                {streamEnabled ? 'Play' : 'Play trailer'}
               </button>
 
               <button
                 type="button"
                 onClick={() => onToggleSave(display)}
                 aria-label={saved ? 'Remove from My List' : 'Add to My List'}
-                className={`flex-1 sm:flex-none h-12 sm:h-auto whitespace-nowrap inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-5 sm:py-3 rounded-2xl backdrop-blur-md font-semibold text-[13px] sm:text-sm transition border cursor-pointer ${
+                className={`h-[50px] w-[50px] sm:w-auto sm:px-6 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-full backdrop-blur-md font-semibold text-sm transition border cursor-pointer shrink-0 ${
                   saved
-                    ? 'bg-white text-[#0B0B0D] border-white hover:bg-white/90'
-                    : 'bg-white/10 text-white border-white/25 hover:border-white/55'
+                    ? 'bg-white text-black border-white hover:bg-white/90'
+                    : 'bg-white/[0.12] text-white border-white/[0.16] hover:bg-white/[0.20]'
                 }`}
               >
-                {saved ? <Check className="w-4 h-4 shrink-0" /> : <Plus className="w-4 h-4 shrink-0" />}
-                <span>{saved ? 'In My List' : 'My List'}</span>
+                {saved ? <Check className="w-5 h-5 shrink-0" /> : <Plus className="w-5 h-5 shrink-0" />}
+                <span className="hidden sm:inline">{saved ? 'In My List' : 'My List'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onOpenDetails(display)}
                 aria-label={`More info for ${display.title}`}
-                className="h-12 w-12 sm:w-auto sm:h-auto sm:px-6 sm:py-3 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-2xl bg-white/10 hover:bg-white/20 backdrop-blur-md text-white font-semibold text-[13px] sm:text-sm border border-white/20 transition cursor-pointer shrink-0"
+                className="h-[50px] w-[50px] sm:w-auto sm:px-6 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-full bg-white/[0.12] hover:bg-white/[0.20] backdrop-blur-md text-white font-semibold text-sm border border-white/[0.16] transition cursor-pointer shrink-0"
               >
-                <Info className="w-4 h-4 sm:w-5 sm:h-5" />
+                <Info className="w-5 h-5" />
                 <span className="hidden sm:inline">More Info</span>
               </button>
             </div>
@@ -501,7 +519,7 @@ export default function Hero({
                       : `Show featured slide ${idx + 1}`
                   }
                   className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                    idx === activeIndex ? 'w-6 bg-[#E50914]' : 'w-2 bg-white/35 hover:bg-white/60'
+                    idx === activeIndex ? 'w-5 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/70'
                   }`}
                 />
               ))}

@@ -121,7 +121,7 @@ export default function MovieCard({
           aria-label={`${item.title}${item.year ? ` (${item.year})` : ''}`}
           className={`relative ${
             isLandscape ? 'aspect-video' : 'aspect-[2/3]'
-          } w-full rounded-2xl overflow-hidden bg-[#141418] ring-1 ring-white/[0.08] transition-transform duration-300 group-hover:scale-[1.03] group-hover:ring-white/30 shadow-md cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]`}
+          } w-full rounded-[14px] overflow-hidden bg-[#1C1C1E] border border-white/[0.12] transition-transform duration-300 group-hover:scale-[1.03] group-hover:border-white/30 shadow-md cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]`}
         >
           {posterUrl ? (
             <>
@@ -234,15 +234,22 @@ export default function MovieCard({
               <span>{saved ? 'Saved' : 'Remind me'}</span>
             </button>
           </div>
-        ) : (
-          <div className="mt-2.5 px-0.5">
+          ) : (
+          <div className="mt-2 px-0.5">
             <h3
               style={{ fontFamily: 'var(--font-display)' }}
               className="text-sm font-semibold text-white truncate"
             >
               {item.title}
             </h3>
-            <div className="flex items-center gap-1.5 text-xs text-[#A1A1AA] mt-0.5 truncate">
+            <div className="flex items-center gap-1 text-xs text-[rgba(235,235,245,0.62)] mt-0.5 truncate">
+              {item.voteAverage > 0 && (
+                <span className="inline-flex items-center gap-0.5 font-semibold text-[#FFD60A]">
+                  <Star className="w-3 h-3 fill-current" />
+                  {item.voteAverage.toFixed(1)}
+                </span>
+              )}
+              {item.voteAverage > 0 && item.year && <span>·</span>}
               {item.year && <span>{item.year}</span>}
               {item.year && genres.length > 0 && <span>·</span>}
               {genres.length > 0 && <span className="truncate">{genres[0]}</span>}

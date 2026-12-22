@@ -1,7 +1,7 @@
-export const LATEST_ANDROID_APP_VERSION = '1.4.0';
-export const LATEST_ANDROID_VERSION_CODE = 5;
-export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.4.0';
-export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 5;
+export const LATEST_ANDROID_APP_VERSION = '1.4.2';
+export const LATEST_ANDROID_VERSION_CODE = 6;
+export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.4.2';
+export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 6;
 
 export const THIRD_PARTY_ANDROID_BROWSER_RE =
   /EdgA|SamsungBrowser|OPR|Firefox|DuckDuckGo|Brave|UCBrowser|YaBrowser|Vivaldi|MiuiBrowser|Kiwi|XiaoMi|Puffin|Whale|Focus/i;
@@ -185,6 +185,8 @@ export function buildLegacyAppBlockedApiResponse({ appStatus = {}, corsHeaders =
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store, no-cache, must-revalidate, private',
     Pragma: 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
     'X-Cinova-Update-Required': '1',
     'X-Cinova-Min-Version': appStatus.minVersion || MIN_SUPPORTED_ANDROID_APP_VERSION,
   });
@@ -203,7 +205,8 @@ function escapeHtmlText(str = '') {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function buildLegacyAppBlockedHtmlResponse({ appStatus = {} } = {}) {
@@ -338,6 +341,9 @@ export function buildLegacyAppBlockedHtmlResponse({ appStatus = {} } = {}) {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate, private',
       Pragma: 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': "frame-ancestors 'none'",
       'Accept-CH': 'Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform',
       'Critical-CH': 'Sec-CH-UA',
       'X-Cinova-Update-Required': '1',

@@ -158,7 +158,7 @@ export function generateMovieBoxClientToken(nowMs) {
 export function generateMovieBoxSignature(method, requestUrl, bodyStr = '', timestamp = 0) {
   const parsed = new URL(requestUrl);
   const sortedParams = Array.from(parsed.searchParams.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .map(([k, v]) => `${k}=${v}`)
     .join('&');
   const resource = sortedParams ? `${parsed.pathname}?${sortedParams}` : parsed.pathname;

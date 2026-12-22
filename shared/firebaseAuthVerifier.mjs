@@ -104,8 +104,14 @@ export async function verifyFirebaseIdToken(
   let keys = await loadFirebaseJwks({ fetchImpl, jwksUrl, forceRefresh: false });
   let jwk = keys.find((k) => k.kid === header.kid);
   if (!jwk) {
-    keys = await loadFirebaseJwks({ fetchImpl, jwksUrl, forceRefresh: true });
-    jwk = keys.find((k) => k.kid === header.kid);
+    const cache = jwksCache.get(jwksUrl);
+    const canForceRefresh = !cache || Date.now() - (cache.lastForceRefreshAt || 0) >= 60_000;
+    if (canForceRefresh) {
+      keys = await loadFirebaseJwks({ fetchImpl, jwksUrl, forceRefresh: true });
+      const updated = jwksCache.get(jwksUrl);
+      if (updated) updated.lastForceRefreshAt = Date.now();
+      jwk = keys.find((k) => k.kid === header.kid);
+    }
   }
   if (!jwk) {
     throw new Error('Unknown Firebase signing key.');

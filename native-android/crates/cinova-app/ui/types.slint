@@ -1,0 +1,163 @@
+export struct MediaCardItem {
+    tmdb-id: int,
+    media-type: string,
+    title: string,
+    year: string,
+    rating: string,
+    badge: string,
+    poster-img: image,
+    has-poster: bool,
+    overview: string,
+    in-list: bool,
+}
+
+export struct TopTenItem {
+    rank: int,
+    tmdb-id: int,
+    media-type: string,
+    title: string,
+    year: string,
+    rating: string,
+    badge: string,
+    poster-img: image,
+    has-poster: bool,
+}
+
+export struct ContinueWatchingCard {
+    key: string,
+    tmdb-id: int,
+    media-type: string,
+    title: string,
+    subtitle: string,
+    time-label: string,
+    progress-pct: float,
+    season: int,
+    episode: int,
+    art-img: image,
+    has-art: bool,
+}
+
+export struct HistoryCard {
+    key: string,
+    tmdb-id: int,
+    media-type: string,
+    title: string,
+    subtitle: string,
+    when-label: string,
+    season: int,
+    episode: int,
+    art-img: image,
+    has-art: bool,
+}
+
+export struct HeroSlideItem {
+    id: string,
+    tmdb-id: int,
+    media-type: string,
+    eyebrow: string,
+    title: string,
+    tagline: string,
+    badge: string,
+    rating: string,
+    year: string,
+    is-sponsored: bool,
+    cta-label: string,
+    cta-url: string,
+    in-list: bool,
+    backdrop-img: image,
+    has-backdrop: bool,
+}
+
+export struct PersonCard {
+    person-id: int,
+    name: string,
+    department: string,
+    profile-img: image,
+    has-profile: bool,
+}
+
+export struct CastCard {
+    person-id: int,
+    name: string,
+    character: string,
+    profile-img: image,
+    has-profile: bool,
+}
+
+export struct SeasonTab {
+    season-number: int,
+    name: string,
+}
+
+export struct EpisodeCard {
+    season: int,
+    episode: int,
+    name: string,
+    overview: string,
+    air-date: string,
+    runtime-label: string,
+    progress-pct: float,
+    watched: bool,
+    still-img: image,
+    has-still: bool,
+}
+
+export struct WatchProviderBadge {
+    name: string,
+    kind: string,
+    logo-img: image,
+    has-logo: bool,
+}
+
+export struct StreamDubBadge {
+    subject-id: string,
+    detail-path: string,
+    label: string,
+    selected: bool,
+}
+
+export struct GenreTag {
+    id: int,
+    name: string,
+}
+
+export struct NotificationEntry {
+    id: string,
+    title: string,
+    subtitle: string,
+    tmdb-id: int,
+    media-type: string,
+    is-unread: bool,
+    poster-img: image,
+    has-poster: bool,
+}
+
+export struct DownloadItem {
+    download-key: string,
+    tmdb-id: int,
+    media-type: string,
+    title: string,
+    subtitle: string,
+    meta-line: string,
+    size-label: string,
+    progress-pct: float,
+    status: string, // "downloading" | "completed" | "failed"
+    error-message: string,
+    watched: bool,
+    season: int,
+    episode: int,
+    poster-img: image,
+    has-poster: bool,
+}
+
+export struct DownloadQualityOption {
+    index: int,
+    label: string,
+    selected: bool,
+}
+
+export struct DownloadSubtitleOption {
+    index: int, // -1 = None
+    label: string,
+    selected: bool,
+}

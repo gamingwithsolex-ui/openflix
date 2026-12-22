@@ -15,12 +15,16 @@ dist-ssr/
 
 # Environment & credentials (NEVER commit secrets)
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
 *.pem
 *.key
+*.jks
+*.keystore
+*.p12
+service-account*.json
 
 # Editor & OS files
 .vscode/*

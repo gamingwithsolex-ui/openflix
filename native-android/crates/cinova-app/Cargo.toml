@@ -1,0 +1,35 @@
+[package]
+name = "cinova-app"
+version.workspace = true
+edition.workspace = true
+description = "Slint native UI, Tokio runtime actor, and Android JNI host integration for CINOVA"
+
+[lib]
+name = "cinova_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cinova-core = { path = "../cinova-core" }
+cinova-storage = { path = "../cinova-storage" }
+cinova-api = { path = "../cinova-api" }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+image.workspace = true
+lru.workspace = true
+chrono.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-android-activity-06", "renderer-femtovg", "compat-1-18", "accessibility"] }
+jni = "0.21"
+android_logger = "0.14"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "compat-1-18", "accessibility"] }
+
+[build-dependencies]
+slint-build.workspace = true
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

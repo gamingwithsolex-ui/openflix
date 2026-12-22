@@ -38,10 +38,10 @@ export function MobileCategoryRail({ activeTab, onNavigate }) {
             type="button"
             aria-current={isActive ? 'page' : undefined}
             onClick={() => onNavigate(chip.id)}
-            className={`shrink-0 px-4 py-2 rounded-full text-xs sm:text-[13px] transition cursor-pointer ${
+            className={`shrink-0 h-9 px-4 rounded-full text-sm font-semibold border transition cursor-pointer ${
               isActive
-                ? 'bg-[#F4F4F5] text-[#0B0B0D] font-semibold'
-                : 'border border-white/15 text-[#E4E4E7] hover:bg-white/10 font-medium'
+                ? 'bg-white text-black border-white'
+                : 'bg-white/[0.12] border-white/[0.14] text-white hover:bg-white/[0.18]'
             }`}
           >
             {chip.label}
@@ -60,7 +60,7 @@ export function SegmentedTabToggle({ value, onChange, ariaLabel = 'Switch media 
     <div
       role="group"
       aria-label={ariaLabel}
-      className="inline-flex items-center gap-1 p-1 rounded-full bg-[#17171B] border border-white/[0.06]"
+      className="inline-flex items-center p-[3px] rounded-full bg-white/[0.10] border border-white/[0.12]"
     >
       {[
         { id: 'movies', label: 'Movies' },
@@ -73,10 +73,10 @@ export function SegmentedTabToggle({ value, onChange, ariaLabel = 'Switch media 
             type="button"
             aria-pressed={active}
             onClick={() => onChange(option.id)}
-            className={`h-8 sm:h-9 px-3.5 sm:px-4 rounded-full text-xs font-semibold transition cursor-pointer ${
+            className={`h-7 sm:h-8 px-3.5 sm:px-4 rounded-full text-xs font-semibold transition cursor-pointer ${
               active
-                ? 'bg-[#F4F4F5] text-[#0B0B0D]'
-                : 'text-[#D4D4D8] hover:text-white'
+                ? 'bg-white text-black'
+                : 'text-[rgba(235,235,245,0.72)] hover:text-white'
             }`}
           >
             {option.label}
@@ -175,7 +175,7 @@ export function TopRatedRankedSection({
                 type="button"
                 onClick={() => onOpenDetails(item)}
                 aria-label={`${rank}. ${item.title}${item.voteAverage > 0 ? `, rated ${item.voteAverage.toFixed(1)}` : ''}`}
-                className="w-full text-left flex items-center gap-3.5 p-2.5 pr-4 rounded-[18px] bg-[#141418] hover:bg-[#1A1A20] ring-1 ring-white/[0.07] hover:ring-white/25 transition cursor-pointer"
+                className="w-full text-left flex items-center gap-3.5 p-2.5 pr-4 rounded-[18px] bg-[#1C1C1E] hover:bg-[#242426] border border-white/[0.10] hover:border-white/25 transition cursor-pointer"
               >
                 <RankedPosterThumb item={item} />
 
@@ -197,7 +197,7 @@ export function TopRatedRankedSection({
                 {item.voteAverage > 0 && (
                   <div
                     style={{ fontFamily: 'var(--font-display)' }}
-                    className="inline-flex items-center gap-1.5 text-lg sm:text-xl font-bold text-[#FBBF24] shrink-0"
+                    className="inline-flex items-center gap-1.5 text-lg sm:text-xl font-bold text-[#FFD60A] shrink-0"
                   >
                     <Star className="w-4 h-4 fill-current" />
                     <span>{item.voteAverage.toFixed(1)}</span>
@@ -244,10 +244,10 @@ export function GenreChipExplorer({
               type="button"
               aria-pressed={active}
               onClick={() => onSelectKey(opt.key)}
-              className={`shrink-0 h-10 px-4 rounded-full text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+              className={`shrink-0 h-9 px-4 rounded-full text-xs sm:text-sm font-semibold border transition cursor-pointer ${
                 active
-                  ? 'bg-[#F4F4F5] text-[#0B0B0D] border-transparent'
-                  : 'border-white/15 text-[#E4E4E7] hover:bg-white/10'
+                  ? 'bg-white text-black border-white'
+                  : 'bg-white/[0.12] border-white/[0.14] text-white hover:bg-white/[0.18]'
               }`}
             >
               {opt.label}

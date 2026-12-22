@@ -78,7 +78,7 @@ export default function MovieRow({
             type="button"
             onClick={() => scrollByAmount('left')}
             aria-label={`Scroll ${title} left`}
-            className="hidden md:flex absolute left-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/row:opacity-100 transition shadow-2xl cursor-pointer"
+            className="hidden md:flex absolute left-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#1C1C1E]/90 hover:bg-[#2C2C2E] backdrop-blur-xl border border-white/[0.14] text-white items-center justify-center opacity-0 group-hover/row:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -113,7 +113,7 @@ export default function MovieRow({
             type="button"
             onClick={() => scrollByAmount('right')}
             aria-label={`Scroll ${title} right`}
-            className="hidden md:flex absolute right-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/row:opacity-100 transition shadow-2xl cursor-pointer"
+            className="hidden md:flex absolute right-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#1C1C1E]/90 hover:bg-[#2C2C2E] backdrop-blur-xl border border-white/[0.14] text-white items-center justify-center opacity-0 group-hover/row:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>

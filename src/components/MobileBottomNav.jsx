@@ -10,12 +10,12 @@ const BOTTOM_NAV_ITEMS = [
 ];
 
 function NavTabIcon({ id, active }) {
-  const stroke = active ? '#E50914' : '#B8B8C2';
+  const stroke = active ? '#FF453A' : 'rgba(235, 235, 245, 0.72)';
 
   switch (id) {
     case 'home':
       return active ? (
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="#E50914" aria-hidden="true">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="#FF453A" aria-hidden="true">
           <path d="M12.71 2.29a1 1 0 0 0-1.42 0l-9 9A1 1 0 0 0 3 13h1v7a2 2 0 0 0 2 2h3.5a1 1 0 0 0 1-1v-4.5a1.5 1.5 0 0 1 3 0V21a1 1 0 0 0 1 1H18a2 2 0 0 0 2-2v-7h1a1 1 0 0 0 .71-1.71l-9-9Z" />
         </svg>
       ) : (
@@ -91,7 +91,7 @@ function NavTabIcon({ id, active }) {
           width="19"
           height="19"
           viewBox="0 0 24 24"
-          fill={active ? '#E50914' : 'none'}
+          fill={active ? '#FF453A' : 'none'}
           stroke={stroke}
           strokeWidth="1.9"
           strokeLinecap="round"
@@ -159,7 +159,7 @@ export default function MobileBottomNav({
     >
       <nav
         aria-label="Mobile bottom navigation"
-        className="pointer-events-auto relative w-full max-w-[388px] grid grid-cols-5 items-center rounded-full px-1.5 py-1 bg-[#18181D]/40 backdrop-blur-2xl border border-white/[0.16] shadow-[0_12px_32px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.14)] overflow-hidden"
+        className="pointer-events-auto relative w-full max-w-[388px] h-16 grid grid-cols-5 items-center rounded-[32px] p-1.5 bg-[#1C1C1E]/92 backdrop-blur-2xl border border-white/[0.12] shadow-[0_8px_32px_rgba(0,0,0,0.7)] overflow-hidden"
       >
         {BOTTOM_NAV_ITEMS.map((item) => {
           const active = activeTab === item.id;
@@ -169,23 +169,14 @@ export default function MobileBottomNav({
               type="button"
               onClick={() => onNavigate?.(item.id)}
               aria-current={active ? 'page' : undefined}
-              className="relative flex flex-col items-center justify-center min-h-[44px] py-1 rounded-full transition-transform active:scale-95 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              className={`relative flex flex-col items-center justify-center h-full rounded-[26px] transition-all active:scale-95 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+                active ? 'bg-white/[0.16]' : 'bg-transparent'
+              }`}
             >
-              {active && (
-                <span
-                  aria-hidden="true"
-                  style={{
-                    background:
-                      'radial-gradient(circle at 50% 42%, rgba(229, 9, 20, 0.34) 0%, rgba(229, 9, 20, 0.12) 48%, transparent 74%)',
-                  }}
-                  className="pointer-events-none absolute -inset-y-1 inset-x-0"
-                />
-              )}
-
               <span className="relative z-10 inline-flex items-center justify-center">
                 <NavTabIcon id={item.id} active={active} />
                 {item.id === 'mylist' && myListCount > 0 && (
-                  <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-[#E50914] text-[8px] font-bold leading-[14px] text-white text-center shadow">
+                  <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-[#FF453A] text-[8px] font-bold leading-[14px] text-white text-center shadow">
                     {myListCount > 99 ? '99+' : myListCount}
                   </span>
                 )}
@@ -193,20 +184,11 @@ export default function MobileBottomNav({
 
               <span
                 className={`relative z-10 mt-0.5 text-[10px] leading-none tracking-tight ${
-                  active ? 'font-semibold text-[#FF4D57]' : 'font-medium text-[#B8B8C2]'
+                  active ? 'font-semibold text-[#FF453A]' : 'font-semibold text-[rgba(235,235,245,0.72)]'
                 }`}
               >
                 {item.label}
               </span>
-
-              <span
-                aria-hidden="true"
-                className={`relative z-10 mt-0.5 h-[2.5px] rounded-full transition-all duration-200 ${
-                  active
-                    ? 'w-3.5 bg-[#E50914] shadow-[0_0_8px_rgba(229,9,20,0.9)] opacity-100'
-                    : 'w-0 bg-transparent opacity-0'
-                }`}
-              />
             </button>
           );
         })}

@@ -1,4 +1,9 @@
-import { createApiHandler, unwrapTmdbKvEntry, wrapTmdbKvEntry } from '../shared/apiHandlers.mjs';
+import {
+  createApiHandler,
+  getCacheTtlSeconds,
+  unwrapTmdbKvEntry,
+  wrapTmdbKvEntry,
+} from '../shared/apiHandlers.mjs';
 import {
   buildLegacyAppBlockedHtmlResponse,
   inspectCinovaAppRequest,
@@ -19,6 +24,9 @@ const SECURITY_HEADERS = {
   'Accept-CH': 'Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform',
   'Critical-CH': 'Sec-CH-UA',
   'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "frame-ancestors 'self'",
   'Permissions-Policy':
     'accelerometer=(), bluetooth=(), browsing-topics=(), camera=(), clipboard-write=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), interest-cohort=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=()',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -180,7 +188,9 @@ export default {
       });
       const outHeaders = new Headers(upstream.headers);
       outHeaders.delete('x-frame-options');
+      outHeaders.set('Content-Security-Policy', "frame-ancestors 'self'");
       outHeaders.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+      outHeaders.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
       return new Response(request.method === 'HEAD' ? null : upstream.body, {
         status: upstream.status,
         statusText: upstream.statusText,
@@ -339,26 +349,26 @@ export default {
   async scheduled(_controller, env, ctx) {
     const tasks = [];
 
+    const pingWithTimeout = (pingUrl) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      return fetch(pingUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      })
+        .catch(() => {})
+        .finally(() => clearTimeout(timer));
+    };
+
     const relayUrl = env?.MOVIEBOX_API_URL?.trim();
     if (relayUrl) {
-      const pingTarget = `${relayUrl.replace(/\/+$/, '')}/health`;
-      tasks.push(
-        fetch(pingTarget, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-        }).catch(() => {})
-      );
+      tasks.push(pingWithTimeout(`${relayUrl.replace(/\/+$/, '')}/health`));
     }
 
     const netmirrorUrl = env?.NETMIRROR_PROXY_URL?.trim();
     if (netmirrorUrl) {
-      const nmPingTarget = `${netmirrorUrl.replace(/\/+$/, '')}/health`;
-      tasks.push(
-        fetch(nmPingTarget, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-        }).catch(() => {})
-      );
+      tasks.push(pingWithTimeout(`${netmirrorUrl.replace(/\/+$/, '')}/health`));
     }
 
     // Keep core homepage TMDB feeds warm in KV + Edge Cache using exact canonical keys matching tmdbService.js
@@ -416,19 +426,21 @@ export default {
             const parsed = JSON.parse(jsonText);
             await env.TMDB_CACHE.put(kvKey, wrapTmdbKvEntry(parsed), { expirationTtl: 86400 });
             if (edgeCache) {
+              const ttlSec = getCacheTtlSeconds(tmdbPath.split('?')[0]);
               await edgeCache.put(
                 new Request(cacheKey, { method: 'GET' }),
                 new Response(JSON.stringify(parsed), {
                   status: 200,
                   headers: {
                     'Content-Type': 'application/json; charset=utf-8',
-                    'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600, stale-if-error=3600',
+                    'Cache-Control': `public, max-age=${ttlSec}, stale-while-revalidate=3600, stale-if-error=3600`,
+                    'X-Content-Type-Options': 'nosniff',
                   },
                 })
               );
             }
           } catch (err) {
-            console.error(`TMDB warmup error for ${tmdbPath}:`, err?.message || err);
+            console.error(`TMDB warmup error for ${tmdbPath.split('?')[0]}:`, err?.name || 'Error');
           }
         })
       );

@@ -1,0 +1,481 @@
+import { CinovaTheme } from "theme.slint";
+import { DownloadItem, HistoryCard, MediaCardItem } from "types.slint";
+import {
+    CinovaGlassButton,
+    CinovaIconClose,
+    CinovaIconDownload,
+    CinovaIconTrash,
+    CinovaPrimaryButton,
+    PosterTile,
+} from "components.slint";
+
+export component DownloadsView inherits Flickable {
+    in property <[DownloadItem]> items;
+    in property <string> total-storage-label: "0 MB";
+    in property <int> watched-count: 0;
+    callback play-download(string);
+    callback delete-download(string);
+    callback delete-watched();
+    callback open-details(int, string);
+    callback browse-home();
+
+    interactive: true;
+    content-width: self.width;
+
+    VerticalLayout {
+        alignment: start;
+        padding: 16px;
+        padding-bottom: 108px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: space-between;
+            spacing: 10px;
+            VerticalLayout {
+                vertical-stretch: 0;
+                alignment: start;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: "Downloads";
+                    color: CinovaTheme.text-primary;
+                    font-family: "Space Grotesk";
+                    font-size: 22px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: root.items.length + " offline item(s) - " + root.total-storage-label + " used";
+                    color: CinovaTheme.text-secondary;
+                    font-size: 12px;
+                }
+            }
+
+            if root.watched-count > 0: Rectangle {
+                height: 36px;
+                width: 126px;
+                border-radius: 18px;
+                background: #E5091426;
+                border-width: 1px;
+                border-color: #E5091466;
+                TouchArea { clicked => { root.delete-watched(); } }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 5px;
+                    VerticalLayout {
+                        alignment: center;
+                        CinovaIconTrash { width: 13px; height: 13px; icon-color: #FF6B73; }
+                    }
+                    Text {
+                        text: "Delete Watched";
+                        color: #FF6B73;
+                        font-size: 11px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if root.items.length == 0: Rectangle {
+            height: 220px;
+            border-radius: 16px;
+            background: CinovaTheme.surface;
+            border-width: 1px;
+            border-color: CinovaTheme.border-subtle;
+            VerticalLayout {
+                padding: 24px;
+                alignment: center;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    CinovaIconDownload { width: 28px; height: 28px; icon-color: CinovaTheme.text-muted; }
+                }
+                Text {
+                    text: "No downloads yet";
+                    color: CinovaTheme.text-primary;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Open any movie or episode and tap Download to pick quality, audio language, and optional subtitles for offline viewing.";
+                    color: CinovaTheme.text-secondary;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                CinovaPrimaryButton {
+                    label: "Explore Titles";
+                    clicked => { root.browse-home(); }
+                }
+            }
+        }
+
+        for dl in root.items: Rectangle {
+            height: 126px;
+            border-radius: 14px;
+            background: CinovaTheme.surface;
+            border-width: 1px;
+            border-color: dl.watched ? #46D36944 : CinovaTheme.border-subtle;
+
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 12px;
+
+                Rectangle {
+                    width: 68px;
+                    height: 106px;
+                    border-radius: 10px;
+                    clip: true;
+                    background: CinovaTheme.surface-alt;
+                    TouchArea { clicked => { root.open-details(dl.tmdb-id, dl.media-type); } }
+                    if dl.has-poster: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: dl.poster-img;
+                        image-fit: cover;
+                    }
+                    if dl.watched: Rectangle {
+                        x: 4px;
+                        y: 4px;
+                        width: self.preferred-width;
+                        height: 18px;
+                        border-radius: 5px;
+                        background: #46D369E6;
+                        HorizontalLayout {
+                            padding-left: 5px;
+                            padding-right: 5px;
+                            Text {
+                                text: "Watched";
+                                color: #051A0C;
+                                font-size: 8.5px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: space-between;
+                    spacing: 4px;
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: dl.title;
+                            color: CinovaTheme.text-primary;
+                            font-size: 14px;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        if dl.subtitle != "": Text {
+                            text: dl.subtitle;
+                            color: CinovaTheme.text-secondary;
+                            font-size: 11px;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: dl.meta-line;
+                            color: CinovaTheme.text-muted;
+                            font-size: 10.5px;
+                            overflow: elide;
+                        }
+                        if dl.status == "downloading": VerticalLayout {
+                            spacing: 3px;
+                            padding-top: 2px;
+                            Rectangle {
+                                height: 4px;
+                                border-radius: 2px;
+                                background: #FFFFFF22;
+                                Rectangle {
+                                    x: 0; y: 0; height: 4px; border-radius: 2px;
+                                    width: parent.width * dl.progress-pct;
+                                    background: CinovaTheme.accent;
+                                }
+                            }
+                            Text {
+                                text: "Downloading - " + dl.size-label;
+                                color: CinovaTheme.amber;
+                                font-size: 10px;
+                                font-weight: 600;
+                            }
+                        }
+                        if dl.status == "failed": Text {
+                            text: dl.error-message != "" ? dl.error-message : "Download failed";
+                            color: #FF6B73;
+                            font-size: 10px;
+                            overflow: elide;
+                        }
+                        if dl.status == "completed": Text {
+                            text: "Ready offline - " + dl.size-label;
+                            color: CinovaTheme.green;
+                            font-size: 10.5px;
+                            font-weight: 600;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if dl.status == "completed": CinovaPrimaryButton {
+                            horizontal-stretch: 1;
+                            btn-height: 32px;
+                            show-play-icon: true;
+                            label: "Play Offline";
+                            clicked => { root.play-download(dl.download-key); }
+                        }
+                        CinovaGlassButton {
+                            width: dl.status == "completed" ? 72px : 104px;
+                            btn-height: 32px;
+                            label: dl.status == "downloading" ? "Cancel" : "Delete";
+                            clicked => { root.delete-download(dl.download-key); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component MyListView inherits Flickable {
+    in property <[MediaCardItem]> items;
+    in property <string> sync-status: "Synced";
+    callback open-details(int, string);
+    callback remove-item(int, string);
+    callback browse-home();
+
+    interactive: true;
+    content-width: self.width;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 16px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            VerticalLayout {
+                Text {
+                    text: "My List";
+                    color: CinovaTheme.text-primary;
+                    font-family: "Space Grotesk";
+                    font-size: 22px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: root.items.length + " saved titles · " + root.sync-status;
+                    color: CinovaTheme.text-secondary;
+                    font-size: 12px;
+                }
+            }
+        }
+
+        if root.items.length == 0: Rectangle {
+            height: 210px;
+            border-radius: 16px;
+            background: CinovaTheme.surface;
+            border-width: 1px;
+            border-color: CinovaTheme.border-subtle;
+            VerticalLayout {
+                padding: 24px;
+                alignment: center;
+                spacing: 12px;
+                Text {
+                    text: "Your watchlist is empty";
+                    color: CinovaTheme.text-primary;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Save movies and series to sync them cleanly across Android and web.";
+                    color: CinovaTheme.text-secondary;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                CinovaPrimaryButton {
+                    label: "Explore Titles";
+                    clicked => { root.browse-home(); }
+                }
+            }
+        }
+
+        for item in root.items: Rectangle {
+            height: 112px;
+            border-radius: 14px;
+            background: CinovaTheme.surface;
+            border-width: 1px;
+            border-color: CinovaTheme.border-subtle;
+
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 12px;
+
+                Rectangle {
+                    width: 64px;
+                    height: 92px;
+                    border-radius: 10px;
+                    clip: true;
+                    background: CinovaTheme.surface-alt;
+                    TouchArea { clicked => { root.open-details(item.tmdb-id, item.media-type); } }
+                    if item.has-poster: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: item.poster-img;
+                        image-fit: cover;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    alignment: center;
+                    TouchArea {
+                        clicked => { root.open-details(item.tmdb-id, item.media-type); }
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: item.title; color: CinovaTheme.text-primary; font-size: 14px; font-weight: 700; overflow: elide; }
+                            Text {
+                                text: (item.media-type == "tv" ? "Series" : "Movie") + (item.year != "" ? " - " + item.year : "") + (item.rating != "" ? " - " + item.rating + "/10" : "");
+                                color: CinovaTheme.text-secondary;
+                                font-size: 11px;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        CinovaPrimaryButton {
+                            horizontal-stretch: 1;
+                            btn-height: 32px;
+                            label: "Open";
+                            clicked => { root.open-details(item.tmdb-id, item.media-type); }
+                        }
+                        CinovaGlassButton {
+                            width: 78px;
+                            btn-height: 32px;
+                            label: "Remove";
+                            clicked => { root.remove-item(item.tmdb-id, item.media-type); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component HistoryView inherits Flickable {
+    in property <[HistoryCard]> items;
+    callback play-history(HistoryCard);
+    callback remove-history(string);
+    callback clear-all();
+    callback browse-home();
+
+    interactive: true;
+    content-width: self.width;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            VerticalLayout {
+                Text {
+                    text: "Watch History";
+                    color: CinovaTheme.text-primary;
+                    font-family: "Space Grotesk";
+                    font-size: 22px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: root.items.length + " titles watched";
+                    color: CinovaTheme.text-secondary;
+                    font-size: 12px;
+                }
+            }
+            if root.items.length > 0: CinovaGlassButton {
+                width: 100px;
+                btn-height: 36px;
+                label: "Clear All";
+                clicked => { root.clear-all(); }
+            }
+        }
+
+        if root.items.length == 0: Rectangle {
+            height: 190px;
+            border-radius: 16px;
+            background: CinovaTheme.surface;
+            border-width: 1px;
+            border-color: CinovaTheme.border-subtle;
+            VerticalLayout {
+                padding: 24px;
+                alignment: center;
+                spacing: 10px;
+                Text {
+                    text: "No watch history yet";
+                    color: CinovaTheme.text-primary;
+                    font-size: 16px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                CinovaPrimaryButton {
+                    label: "Discover Now";
+                    clicked => { root.browse-home(); }
+                }
+            }
+        }
+
+        for h in root.items: Rectangle {
+            height: 98px;
+            border-radius: 14px;
+            background: CinovaTheme.surface;
+            border-width: 1px;
+            border-color: CinovaTheme.border-subtle;
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 12px;
+                Rectangle {
+                    width: 112px;
+                    height: 76px;
+                    border-radius: 10px;
+                    clip: true;
+                    background: CinovaTheme.surface-alt;
+                    TouchArea { clicked => { root.play-history(h); } }
+                    if h.has-art: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: h.art-img;
+                        image-fit: cover;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 3px;
+                    TouchArea {
+                        clicked => { root.play-history(h); }
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text { text: h.title; color: CinovaTheme.text-primary; font-size: 13px; font-weight: 700; overflow: elide; }
+                            Text { text: h.subtitle; color: CinovaTheme.text-secondary; font-size: 11px; overflow: elide; }
+                            Text { text: h.when-label; color: CinovaTheme.text-muted; font-size: 10px; }
+                        }
+                    }
+                }
+                TouchArea {
+                    width: 34px;
+                    clicked => { root.remove-history(h.key); }
+                    CinovaIconClose {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 13px;
+                        height: 13px;
+                        icon-color: CinovaTheme.text-muted;
+                    }
+                }
+            }
+        }
+    }
+}
