@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Loader2 } from 'lucide-react';
 import Navbar from './components/Navbar';
 import MobileBottomNav from './components/MobileBottomNav';
@@ -16,6 +17,7 @@ import ContinueWatchingRow from './components/ContinueWatchingRow';
 import RecentlyWatchedRow from './components/RecentlyWatchedRow';
 import Footer from './components/Footer';
 import ErrorState from './components/ErrorState';
+import ToastHost from './components/ToastHost';
 import {
   GenreChipExplorer,
   MobileCategoryRail,
@@ -24,6 +26,7 @@ import {
 } from './components/HomeRedesignSections';
 import { GridSkeleton } from './components/LoadingSkeleton';
 import { useUserLibrary } from './hooks/useUserLibrary';
+import { prefersReducedMotion, useOverlayLifecycle, useOverlayPresence } from './hooks/useOverlayLifecycle';
 
 const MovieDetailsModal = lazy(() => import('./components/MovieDetailsModal'));
 const PersonDetailsModal = lazy(() => import('./components/PersonDetailsModal'));
@@ -125,6 +128,8 @@ export default function App() {
   const [forcedUpdatePayload, setForcedUpdatePayload] = useState(null);
   const [manualBrowserCopied, setManualBrowserCopied] = useState(false);
   const requestedExtraKeysRef = useRef(new Set());
+  const scrollPositionsRef = useRef(new Map());
+  const routeAnimateRef = useRef(false);
 
   const isLegacyUpdateBlocked =
     Boolean(forcedUpdatePayload) || appUpdateState.isLegacy || detectLegacyCinovaAndroidApp();
@@ -195,7 +200,20 @@ export default function App() {
     dismissContinue,
     recordWatchStart,
     removeHistoryItem,
+    toast,
+    dismissToast,
   } = useUserLibrary();
+
+  const detailsPresence = useOverlayPresence(!isLegacyUpdateBlocked ? detailsTarget : null);
+  const personPresence = useOverlayPresence(!isLegacyUpdateBlocked ? personTarget : null);
+  const trailerPresence = useOverlayPresence(!isLegacyUpdateBlocked ? trailerTarget : null);
+  const authPresence = useOverlayPresence(
+    !isLegacyUpdateBlocked && (authOpen || pendingAppRecoveryCodes.length > 0)
+  );
+  const accountSecurityPresence = useOverlayPresence(
+    !isLegacyUpdateBlocked && accountSecurityOpen && user ? user : null
+  );
+  const appHandoffPresence = useOverlayPresence(appHandoffState);
 
   const loadSection = useCallback((key, fetcher, signal) => {
     setCatalog((prev) => ({
@@ -381,6 +399,9 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const next = parseInitialLocation();
+      const targetKey = `${window.location.pathname}${window.location.search}`;
+      // Back/forward never waits for animation; restore saved scroll position if recorded
+      routeAnimateRef.current = false;
       setActiveTab(next.tab);
       setSearchQuery(next.query);
       setTrailerTarget(null);
@@ -388,6 +409,12 @@ export default function App() {
       setDetailsTarget(
         next.titleRoute ? { mediaType: next.titleRoute.mediaType, id: next.titleRoute.id } : null
       );
+      const savedScroll = scrollPositionsRef.current.get(targetKey);
+      if (typeof savedScroll === 'number') {
+        requestAnimationFrame(() => {
+          window.scrollTo({ top: savedScroll, behavior: 'auto' });
+        });
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -404,6 +431,8 @@ export default function App() {
   );
 
   const openTitleDetails = useCallback((item) => {
+    const currentKey = `${window.location.pathname}${window.location.search}`;
+    scrollPositionsRef.current.set(currentKey, window.scrollY || 0);
     setDetailsTarget(item);
     if (item?.id) {
       const nextPath = getPathForTitle(item.mediaType, item.id);
@@ -428,22 +457,45 @@ export default function App() {
 
   const handleNavigate = useCallback(
     (tab) => {
-      setDetailsTarget(null);
-      setPersonTarget(null);
-      setTrailerTarget(null);
-      setAuthOpen(false);
-      setAccountSecurityOpen(false);
-      if (tab !== 'search') {
-        setPreviousTab(tab);
+      const currentKey = `${window.location.pathname}${window.location.search}`;
+      scrollPositionsRef.current.set(currentKey, window.scrollY || 0);
+
+      const applyRoute = () => {
+        setDetailsTarget(null);
+        setPersonTarget(null);
+        setTrailerTarget(null);
+        setAuthOpen(false);
+        setAccountSecurityOpen(false);
+        if (tab !== 'search') {
+          setPreviousTab(tab);
+        }
+        setActiveTab(tab);
+        const nextPath = getPathForTab(tab, tab === 'search' ? searchQuery : '');
+        if (`${window.location.pathname}${window.location.search}` !== nextPath) {
+          window.history.pushState(null, '', nextPath);
+        }
+        window.scrollTo({ top: 0, behavior: tab === 'download' ? 'auto' : 'smooth' });
+      };
+
+      const canViewTransition =
+        typeof document !== 'undefined' &&
+        typeof document.startViewTransition === 'function' &&
+        !prefersReducedMotion();
+
+      if (canViewTransition && tab !== activeTab) {
+        routeAnimateRef.current = false;
+        try {
+          document.startViewTransition(applyRoute);
+          return;
+        } catch {
+          // Instant fallback: route state always wins
+        }
       }
-      setActiveTab(tab);
-      const nextPath = getPathForTab(tab, tab === 'search' ? searchQuery : '');
-      if (`${window.location.pathname}${window.location.search}` !== nextPath) {
-        window.history.pushState(null, '', nextPath);
-      }
-      window.scrollTo({ top: 0, behavior: tab === 'download' ? 'auto' : 'smooth' });
+
+      routeAnimateRef.current = tab !== activeTab && !prefersReducedMotion();
+      applyRoute();
     },
-    [searchQuery]
+    [activeTab, searchQuery]
   );
 
   const handleSearchChange = useCallback(
@@ -770,7 +822,11 @@ export default function App() {
           <DownloadAppPage onNavigate={handleNavigate} />
         </Suspense>
       ) : (
-        <main className="flex-1 pt-[68px] md:pt-0">
+        <main
+          key={activeTab}
+          data-route-animate={routeAnimateRef.current ? 'true' : 'false'}
+          className="cinova-route-stage flex-1 pt-[68px] md:pt-0"
+        >
           <MobileCategoryRail activeTab={activeTab} onNavigate={handleNavigate} />
           {allMajorFailed ? (
             <div className="pt-10 md:pt-24">
@@ -1037,9 +1093,11 @@ export default function App() {
           ) : null
         }
       >
-        {!isLegacyUpdateBlocked && detailsTarget && (
+        {detailsPresence.mounted && detailsPresence.value && (
           <MovieDetailsModal
-            target={detailsTarget}
+            target={detailsPresence.value}
+            open={detailsPresence.open}
+            phase={detailsPresence.phase}
             region={preferences?.region || 'US'}
             isSaved={isSaved}
             isLiked={isLiked}
@@ -1060,9 +1118,11 @@ export default function App() {
           />
         )}
 
-        {!isLegacyUpdateBlocked && personTarget && (
+        {personPresence.mounted && personPresence.value && (
           <PersonDetailsModal
-            person={personTarget}
+            person={personPresence.value}
+            open={personPresence.open}
+            phase={personPresence.phase}
             onSelectTitle={(nextItem) => openTitleDetails(nextItem)}
             onClose={() => {
               setPersonTarget(null);
@@ -1071,9 +1131,11 @@ export default function App() {
           />
         )}
 
-        {!isLegacyUpdateBlocked && trailerTarget && (
+        {trailerPresence.mounted && trailerPresence.value && (
           <TrailerPlayer
-            target={trailerTarget}
+            target={trailerPresence.value}
+            open={trailerPresence.open}
+            phase={trailerPresence.phase}
             region={preferences?.region || 'US'}
             preferences={preferences}
             getEpisodeProgress={getEpisodeProgress}
@@ -1088,8 +1150,10 @@ export default function App() {
           />
         )}
 
-        {!isLegacyUpdateBlocked && (authOpen || pendingAppRecoveryCodes.length > 0) && (
+        {authPresence.mounted && (
           <AuthModal
+            open={authPresence.open}
+            phase={authPresence.phase}
             firebaseConfig={firebaseConfig}
             initialRecoveryCodes={pendingAppRecoveryCodes}
             initialIdentifier={user?.email || user?.identifier || ''}
@@ -1105,90 +1169,21 @@ export default function App() {
           />
         )}
 
-        {appHandoffState && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-label="CINOVA App Google Sign-In"
-          >
-            <div className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 shadow-2xl p-6 text-center space-y-4">
-              <img
-                src="/cinova-logo.png"
-                alt="CINOVA"
-                className="h-7 w-auto mx-auto object-contain"
-              />
-              <h2 className="text-lg font-bold text-white">
-                {appHandoffState.status === 'ready'
-                  ? 'Google Sign-In Complete'
-                  : 'Sign In to CINOVA App'}
-              </h2>
-              <p className="text-xs text-[#B3B3B3] leading-relaxed">
-                {appHandoffState.status === 'ready'
-                  ? `Signed in${appHandoffState.email ? ` as ${appHandoffState.email}` : ''}. Tap below if the CINOVA app does not open automatically.`
-                  : appHandoffState.status === 'choose'
-                  ? `Continue with your signed-in Google account (${appHandoffState.email || appHandoffState.displayName || 'Google'}) or switch accounts.`
-                  : appHandoffState.message || 'Connecting your Google account...'}
-              </p>
-
-              {appHandoffState.status === 'ready' && appHandoffState.intentUrl && (
-                <a
-                  href={appHandoffState.intentUrl}
-                  className="w-full inline-flex items-center justify-center py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition"
-                >
-                  Open CINOVA App
-                </a>
-              )}
-
-              {appHandoffState.status === 'choose' && (
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => continueChromeAppGoogleHandoff({ switchAccount: false })}
-                    className="w-full py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition cursor-pointer"
-                  >
-                    Continue as {appHandoffState.email || 'Google User'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => continueChromeAppGoogleHandoff({ switchAccount: true })}
-                    className="w-full py-2 px-4 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition cursor-pointer"
-                  >
-                    Use Another Google Account
-                  </button>
-                </div>
-              )}
-
-              {(appHandoffState.status === 'prompt' || appHandoffState.status === 'error') && (
-                <button
-                  type="button"
-                  onClick={() => continueChromeAppGoogleHandoff({ switchAccount: true })}
-                  className="w-full py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition cursor-pointer"
-                >
-                  Continue with Google
-                </button>
-              )}
-
-              {(appHandoffState.status === 'checking' || appHandoffState.status === 'redirecting') && (
-                <div className="flex justify-center py-2">
-                  <Loader2 className="w-6 h-6 text-[#E50914] animate-spin" />
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={dismissChromeAppHandoff}
-                className="text-xs text-[#808080] hover:text-white underline cursor-pointer"
-              >
-                Stay in Chrome Instead
-              </button>
-            </div>
-          </div>
+        {appHandoffPresence.mounted && appHandoffPresence.value && (
+          <AppHandoffDialog
+            handoffState={appHandoffPresence.value}
+            open={appHandoffPresence.open}
+            phase={appHandoffPresence.phase}
+            onContinue={continueChromeAppGoogleHandoff}
+            onDismiss={dismissChromeAppHandoff}
+          />
         )}
 
-        {!isLegacyUpdateBlocked && accountSecurityOpen && user && (
+        {accountSecurityPresence.mounted && accountSecurityPresence.value && (
           <AccountSecurityModal
-            user={user}
+            user={accountSecurityPresence.value}
+            open={accountSecurityPresence.open}
+            phase={accountSecurityPresence.phase}
             firebaseConfig={firebaseConfig}
             onResendVerification={resendVerificationEmail}
             onRefreshUser={refreshAccountUser}
@@ -1199,6 +1194,111 @@ export default function App() {
           />
         )}
       </Suspense>
+
+      <ToastHost toast={toast} onDismiss={dismissToast} />
     </div>
   );
+}
+
+function AppHandoffDialog({ handoffState, open, phase, onContinue, onDismiss }) {
+  const dialogRef = useRef(null);
+  const { dataPhase } = useOverlayLifecycle({
+    open,
+    phase,
+    onClose: onDismiss,
+    dialogRef,
+  });
+
+  const modalNode = (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 cinova-overlay-backdrop"
+      data-phase={dataPhase}
+      role="dialog"
+      aria-modal="true"
+      aria-hidden={dataPhase === 'exit' ? 'true' : undefined}
+      aria-label="CINOVA App Google Sign-In"
+      onClick={() => {
+        if (dataPhase !== 'exit') onDismiss();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        data-phase={dataPhase}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 shadow-2xl p-6 text-center space-y-4 cinova-overlay-panel"
+      >
+        <img
+          src="/cinova-logo.png"
+          alt="CINOVA"
+          className="h-7 w-auto mx-auto object-contain"
+        />
+        <h2 className="text-lg font-bold text-white">
+          {handoffState.status === 'ready'
+            ? 'Google Sign-In Complete'
+            : 'Sign In to CINOVA App'}
+        </h2>
+        <p className="text-xs text-[#B3B3B3] leading-relaxed">
+          {handoffState.status === 'ready'
+            ? `Signed in${handoffState.email ? ` as ${handoffState.email}` : ''}. Tap below if the CINOVA app does not open automatically.`
+            : handoffState.status === 'choose'
+            ? `Continue with your signed-in Google account (${handoffState.email || handoffState.displayName || 'Google'}) or switch accounts.`
+            : handoffState.message || 'Connecting your Google account...'}
+        </p>
+
+        {handoffState.status === 'ready' && handoffState.intentUrl && (
+          <a
+            href={handoffState.intentUrl}
+            className="w-full inline-flex items-center justify-center py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition"
+          >
+            Open CINOVA App
+          </a>
+        )}
+
+        {handoffState.status === 'choose' && (
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => onContinue({ switchAccount: false })}
+              className="w-full py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition cursor-pointer"
+            >
+              Continue as {handoffState.email || 'Google User'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onContinue({ switchAccount: true })}
+              className="w-full py-2 px-4 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition cursor-pointer"
+            >
+              Use Another Google Account
+            </button>
+          </div>
+        )}
+
+        {(handoffState.status === 'prompt' || handoffState.status === 'error') && (
+          <button
+            type="button"
+            onClick={() => onContinue({ switchAccount: true })}
+            className="w-full py-2.5 px-4 rounded-lg bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white transition cursor-pointer"
+          >
+            Continue with Google
+          </button>
+        )}
+
+        {(handoffState.status === 'checking' || handoffState.status === 'redirecting') && (
+          <div className="flex justify-center py-2">
+            <Loader2 className="w-6 h-6 text-[#E50914] animate-spin" />
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="text-xs text-[#808080] hover:text-white underline cursor-pointer"
+        >
+          Stay in Chrome Instead
+        </button>
+      </div>
+    </div>
+  );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

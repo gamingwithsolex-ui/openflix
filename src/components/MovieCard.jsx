@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, Check, Film, Play, Plus, Star, Tv } from 'lucide-react';
 import { getImageUrl, IMAGE_SIZES } from '../services/tmdbService';
 import MovieHoverPreview from './MovieHoverPreview';
+import { usePressFeedback } from '../hooks/usePressFeedback';
 
 export default function MovieCard({
   item,
@@ -25,6 +26,7 @@ export default function MovieCard({
   const [imgLoaded, setImgLoaded] = useState(false);
   const [previewRect, setPreviewRect] = useState(null);
   const [isDesktop, setIsDesktop] = useState(false);
+  const { pressProps } = usePressFeedback();
 
   const isLandscape = variant === 'landscape' || variant === 'upcoming';
   const rawPosterUrl = isLandscape
@@ -105,6 +107,7 @@ export default function MovieCard({
         className={`group relative ${sizeClass} select-none ${staggerStyle ? 'animate-cinova-stagger' : ''}`}
       >
         <div
+          {...pressProps}
           onClick={() => {
             setPreviewRect(null);
             onOpenDetails(item);
@@ -119,9 +122,9 @@ export default function MovieCard({
             }
           }}
           aria-label={`${item.title}${item.year ? ` (${item.year})` : ''}`}
-          className={`relative ${
+          className={`cinova-card-frame cinova-press-card relative ${
             isLandscape ? 'aspect-video' : 'aspect-[2/3]'
-          } w-full rounded-[14px] overflow-hidden bg-[#1C1C1E] border border-white/[0.12] transition-transform duration-300 group-hover:scale-[1.03] group-hover:border-white/30 shadow-md cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]`}
+          } w-full rounded-[14px] overflow-hidden bg-[#1C1C1E] border border-white/[0.12] md:group-hover:border-white/30 shadow-md cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]`}
         >
           {posterUrl ? (
             <>
@@ -132,11 +135,12 @@ export default function MovieCard({
                 ref={setImgElementRef}
                 src={posterUrl}
                 alt={item.title}
+                data-loaded={imgLoaded ? 'true' : 'false'}
                 loading={staggerIndex !== null && staggerIndex < 6 ? 'eager' : 'lazy'}
                 decoding="async"
                 onLoad={() => setImgLoaded(true)}
                 onError={() => setImgError(true)}
-                className="relative z-[1] w-full h-full object-cover transition-opacity duration-200"
+                className="cinova-card-media cinova-card-img relative z-[1] w-full h-full object-cover"
               />
             </>
           ) : (

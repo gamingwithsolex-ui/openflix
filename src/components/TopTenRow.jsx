@@ -2,6 +2,69 @@ import React, { useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Star } from 'lucide-react';
 import { getImageUrl, IMAGE_SIZES } from '../services/tmdbService';
 import { RowSkeleton } from './LoadingSkeleton';
+import { usePressFeedback } from '../hooks/usePressFeedback';
+
+function TopTenCard({ item, rank, onOpenDetails }) {
+  const posterUrl = getImageUrl(item.posterPath, IMAGE_SIZES.posterSm);
+  const { pressProps } = usePressFeedback();
+
+  return (
+    <button
+      {...pressProps}
+      type="button"
+      onClick={() => onOpenDetails(item)}
+      aria-label={`Rank ${rank}: ${item.title}`}
+      className="cinova-press-card group relative shrink-0 flex items-end pl-10 sm:pl-14 pr-1 py-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914] rounded-lg"
+    >
+      {/* Oversized translucent white rank numeral */}
+      <span
+        aria-hidden="true"
+        className="absolute left-0 bottom-[-4px] w-[70px] sm:w-[82px] text-right font-black leading-none text-[104px] sm:text-[128px] text-white/[0.34] pointer-events-none select-none tracking-[-0.04em]"
+        style={{ fontFamily: 'var(--font-display)' }}
+      >
+        {rank}
+      </span>
+
+      {/* Overlapping poster */}
+      <div className="cinova-card-frame relative z-10 w-[124px] sm:w-[148px] aspect-[2/3] rounded-[14px] overflow-hidden bg-[#1C1C1E] border border-white/[0.12] shadow-2xl md:group-hover:border-white/35">
+        {posterUrl ? (
+          <img
+            src={posterUrl}
+            alt={item.title}
+            loading="lazy"
+            decoding="async"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+            className="cinova-card-media w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center p-2 text-center text-xs text-[#B4B4BC]">
+            {item.title}
+          </div>
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+        <div className="absolute bottom-2.5 left-2.5 right-2.5">
+          <p
+            style={{ fontFamily: 'var(--font-display)' }}
+            className="text-xs sm:text-[13px] font-semibold text-white truncate"
+          >
+            {item.title}
+          </p>
+          <div className="flex items-center gap-1.5 text-[11px] text-[#B4B4BC] mt-0.5">
+            {item.voteAverage > 0 && (
+              <span className="inline-flex items-center gap-1 text-[#FBBF24] font-semibold">
+                <Star className="w-3 h-3 fill-current" />
+                {item.voteAverage.toFixed(1)}
+              </span>
+            )}
+            <span className="uppercase">{item.mediaType === 'tv' ? 'Series' : 'Film'}</span>
+          </div>
+        </div>
+      </div>
+    </button>
+  );
+}
 
 export default function TopTenRow({
   title = 'Top 10 Trending Today',
@@ -56,7 +119,7 @@ export default function TopTenRow({
             type="button"
             onClick={() => scrollByAmount('left')}
             aria-label="Scroll Top 10 left"
-            className="hidden md:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
+            className="cinova-press-icon hidden md:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -67,66 +130,14 @@ export default function TopTenRow({
           onScroll={updateScroll}
           className="flex gap-4 sm:gap-6 overflow-x-auto no-scrollbar scroll-smooth px-4 sm:px-8 lg:px-14 pb-2"
         >
-          {topTen.map((item, idx) => {
-            const rank = idx + 1;
-            const posterUrl = getImageUrl(item.posterPath, IMAGE_SIZES.posterSm);
-            return (
-              <button
-                key={`${item.mediaType}-${item.id}`}
-                type="button"
-                onClick={() => onOpenDetails(item)}
-                aria-label={`Rank ${rank}: ${item.title}`}
-                className="group relative shrink-0 flex items-end pl-10 sm:pl-14 pr-1 py-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914] rounded-lg"
-              >
-                {/* Oversized translucent white rank numeral */}
-                <span
-                  aria-hidden="true"
-                  className="absolute left-0 bottom-[-4px] w-[70px] sm:w-[82px] text-right font-black leading-none text-[104px] sm:text-[128px] text-white/[0.34] pointer-events-none select-none transition-transform duration-300 group-hover:scale-105 tracking-[-0.04em]"
-                  style={{ fontFamily: 'var(--font-display)' }}
-                >
-                  {rank}
-                </span>
-
-                {/* Overlapping poster */}
-                <div className="relative z-10 w-[124px] sm:w-[148px] aspect-[2/3] rounded-[14px] overflow-hidden bg-[#1C1C1E] border border-white/[0.12] shadow-2xl transition-transform duration-300 group-hover:-translate-y-1.5 group-hover:border-white/35">
-                  {posterUrl ? (
-                    <img
-                      src={posterUrl}
-                      alt={item.title}
-                      loading="lazy"
-                      decoding="async"
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center p-2 text-center text-xs text-[#B4B4BC]">
-                      {item.title}
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                  <div className="absolute bottom-2.5 left-2.5 right-2.5">
-                    <p
-                      style={{ fontFamily: 'var(--font-display)' }}
-                      className="text-xs sm:text-[13px] font-semibold text-white truncate"
-                    >
-                      {item.title}
-                    </p>
-                    <div className="flex items-center gap-1.5 text-[11px] text-[#B4B4BC] mt-0.5">
-                      {item.voteAverage > 0 && (
-                        <span className="inline-flex items-center gap-1 text-[#FBBF24] font-semibold">
-                          <Star className="w-3 h-3 fill-current" />
-                          {item.voteAverage.toFixed(1)}
-                        </span>
-                      )}
-                      <span className="uppercase">{item.mediaType === 'tv' ? 'Series' : 'Film'}</span>
-                    </div>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+          {topTen.map((item, idx) => (
+            <TopTenCard
+              key={`${item.mediaType}-${item.id}`}
+              item={item}
+              rank={idx + 1}
+              onOpenDetails={onOpenDetails}
+            />
+          ))}
         </div>
 
         {canScrollRight && (
@@ -134,7 +145,7 @@ export default function TopTenRow({
             type="button"
             onClick={() => scrollByAmount('right')}
             aria-label="Scroll Top 10 right"
-            className="hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
+            className="cinova-press-icon hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>

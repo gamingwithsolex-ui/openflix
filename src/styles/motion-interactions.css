@@ -1,0 +1,254 @@
+/* Phase 3B: buttons, cards, header/nav indicators, menus, drawers, and route transitions.
+ * All durations, easings, scales, and offsets come strictly from src/styles/motion-tokens.css.
+ */
+
+/* --- Global tactile press classes (rule: 100ms down, snappy release, disabled wins) --- */
+.cinova-press-btn,
+.cinova-press-icon,
+.cinova-press-card {
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--motion-spring-snappy-settling) var(--motion-ease-snappy),
+    opacity var(--motion-duration-micro) var(--motion-ease-standard);
+}
+
+.cinova-press-btn:focus-visible,
+.cinova-press-icon:focus-visible,
+.cinova-press-card:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.92);
+  outline-offset: 2px;
+}
+
+.cinova-press-btn[data-pressed="true"]:not(:disabled):not([aria-disabled="true"]),
+.cinova-press-btn:active:not(:disabled):not([aria-disabled="true"]):not([data-press-managed="true"]) {
+  transform: scale(var(--motion-scale-press-button));
+  transition-duration: var(--motion-duration-press);
+  transition-timing-function: var(--motion-ease-standard);
+}
+
+.cinova-press-icon[data-pressed="true"]:not(:disabled):not([aria-disabled="true"]),
+.cinova-press-icon:active:not(:disabled):not([aria-disabled="true"]):not([data-press-managed="true"]) {
+  transform: scale(var(--motion-scale-press-icon));
+  transition-duration: var(--motion-duration-press);
+  transition-timing-function: var(--motion-ease-standard);
+}
+
+.cinova-press-card[data-pressed="true"]:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(var(--motion-scale-press-card));
+  transition-duration: var(--motion-duration-press);
+  transition-timing-function: var(--motion-ease-standard);
+}
+
+/* Disabled always beats hover and press */
+.cinova-press-btn:disabled,
+.cinova-press-btn[aria-disabled="true"],
+.cinova-press-icon:disabled,
+.cinova-press-icon[aria-disabled="true"],
+.cinova-press-card:disabled,
+.cinova-press-card[aria-disabled="true"] {
+  transform: none !important;
+  cursor: not-allowed;
+}
+
+/* --- Card frame & image hover (strictly fine-pointer hover devices) --- */
+.cinova-card-frame {
+  transition:
+    border-color var(--motion-duration-standard) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-standard) var(--motion-ease-standard),
+    transform var(--motion-spring-snappy-settling) var(--motion-ease-snappy);
+}
+
+.cinova-card-media {
+  transform: scale(1);
+  transition:
+    transform var(--motion-duration-standard) var(--motion-ease-standard),
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-standard);
+}
+
+.cinova-card-img {
+  opacity: 0;
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-standard),
+    transform var(--motion-duration-standard) var(--motion-ease-standard);
+}
+
+.cinova-card-img[data-loaded="true"] {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .cinova-card-media,
+  .group\/card:hover .cinova-card-media {
+    transform: scale(var(--motion-scale-hover-card-image));
+  }
+
+  .group:hover .cinova-card-frame,
+  .group\/card:hover .cinova-card-frame {
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.58);
+  }
+}
+
+/* --- Sliding active indicators for desktop Navbar & MobileBottomNav --- */
+.cinova-nav-indicator {
+  transition:
+    transform var(--motion-duration-standard) var(--motion-ease-standard),
+    width var(--motion-duration-standard) var(--motion-ease-standard),
+    opacity var(--motion-duration-micro) var(--motion-ease-standard);
+  will-change: transform, width;
+}
+
+.cinova-bottom-nav-indicator {
+  transition: transform var(--motion-duration-standard) var(--motion-ease-standard);
+  will-change: transform;
+}
+
+/* --- Header background fade (no height jump) --- */
+.cinova-header-bar {
+  transition:
+    background-color var(--motion-duration-standard) var(--motion-ease-standard),
+    border-color var(--motion-duration-standard) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-standard) var(--motion-ease-standard);
+}
+
+/* --- Dropdown / popover menu (4px offset from trigger) --- */
+.cinova-menu-popover {
+  opacity: 0;
+  transform: translate3d(0, calc(-1 * var(--motion-offset-menu)), 0);
+  transform-origin: top right;
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-menu-popover[data-phase="enter"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--motion-duration-micro) var(--motion-ease-enter),
+    transform var(--motion-duration-standard) var(--motion-ease-standard);
+}
+
+.cinova-menu-popover[data-phase="exit"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, calc(-1 * var(--motion-offset-menu)), 0);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+/* --- Mobile navigation drawer (sheet spring from top edge) --- */
+.cinova-drawer-panel {
+  opacity: 0;
+  transform: translate3d(0, -16px, 0);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-drawer-panel[data-phase="enter"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--motion-duration-overlay-in) var(--motion-ease-enter),
+    transform var(--motion-spring-sheet-settling) var(--motion-ease-sheet);
+}
+
+.cinova-drawer-panel[data-phase="exit"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, -16px, 0);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+/* --- Route transitions (200ms cross-fade + 8px rise; View Transitions when supported) --- */
+@keyframes cinovaRouteEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--motion-offset-page), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.cinova-route-stage {
+  view-transition-name: cinova-route;
+}
+
+.cinova-route-stage[data-route-animate="true"] {
+  animation: cinovaRouteEnter var(--motion-duration-overlay-out) var(--motion-ease-enter) both;
+}
+
+::view-transition-old(cinova-route) {
+  animation: cinovaVtOut var(--motion-duration-overlay-out) var(--motion-ease-exit) both;
+}
+
+::view-transition-new(cinova-route) {
+  animation: cinovaRouteEnter var(--motion-duration-overlay-out) var(--motion-ease-enter) both;
+}
+
+@keyframes cinovaVtOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* --- Calm Hero & Rows (preserve legacy class names tested in cinova.test.mjs) --- */
+/* Override blur/fly-in stagger so rows render calmly with zero per-visit stagger delay */
+.animate-cinova-stagger {
+  animation: none !important;
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+
+/* Hero artwork cross-fade only; subtle zoom removed on reduced motion below */
+.cinova-hero-zoom {
+  animation: none;
+}
+
+/* --- Reduced motion: opacity <= 150ms, no movement/scale/zoom --- */
+@media (prefers-reduced-motion: reduce) {
+  .cinova-press-btn,
+  .cinova-press-icon,
+  .cinova-press-card,
+  .cinova-card-frame,
+  .cinova-card-media,
+  .cinova-card-img,
+  .cinova-nav-indicator,
+  .cinova-bottom-nav-indicator,
+  .cinova-menu-popover,
+  .cinova-drawer-panel {
+    transform: none !important;
+    transition: opacity var(--motion-duration-overlay-out) var(--motion-ease-standard) !important;
+  }
+
+  .cinova-press-btn[data-pressed="true"],
+  .cinova-press-btn:active,
+  .cinova-press-icon[data-pressed="true"],
+  .cinova-press-icon:active,
+  .cinova-press-card[data-pressed="true"] {
+    transform: none !important;
+  }
+
+  .cinova-route-stage[data-route-animate="true"],
+  ::view-transition-old(cinova-route),
+  ::view-transition-new(cinova-route) {
+    animation-duration: var(--motion-duration-overlay-out) !important;
+    transform: none !important;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .group:hover .cinova-card-media,
+    .group\/card:hover .cinova-card-media {
+      transform: none !important;
+    }
+  }
+}

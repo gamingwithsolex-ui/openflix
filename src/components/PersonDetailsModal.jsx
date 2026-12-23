@@ -1,30 +1,30 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Calendar, Clapperboard, Film, MapPin, Star, Tv, User, X } from 'lucide-react';
 import { getImageUrl, getPersonDetails, IMAGE_SIZES } from '../services/tmdbService';
 import { ModalSkeleton } from './LoadingSkeleton';
 import ErrorState from './ErrorState';
+import { useOverlayLifecycle } from '../hooks/useOverlayLifecycle';
 
-export default function PersonDetailsModal({ person, onSelectTitle, onClose }) {
+export default function PersonDetailsModal({
+  person,
+  open = true,
+  phase = 'enter',
+  onSelectTitle,
+  onClose,
+}) {
   const [details, setDetails] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [creditTab, setCreditTab] = useState('all');
+  const dialogRef = useRef(null);
 
-  useEffect(() => {
-    if (!person?.id) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [person?.id, onClose]);
+  const { dataPhase } = useOverlayLifecycle({
+    open: Boolean(person?.id) && open,
+    phase,
+    onClose,
+    dialogRef,
+  });
 
   useEffect(() => {
     if (!person?.id) return undefined;
@@ -79,17 +79,23 @@ export default function PersonDetailsModal({ person, onSelectTitle, onClose }) {
     }
   }
 
-  return (
+  const modalNode = (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/85 backdrop-blur-sm p-2 sm:p-6 md:p-10"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-2 sm:p-6 md:p-10 cinova-overlay-backdrop"
+      data-phase={dataPhase}
       role="dialog"
       aria-modal="true"
+      aria-hidden={dataPhase === 'exit' ? 'true' : undefined}
       aria-label={active.name}
-      onClick={onClose}
+      onClick={() => {
+        if (dataPhase !== 'exit') onClose();
+      }}
     >
       <div
+        ref={dialogRef}
+        data-phase={dataPhase}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl rounded-2xl bg-[#181818] border border-white/15 shadow-2xl overflow-hidden my-auto animate-modal-enter"
+        className="relative w-full max-w-4xl rounded-2xl bg-[#181818] border border-white/15 shadow-2xl overflow-hidden my-auto cinova-overlay-panel"
       >
         <button
           type="button"
@@ -222,4 +228,6 @@ export default function PersonDetailsModal({ person, onSelectTitle, onClose }) {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

@@ -1,0 +1,87 @@
+/* Phase 5 feedback, search, and watchlist transitions.
+ * Driven strictly by central tokens from src/styles/motion-tokens.css.
+ */
+
+/* Single toast notification (aria-live, fade + 4px offset, safe-area aware) */
+.cinova-toast {
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  opacity: 0;
+  transform: translate3d(-50%, var(--motion-offset-menu), 0);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+@media (min-width: 768px) {
+  .cinova-toast {
+    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.cinova-toast[data-phase="enter"] {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0);
+  transition:
+    opacity var(--motion-duration-micro) var(--motion-ease-enter),
+    transform var(--motion-duration-standard) var(--motion-ease-standard);
+}
+
+.cinova-toast[data-phase="exit"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(-50%, var(--motion-offset-menu), 0);
+}
+
+/* Search clear button fade-in (always keeps focus in input on click) */
+.cinova-search-clear {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-duration-micro) var(--motion-ease-standard);
+}
+
+.cinova-search-clear[data-visible="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Keep old search results dimmed while fresh results load */
+.cinova-search-results {
+  opacity: 1;
+  transition: opacity var(--motion-duration-micro) var(--motion-ease-standard);
+}
+
+.cinova-search-results[data-stale="true"] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Watchlist removal fade-out */
+.cinova-watchlist-item {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-watchlist-item[data-removing="true"] {
+  opacity: 0;
+  transform: scale(var(--motion-scale-press-card));
+  pointer-events: none;
+}
+
+/* Reduced motion: opacity only <= 150ms, zero translation or scale */
+@media (prefers-reduced-motion: reduce) {
+  .cinova-toast,
+  .cinova-toast[data-phase="enter"],
+  .cinova-toast[data-phase="exit"] {
+    transform: translateX(-50%) !important;
+    transition: opacity var(--motion-duration-overlay-out) var(--motion-ease-standard) !important;
+  }
+
+  .cinova-watchlist-item,
+  .cinova-watchlist-item[data-removing="true"] {
+    transform: none !important;
+    transition: opacity var(--motion-duration-overlay-out) var(--motion-ease-standard) !important;
+  }
+}

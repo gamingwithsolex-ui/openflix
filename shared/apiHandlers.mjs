@@ -1,6 +1,7 @@
 import {
   buildLegacyAppBlockedApiResponse,
   inspectCinovaAppRequest,
+  isUpdateEnforcementExemptPath,
   LATEST_ANDROID_APP_VERSION,
   LATEST_ANDROID_VERSION_CODE,
   MIN_SUPPORTED_ANDROID_APP_VERSION,
@@ -141,8 +142,8 @@ const DIRECT_NETMIRROR_EMBEDS = [
   },
   {
     cap: PROVIDER_CAPABILITIES.vidfast,
-    movieUrl: (id) => `https://vidfast.pro/movie/${id}`,
-    tvUrl: (id, se, ep) => `https://vidfast.pro/tv/${id}/${se}/${ep}`,
+    movieUrl: (id) => `https://vidfast.vc/movie/${id}`,
+    tvUrl: (id, se, ep) => `https://vidfast.vc/tv/${id}/${se}/${ep}`,
   },
   {
     cap: PROVIDER_CAPABILITIES.vidbackup,
@@ -188,6 +189,74 @@ export function buildEmbedProviders({ mediaType, id, season, episode }) {
   }
 
   return [];
+}
+
+const NATIVE_RUST_APP_UA_RE = /\bCinovaApp\/\d+\.\d+(?:\.\d+)?\s*\(Android;\s*Native\s+Rust\)/i;
+
+function escapeEmbedHtmlAttr(value = '') {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/**
+ * Serves a strict, allowlisted same-origin HTML page that wraps a known third-party embed URL
+ * inside a full-viewport <iframe> so Android's EmbedPlayerActivity satisfies top-level frame checks
+ * (e.g., vidly.pro / vidrift.net) and allows cross-domain player redirects inside the subframe.
+ */
+export function buildEmbedWrapperHtmlResponse(url, method = 'GET') {
+  const providerId = String(url.searchParams.get('p') || '').trim();
+  const mediaType = String(url.searchParams.get('t') || '').trim();
+  const id = String(url.searchParams.get('id') || '').trim();
+  const season = String(url.searchParams.get('se') || '').trim();
+  const episode = String(url.searchParams.get('ep') || '').trim();
+
+  const candidate = buildEmbedProviders({ mediaType, id, season, episode }).find(
+    (entry) => entry.id === providerId
+  );
+  if (!candidate?.url || !candidate.url.startsWith('https://')) {
+    return new Response('Invalid embed player request.', {
+      status: 400,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  }
+
+  const safeSrc = escapeEmbedHtmlAttr(candidate.url);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>CINOVA Player</title><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;background:#000;overflow:hidden}iframe{display:block}</style></head><body><iframe src="${safeSrc}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>`;
+
+  return new Response(method === 'HEAD' ? null : html, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'Content-Security-Policy':
+        "default-src 'none'; style-src 'unsafe-inline'; frame-src https:; frame-ancestors 'self'",
+    },
+  });
+}
+
+function wrapEmbedProvidersForNativeApp(embedProviders, { request, url, mediaType, id, season, episode }) {
+  const ua = request.headers.get('user-agent') || '';
+  if (!NATIVE_RUST_APP_UA_RE.test(ua)) return embedProviders;
+  const wrapperOrigin = url.origin.startsWith('https://')
+    ? url.origin
+    : 'https://cinova.coderxx.workers.dev';
+  return embedProviders.map((provider) => {
+    const params = new URLSearchParams({ p: provider.id, t: mediaType, id: String(id) });
+    if (mediaType === 'tv') {
+      params.set('se', String(season ?? 1));
+      params.set('ep', String(episode ?? 1));
+    }
+    return { ...provider, url: `${wrapperOrigin}/embed/player?${params.toString()}` };
+  });
 }
 
 /**
@@ -1910,7 +1979,7 @@ export function createApiHandler({
     }
   }
 
-  async function handleStreams(url, corsHeaders) {
+  async function handleStreams(request, url, corsHeaders) {
     const match = url.pathname.match(/^\/api\/streams\/(movie|tv)\/(\d+)$/);
     if (!match) {
       return jsonResponse({ error: 'Invalid stream media type or ID.' }, 400, {}, corsHeaders);
@@ -1936,12 +2005,20 @@ export function createApiHandler({
 
     const resolvedSeason = mediaType === 'tv' ? Number(season ?? 1) : undefined;
     const resolvedEpisode = mediaType === 'tv' ? Number(episode ?? 1) : undefined;
-    const embedProviders = buildEmbedProviders({
+    const rawEmbedProviders = buildEmbedProviders({
       mediaType,
       id,
       season,
       episode,
       startAt,
+    });
+    const embedProviders = wrapEmbedProvidersForNativeApp(rawEmbedProviders, {
+      request,
+      url,
+      mediaType,
+      id,
+      season: resolvedSeason,
+      episode: resolvedEpisode,
     });
     const buildFallbackResponse = (reasonText) => {
       if (embedProviders.length > 0) {
@@ -2219,7 +2296,7 @@ export function createApiHandler({
       }
 
       const appStatus = inspectCinovaAppRequest(request);
-      if (appStatus.isBlocked) {
+      if (appStatus.isBlocked && !isUpdateEnforcementExemptPath(url.pathname)) {
         return buildLegacyAppBlockedApiResponse({ appStatus, corsHeaders });
       }
 
@@ -2247,7 +2324,7 @@ export function createApiHandler({
             movieFallbacks: [
               'https://embed.vidrift.net/embed/movie/{tmdbId}?brandColor=e50914',
               'https://www.viduki.net/1/movie/{tmdbId}',
-              'https://vidfast.pro/movie/{tmdbId}',
+              'https://vidfast.vc/movie/{tmdbId}',
               'https://vidly.pro/movie/{tmdbId}?color=e50914',
             ],
             reason: streamProviderConfigured
@@ -2269,7 +2346,7 @@ export function createApiHandler({
       }
 
       if (request.method === 'GET' && url.pathname.startsWith('/api/streams/')) {
-        return handleStreams(url, corsHeaders);
+        return handleStreams(request, url, corsHeaders);
       }
 
       if (request.method === 'GET' && url.pathname.startsWith('/api/tmdb/')) {

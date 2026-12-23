@@ -142,7 +142,7 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
     assert.deepEqual(movie.providers, [
       { ...PROVIDER_CAPABILITIES.vidrift, name: 'Server 1', url: 'https://embed.vidrift.net/embed/movie/447365?brandColor=e50914' },
       { ...PROVIDER_CAPABILITIES.viduki, name: 'Server 2', url: 'https://www.viduki.net/1/movie/447365' },
-      { ...PROVIDER_CAPABILITIES.vidfast, name: 'Server 3', url: 'https://vidfast.pro/movie/447365' },
+      { ...PROVIDER_CAPABILITIES.vidfast, name: 'Server 3', url: 'https://vidfast.vc/movie/447365' },
       { ...PROVIDER_CAPABILITIES.vidbackup, name: 'Server 4', url: 'https://vidly.pro/movie/447365?color=e50914' },
     ]);
 
@@ -155,7 +155,7 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
     assert.deepEqual(tv.providers, [
       { ...PROVIDER_CAPABILITIES.vidrift, name: 'Server 1', url: 'https://embed.vidrift.net/embed/tv/114472/1/2?brandColor=e50914' },
       { ...PROVIDER_CAPABILITIES.viduki, name: 'Server 2', url: 'https://www.viduki.net/1/tv/114472/1/2' },
-      { ...PROVIDER_CAPABILITIES.vidfast, name: 'Server 3', url: 'https://vidfast.pro/tv/114472/1/2' },
+      { ...PROVIDER_CAPABILITIES.vidfast, name: 'Server 3', url: 'https://vidfast.vc/tv/114472/1/2' },
       { ...PROVIDER_CAPABILITIES.vidbackup, name: 'Server 4', url: 'https://vidsrc.su/embed/tv/114472/1/2' },
     ]);
 
@@ -180,19 +180,19 @@ test('buildEmbedProviders builds ad-free embed URLs cleanly for movies and TV', 
   assert.deepEqual(buildEmbedProviders({ mediaType: 'movie', id: 447365 }), [
     { ...PROVIDER_CAPABILITIES.vidrift, url: 'https://embed.vidrift.net/embed/movie/447365?brandColor=e50914' },
     { ...PROVIDER_CAPABILITIES.viduki, url: 'https://www.viduki.net/1/movie/447365' },
-    { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.pro/movie/447365' },
+    { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.vc/movie/447365' },
     { ...PROVIDER_CAPABILITIES.vidbackup, url: 'https://vidly.pro/movie/447365?color=e50914' },
   ]);
   assert.deepEqual(buildEmbedProviders({ mediaType: 'tv', id: 114472, season: 1, episode: 2, startAt: 145 }), [
     { ...PROVIDER_CAPABILITIES.vidrift, url: 'https://embed.vidrift.net/embed/tv/114472/1/2?brandColor=e50914' },
     { ...PROVIDER_CAPABILITIES.viduki, url: 'https://www.viduki.net/1/tv/114472/1/2' },
-    { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.pro/tv/114472/1/2' },
+    { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.vc/tv/114472/1/2' },
     { ...PROVIDER_CAPABILITIES.vidbackup, url: 'https://vidsrc.su/embed/tv/114472/1/2' },
   ]);
   assert.deepEqual(buildMovieEmbedFallbacks({ mediaType: 'movie', id: 927085 }), [
     { ...PROVIDER_CAPABILITIES.vidrift, url: 'https://embed.vidrift.net/embed/movie/927085?brandColor=e50914' },
     { ...PROVIDER_CAPABILITIES.viduki, url: 'https://www.viduki.net/1/movie/927085' },
-    { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.pro/movie/927085' },
+    { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.vc/movie/927085' },
     { ...PROVIDER_CAPABILITIES.vidbackup, url: 'https://vidly.pro/movie/927085?color=e50914' },
   ]);
   assert.deepEqual(buildMovieEmbedFallbacks({ mediaType: 'tv', id: 1399 }), []);
@@ -3354,6 +3354,10 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
     policyRs.isUpdateEnforcementExemptPath('/api/health'),
     policyCore.isUpdateEnforcementExemptPath('/api/health')
   );
+  for (const exemptPath of ['/api/streams/media', '/api/streams/subtitle', '/embed/player']) {
+    assert.equal(policyRs.isUpdateEnforcementExemptPath(exemptPath), true);
+    assert.equal(policyCore.isUpdateEnforcementExemptPath(exemptPath), true);
+  }
   assert.equal(
     policyRs.shouldRedirectDownloadUa('CinovaApp/1.3.0', '/download', '1.4.0'),
     policyCore.shouldRedirectDownloadUa('CinovaApp/1.3.0', '/download', '1.4.0')
@@ -3414,6 +3418,51 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
     })
   );
   assert.equal(healthRes.status, 200);
+
+  // Media & subtitle proxies stay exempt so v1.4.2 ExoPlayer (which sends 1.4.0/code 5) can play Server 1
+  const mediaExemptRes = await handler(
+    new Request('https://cinova.example/api/streams/media?u=http://127.0.0.1/blocked', {
+      headers: {
+        'User-Agent': 'CinovaApp/1.4.0 (Android; Native Rust)',
+        'X-Cinova-App-Version': '1.4.0',
+        'X-Cinova-Version-Code': '5',
+      },
+    })
+  );
+  assert.equal(mediaExemptRes.status, 403); // Reached SSRF guard instead of 426
+
+  const subExemptRes = await handler(
+    new Request('https://cinova.example/api/streams/subtitle?u=http://127.0.0.1/blocked', {
+      headers: {
+        'User-Agent': 'CinovaApp/1.4.0 (Android; Native Rust)',
+        'X-Cinova-App-Version': '1.4.0',
+        'X-Cinova-Version-Code': '5',
+      },
+    })
+  );
+  assert.equal(subExemptRes.status, 403);
+
+  // Native Rust app receives same-origin /embed/player iframe wrapper URLs while web stays direct
+  const nativeStreamRes = await handler(
+    new Request('https://cinova.coderxx.workers.dev/api/streams/movie/940009', {
+      headers: {
+        'User-Agent': 'CinovaApp/1.4.2 (Android; Native Rust)',
+        'X-Cinova-App-Version': '1.4.2',
+        'X-Cinova-Version-Code': '6',
+      },
+    })
+  );
+  assert.equal(nativeStreamRes.status, 200);
+  const nativeStreamJson = await nativeStreamRes.json();
+  assert.deepEqual(
+    nativeStreamJson.providers.map((p) => p.url),
+    [
+      'https://cinova.coderxx.workers.dev/embed/player?p=vidrift&t=movie&id=940009',
+      'https://cinova.coderxx.workers.dev/embed/player?p=viduki&t=movie&id=940009',
+      'https://cinova.coderxx.workers.dev/embed/player?p=vidfast&t=movie&id=940009',
+      'https://cinova.coderxx.workers.dev/embed/player?p=vidbackup&t=movie&id=940009',
+    ]
+  );
 
   // Worker HTML enforcement: legacy CinovaApp/1.1.0 gets 426 Update Required HTML on /, while /download & /cinova.apk stay 200
   const env = {
@@ -3518,6 +3567,31 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   );
   assert.equal(redirectedOldDownload.status, 302);
   assert.equal(redirectedOldDownload.headers.get('Location'), 'https://cinova.coderxx.workers.dev/cinova.apk');
+
+  // /embed/player wraps allowlisted embed URLs inside an iframe and rejects unknown providers/IDs
+  const wrapOk = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/embed/player?p=vidbackup&t=movie&id=940009', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 15; SM-G991B; wv) Chrome/131.0.0.0 Mobile Safari/537.36' },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(wrapOk.status, 200);
+  const wrapHtml = await wrapOk.text();
+  assert.match(wrapHtml, /<iframe src="https:\/\/vidly\.pro\/movie\/940009\?color=e50914"/);
+  const wrapFast = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/embed/player?p=vidfast&t=movie&id=940009'),
+    env,
+    ctx
+  );
+  assert.equal(wrapFast.status, 200);
+  assert.match(await wrapFast.text(), /<iframe src="https:\/\/vidfast\.vc\/movie\/940009"/);
+  const wrapBad = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/embed/player?p=evil&t=movie&id=940009'),
+    env,
+    ctx
+  );
+  assert.equal(wrapBad.status, 400);
 
   // Frontend ForceUpdateGate verification
   const appJsx = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.jsx'), 'utf8');

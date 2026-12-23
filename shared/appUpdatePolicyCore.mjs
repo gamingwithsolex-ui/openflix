@@ -53,6 +53,9 @@ export function isUpdateEnforcementExemptPath(pathname = '/') {
     clean === '/cinova.apk' ||
     clean === '/api/app/version' ||
     clean === '/api/health' ||
+    clean === '/api/streams/media' ||
+    clean === '/api/streams/subtitle' ||
+    clean === '/embed/player' ||
     clean === '/manifest.json' ||
     clean === '/robots.txt' ||
     clean === '/sitemap.xml'

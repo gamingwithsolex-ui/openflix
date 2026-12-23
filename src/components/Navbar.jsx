@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Bell,
   Bookmark,
@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { getImageUrl, IMAGE_SIZES } from '../services/tmdbService';
+import { useOverlayPresence } from '../hooks/useOverlayLifecycle';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home },
@@ -46,7 +47,7 @@ export function CinovaWordmark({ className = '' }) {
         alt="CINOVA"
         width="140"
         height="36"
-        className="h-7 sm:h-9 w-auto object-contain transition-transform duration-200 hover:scale-[1.03]"
+        className="h-7 md:h-6 lg:h-9 w-auto object-contain transition-transform duration-200 hover:scale-[1.03]"
         decoding="async"
       />
     </span>
@@ -110,6 +111,41 @@ export default function Navbar({
   const searchInputRef = useRef(null);
   const notifRef = useRef(null);
   const profileRef = useRef(null);
+  const desktopNavRef = useRef(null);
+  const navBtnRefs = useRef({});
+  const [navIndicator, setNavIndicator] = useState({ left: 0, width: 0, visible: false });
+
+  const notifPresence = useOverlayPresence(notifOpen);
+  const profilePresence = useOverlayPresence(profileOpen);
+  const drawerPresence = useOverlayPresence(mobileMenuOpen);
+
+  useLayoutEffect(() => {
+    const updateIndicator = () => {
+      const navEl = desktopNavRef.current;
+      const btnEl = navBtnRefs.current[activeTab];
+      if (!navEl || !btnEl || btnEl.offsetWidth === 0) {
+        setNavIndicator((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+        return;
+      }
+      setNavIndicator({
+        left: btnEl.offsetLeft,
+        width: btnEl.offsetWidth,
+        visible: true,
+      });
+    };
+
+    updateIndicator();
+    window.addEventListener('resize', updateIndicator);
+    let ro = null;
+    if (typeof ResizeObserver === 'function' && desktopNavRef.current) {
+      ro = new ResizeObserver(updateIndicator);
+      ro.observe(desktopNavRef.current);
+    }
+    return () => {
+      window.removeEventListener('resize', updateIndicator);
+      ro?.disconnect();
+    };
+  }, [activeTab, myListCount]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -133,9 +169,19 @@ export default function Navbar({
         setProfileOpen(false);
       }
     };
+    const handleEscape = (e) => {
+      if (e.key !== 'Escape') return;
+      if (notifOpen) setNotifOpen(false);
+      else if (profileOpen) setProfileOpen(false);
+      else if (mobileMenuOpen) setMobileMenuOpen(false);
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, []);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [notifOpen, profileOpen, mobileMenuOpen]);
 
   const handleToggleNotif = () => {
     const next = !notifOpen;
@@ -167,15 +213,15 @@ export default function Navbar({
 
   return (
     <header
-      className={`animate-cinova-bar-in fixed top-0 inset-x-0 z-40 transition-colors duration-300 ${
+      className={`cinova-header-bar animate-cinova-bar-in fixed top-0 inset-x-0 z-40 pt-[env(safe-area-inset-top,0px)] ${
         mobileMenuOpen
           ? 'bg-black/95 backdrop-blur-xl border-b border-white/[0.12] shadow-lg'
           : scrolled
           ? 'bg-black/95 backdrop-blur-xl border-b border-white/[0.12] shadow-lg'
-          : 'bg-gradient-to-b from-black/82 via-black/35 to-transparent'
+          : 'bg-gradient-to-b from-black/82 via-black/35 to-transparent border-b border-transparent'
       }`}
     >
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-14 h-16 sm:h-[70px] flex items-center justify-between gap-3">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-14 h-16 sm:h-[70px] flex items-center justify-between gap-2 lg:gap-3">
         {/* Left: Wordmark + Primary Nav */}
         <div className="flex items-center gap-3 lg:gap-6 min-w-0 flex-1">
           <button
@@ -191,19 +237,33 @@ export default function Navbar({
           </button>
 
           <nav
-            className="hidden md:flex items-center gap-1 p-1 rounded-full bg-white/[0.10] backdrop-blur-xl border border-white/[0.14] min-w-0 overflow-x-auto no-scrollbar"
+            ref={desktopNavRef}
+            className="hidden md:flex relative items-center gap-0.5 lg:gap-1 p-1 rounded-full bg-white/[0.10] backdrop-blur-xl border border-white/[0.14] min-w-0 overflow-x-auto no-scrollbar"
             aria-label="Primary navigation"
           >
+            <span
+              aria-hidden="true"
+              className="cinova-nav-indicator pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-white shadow-sm"
+              style={{
+                width: `${navIndicator.width}px`,
+                transform: `translate3d(${navIndicator.left}px, 0, 0)`,
+                opacity: navIndicator.visible ? 1 : 0,
+              }}
+            />
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    if (el) navBtnRefs.current[item.id] = el;
+                  }}
                   type="button"
                   onClick={() => onNavigate(item.id)}
-                  className={`relative shrink-0 whitespace-nowrap text-xs lg:text-[13px] transition-all cursor-pointer px-3.5 py-1.5 rounded-full ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`cinova-press-btn relative z-10 shrink-0 whitespace-nowrap text-[11px] lg:text-[13px] transition-colors cursor-pointer px-2 lg:px-3.5 py-1.5 rounded-full ${
                     isActive
-                      ? 'bg-white text-black font-semibold shadow-sm'
+                      ? 'text-black font-semibold'
                       : 'text-[rgba(235,235,245,0.78)] hover:text-white hover:bg-white/[0.08] font-medium'
                   }`}
                 >
@@ -277,7 +337,7 @@ export default function Navbar({
               onNavigate('search');
             }}
             aria-label="Search"
-            className="sm:hidden w-10 h-10 flex items-center justify-center rounded-full bg-white/[0.10] border border-white/[0.14] text-white hover:bg-white/[0.16] transition cursor-pointer shrink-0"
+            className="cinova-press-icon sm:hidden w-10 h-10 flex items-center justify-center rounded-full bg-white/[0.10] border border-white/[0.14] text-white hover:bg-white/[0.16] transition cursor-pointer shrink-0"
           >
             <Search className="w-[18px] h-[18px]" />
           </button>
@@ -288,7 +348,8 @@ export default function Navbar({
               type="button"
               onClick={handleToggleNotif}
               aria-label="Notifications"
-              className="relative w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-full bg-white/[0.10] backdrop-blur-xl border border-white/[0.14] text-white hover:bg-white/[0.16] transition cursor-pointer shrink-0"
+              aria-expanded={notifOpen}
+              className="cinova-press-icon relative w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-full bg-white/[0.10] backdrop-blur-xl border border-white/[0.14] text-white hover:bg-white/[0.16] transition cursor-pointer shrink-0"
             >
               <Bell className="w-[18px] h-[18px]" />
               {unreadCount > 0 && (
@@ -296,8 +357,11 @@ export default function Navbar({
               )}
             </button>
 
-            {notifOpen && (
-              <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-3 sm:w-96 max-h-[75dvh] flex flex-col rounded-2xl bg-[#141418]/98 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden z-50 animate-fade-up">
+            {notifPresence.mounted && (
+              <div
+                data-phase={notifPresence.phase}
+                className="cinova-menu-popover fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-3 sm:w-96 max-h-[75dvh] flex flex-col rounded-2xl bg-[#141418]/98 backdrop-blur-xl border border-white/15 shadow-2xl overflow-hidden z-50"
+              >
                 <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
                   <span className="text-xs font-bold uppercase tracking-wider text-white">
                     New & Upcoming Spotlight
@@ -372,8 +436,11 @@ export default function Navbar({
               />
             </button>
 
-            {profileOpen && (
-              <div className="fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-3 sm:w-[336px] rounded-[22px] bg-[#141418]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-4 z-50 animate-fade-up">
+            {profilePresence.mounted && (
+              <div
+                data-phase={profilePresence.phase}
+                className="cinova-menu-popover fixed left-3 right-3 top-[68px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-3 sm:w-[336px] rounded-[22px] bg-[#141418]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-4 z-50"
+              >
                 <div
                   aria-hidden="true"
                   className="hidden sm:block absolute right-6 -top-1.5 w-3 h-3 rotate-45 bg-[#141418] border-l border-t border-white/15"
@@ -537,7 +604,8 @@ export default function Navbar({
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label="Toggle menu"
-            className="md:hidden p-2 rounded-full text-white/90 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            aria-expanded={mobileMenuOpen}
+            className="cinova-press-icon md:hidden w-10 h-10 flex items-center justify-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition cursor-pointer"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -545,8 +613,11 @@ export default function Navbar({
       </div>
 
       {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <div className="md:hidden border-t border-white/10 bg-[#080808]/98 px-4 py-4 space-y-1 animate-fade-up">
+      {drawerPresence.mounted && (
+        <div
+          data-phase={drawerPresence.phase}
+          className="cinova-drawer-panel md:hidden border-t border-white/10 bg-[#080808]/98 px-4 py-4 space-y-1"
+        >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

@@ -1,4 +1,5 @@
 import {
+  buildEmbedWrapperHtmlResponse,
   createApiHandler,
   getCacheTtlSeconds,
   unwrapTmdbKvEntry,
@@ -227,6 +228,10 @@ export default {
       });
 
       return apiHandler(request);
+    }
+
+    if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/embed/player') {
+      return buildEmbedWrapperHtmlResponse(url, request.method);
     }
 
     if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/sitemap.xml') {

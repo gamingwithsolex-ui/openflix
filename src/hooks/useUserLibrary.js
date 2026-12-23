@@ -66,6 +66,8 @@ import {
   isFirebaseAuthConfigured,
   setRuntimeFirebaseConfig,
 } from '../services/firebaseClient';
+import { triggerHapticConfirm } from '../utils/haptics';
+import { createWatchlistSequencer, rollbackWatchlistItem } from '../utils/watchlistQueue';
 
 const REMOTE_PROGRESS_THROTTLE_MS = 20000;
 
@@ -89,6 +91,24 @@ export function useUserLibrary() {
   const [recentlyWatched, setRecentlyWatchedState] = useState(() => getRecentlyWatched());
 
   const lastRemoteProgressSaveRef = useRef(0);
+  const watchlistSeqRef = useRef(null);
+  if (!watchlistSeqRef.current) {
+    watchlistSeqRef.current = createWatchlistSequencer();
+  }
+  const [toast, setToast] = useState(null);
+
+  const showToast = useCallback((nextToast) => {
+    if (!nextToast?.message) return;
+    setToast({
+      id: Date.now() + Math.random(),
+      tone: 'info',
+      ...nextToast,
+    });
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    setToast(null);
+  }, []);
 
   const resetLocalAccountState = useCallback(() => {
     const empty = clearUserLibraryStorage();
@@ -426,48 +446,109 @@ export function useUserLibrary() {
   const onToggleSave = useCallback(
     async (item) => {
       if (!item?.id) return;
-      const wasSaved = myListKeys.has(itemKey(item));
+      const key = itemKey(item);
+      const wasSaved = myListKeys.has(key);
+      const seq = watchlistSeqRef.current.next(key);
       const nextLocal = toggleMyList(item);
       setMyListState(nextLocal);
 
-      if (!user) return;
+      if (!user) {
+        triggerHapticConfirm();
+        showToast({
+          tone: 'success',
+          message: wasSaved ? `Removed "${item.title}" from My List` : `Added "${item.title}" to My List`,
+        });
+        return;
+      }
+
       try {
         const res = wasSaved
           ? await removeAccountWatchlist(item)
           : await addAccountWatchlist(item);
+        if (!watchlistSeqRef.current.isLatest(key, seq)) return;
         if (Array.isArray(res?.items)) {
           setMyListState(setMyList(res.items));
         }
+        triggerHapticConfirm();
+        showToast({
+          tone: 'success',
+          message: wasSaved ? `Removed "${item.title}" from My List` : `Added "${item.title}" to My List`,
+        });
       } catch (err) {
+        if (!watchlistSeqRef.current.isLatest(key, seq)) return;
         if (isNetworkOrOfflineError(err)) {
           enqueuePendingSync(
             wasSaved ? { watchlistRemove: item } : { watchlistAdd: item }
           );
           setSyncStatus('offline');
+          showToast({
+            tone: 'offline',
+            message: 'Offline — watchlist change queued to sync',
+          });
+          return;
         }
+        // Server rejected mutation: roll back optimistic state & offer Retry
+        const rolledBack = rollbackWatchlistItem(getMyList(), item, wasSaved, itemKey);
+        setMyListState(setMyList(rolledBack));
+        showToast({
+          tone: 'error',
+          sticky: true,
+          message: err?.message || `Couldn't update "${item.title}" in My List.`,
+          onRetry: () => onToggleSave(item),
+        });
       }
     },
-    [myListKeys, user]
+    [myListKeys, user, showToast]
   );
 
   const onRemoveSaved = useCallback(
     async (item) => {
       if (!item?.id) return;
+      const key = itemKey(item);
+      const wasSaved = myListKeys.has(key);
+      const seq = watchlistSeqRef.current.next(key);
       setMyListState(removeFromMyList(item));
-      if (!user) return;
+      if (!user) {
+        triggerHapticConfirm();
+        showToast({
+          tone: 'success',
+          message: `Removed "${item.title}" from My List`,
+        });
+        return;
+      }
       try {
         const res = await removeAccountWatchlist(item);
+        if (!watchlistSeqRef.current.isLatest(key, seq)) return;
         if (Array.isArray(res?.items)) {
           setMyListState(setMyList(res.items));
         }
+        triggerHapticConfirm();
+        showToast({
+          tone: 'success',
+          message: `Removed "${item.title}" from My List`,
+        });
       } catch (err) {
+        if (!watchlistSeqRef.current.isLatest(key, seq)) return;
         if (isNetworkOrOfflineError(err)) {
           enqueuePendingSync({ watchlistRemove: item });
           setSyncStatus('offline');
+          showToast({
+            tone: 'offline',
+            message: 'Offline — removal queued to sync',
+          });
+          return;
         }
+        const rolledBack = rollbackWatchlistItem(getMyList(), item, wasSaved, itemKey);
+        setMyListState(setMyList(rolledBack));
+        showToast({
+          tone: 'error',
+          sticky: true,
+          message: err?.message || `Couldn't remove "${item.title}" from My List.`,
+          onRetry: () => onRemoveSaved(item),
+        });
       }
     },
-    [user]
+    [myListKeys, user, showToast]
   );
 
   const onToggleLike = useCallback((item) => {
@@ -833,5 +914,8 @@ export function useUserLibrary() {
     dismissContinue,
     recordWatchStart,
     removeHistoryItem,
+    toast,
+    showToast,
+    dismissToast,
   };
 }

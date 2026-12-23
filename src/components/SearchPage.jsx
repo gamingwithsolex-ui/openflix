@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Clock, Search, Sparkles, Tag, User, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Clock, Search, Sparkles, Tag, User, WifiOff, X } from 'lucide-react';
 import { useDebounce } from '../hooks/useDebounce';
+import { MOTION_DELAYS_MS } from '../../shared/motionTokens.mjs';
 import {
   discoverByGenre,
   findClosestMatches,
@@ -44,9 +45,42 @@ export default function SearchPage({
   const [closestMatches, setClosestMatches] = useState([]);
   const [suggestedTitle, setSuggestedTitle] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showSpinner, setShowSpinner] = useState(false);
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== 'undefined' && navigator.onLine === false
+  );
   const [error, setError] = useState(null);
   const [recentSearches, setRecentSearches] = useState(() => getRecentSearches());
   const [retryTick, setRetryTick] = useState(0);
+  const inputRef = useRef(null);
+  const requestIdRef = useRef(0);
+  const spinnerTimerRef = useRef(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Delay loading indicator by 200ms so fast responses never flicker skeletons
+  useEffect(() => {
+    clearTimeout(spinnerTimerRef.current);
+    if (loading) {
+      spinnerTimerRef.current = setTimeout(() => {
+        spinnerTimerRef.current = null;
+        setShowSpinner(true);
+      }, MOTION_DELAYS_MS.searchSpinner);
+    } else {
+      setShowSpinner(false);
+    }
+    return () => clearTimeout(spinnerTimerRef.current);
+  }, [loading]);
 
   // Reset active genre chip when user edits search query
   useEffect(() => {
@@ -71,6 +105,8 @@ export default function SearchPage({
     }
 
     const controller = new AbortController();
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
     setLoading(true);
     setError(null);
     setClosestMatches([]);
@@ -80,7 +116,7 @@ export default function SearchPage({
 
     searchSmart(trimmed, { genres, filter: apiFilter, signal: controller.signal })
       .then(async (res) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || requestId !== requestIdRef.current) return;
         setResults(res.results);
         setPeople(res.people);
         setMatchedGenres(res.matchedGenres);
@@ -98,7 +134,7 @@ export default function SearchPage({
             localPool: catalogPool.length > 0 ? catalogPool : trendingSuggestions,
             signal: controller.signal,
           });
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted || requestId !== requestIdRef.current) return;
           const filteredFallback =
             apiFilter === 'movie' || apiFilter === 'tv'
               ? (fallback.matches || []).filter((m) => m.mediaType === apiFilter)
@@ -108,12 +144,12 @@ export default function SearchPage({
         }
       })
       .catch((err) => {
-        if (err?.name !== 'AbortError') {
+        if (err?.name !== 'AbortError' && requestId === requestIdRef.current) {
           setError(err?.message || 'Search failed. Please try again.');
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted && requestId === requestIdRef.current) setLoading(false);
       });
 
     return () => controller.abort();
@@ -184,6 +220,7 @@ export default function SearchPage({
         <div className="relative flex items-center rounded-2xl bg-[#141418] border border-white/15 focus-within:border-[#E50914] transition px-4 py-3.5 shadow-lg">
           <Search className="w-5 h-5 text-[#808080] shrink-0" />
           <input
+            ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
@@ -192,20 +229,21 @@ export default function SearchPage({
             autoFocus
             className="ml-3 w-full bg-transparent text-base text-white placeholder-[#808080] focus:outline-none"
           />
-          {(query || activeGenre) && (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveGenre(null);
-                setGenreTitles([]);
-                onQueryChange('');
-              }}
-              aria-label="Clear search query"
-              className="p-1 rounded-full text-[#808080] hover:text-white hover:bg-white/10 transition cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            data-visible={Boolean(query || activeGenre) ? 'true' : 'false'}
+            onClick={() => {
+              setActiveGenre(null);
+              setGenreTitles([]);
+              onQueryChange('');
+              inputRef.current?.focus();
+            }}
+            aria-label="Clear search query"
+            tabIndex={query || activeGenre ? 0 : -1}
+            className="cinova-search-clear cinova-press-icon p-1.5 rounded-full text-[#808080] hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
@@ -376,16 +414,40 @@ export default function SearchPage({
             </div>
           )}
 
-          {loading ? (
+          {isOffline && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-5 rounded-xl bg-amber-500/10 border border-amber-400/35 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-amber-100"
+            >
+              <span className="inline-flex items-center gap-2">
+                <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+                You appear to be offline. Results may be unavailable until you reconnect.
+              </span>
+              <button
+                type="button"
+                onClick={() => setRetryTick((t) => t + 1)}
+                className="cinova-press-btn px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white shrink-0 cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {showSpinner && filteredTitles.length === 0 && visiblePeople.length === 0 ? (
             <GridSkeleton />
-          ) : error ? (
+          ) : error && !isOffline ? (
             <ErrorState
               title="Search encountered an error"
               message={error}
               onRetry={() => setRetryTick((t) => t + 1)}
             />
           ) : (
-            <div className="space-y-8">
+            <div
+              className="cinova-search-results space-y-8"
+              data-stale={loading && (filteredTitles.length > 0 || visiblePeople.length > 0) ? 'true' : 'false'}
+              aria-busy={loading}
+            >
               {/* Matched Genres */}
               {matchedGenres.length > 0 && (filterType === 'all' || filterType === 'genre') && !activeGenre && (
                 <section>

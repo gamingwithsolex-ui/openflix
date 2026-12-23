@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   KeyRound,
@@ -14,9 +15,12 @@ import {
 import { CinovaWordmark, UserAvatar } from './Navbar';
 import RecoveryCodesPanel from './RecoveryCodesPanel';
 import { isFirebaseAuthConfigured } from '../services/firebaseClient';
+import { useOverlayLifecycle } from '../hooks/useOverlayLifecycle';
 
 export default function AccountSecurityModal({
   user,
+  open = true,
+  phase = 'enter',
   firebaseConfig,
   onResendVerification,
   onRefreshUser,
@@ -33,6 +37,14 @@ export default function AccountSecurityModal({
   const [busyAction, setBusyAction] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const dialogRef = useRef(null);
+
+  const { dataPhase } = useOverlayLifecycle({
+    open: Boolean(user) && open,
+    phase,
+    onClose,
+    dialogRef,
+  });
 
   if (!user) return null;
 
@@ -81,17 +93,23 @@ export default function AccountSecurityModal({
     });
   };
 
-  return (
+  const modalNode = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto cinova-overlay-backdrop"
+      data-phase={dataPhase}
       role="dialog"
       aria-modal="true"
+      aria-hidden={dataPhase === 'exit' ? 'true' : undefined}
       aria-label="Account Security and Recovery"
-      onClick={onClose}
+      onClick={() => {
+        if (dataPhase !== 'exit') onClose();
+      }}
     >
       <div
+        ref={dialogRef}
+        data-phase={dataPhase}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-3xl bg-[#141418] border border-white/15 shadow-2xl animate-modal-enter my-auto"
+        className="w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-3xl bg-[#141418] border border-white/15 shadow-2xl cinova-overlay-panel my-auto"
       >
         <div className="sticky top-0 z-10 px-6 py-4 bg-[#0B0B0D]/95 backdrop-blur-md border-b border-white/10 flex items-center justify-between">
           <div>
@@ -326,4 +344,6 @@ export default function AccountSecurityModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

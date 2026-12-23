@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildEmbedProviders,
+  buildEmbedWrapperHtmlResponse,
   buildMovieEmbedFallbacks,
   buildStreamProviderTarget,
   buildTmdbTarget,
@@ -498,6 +499,16 @@ export function createServer({
     }
 
     if (req.method === 'GET' || req.method === 'HEAD') {
+      if (url.pathname === '/embed/player') {
+        const wrapRes = buildEmbedWrapperHtmlResponse(url, req.method);
+        const outHeaders = {};
+        wrapRes.headers.forEach((value, key) => {
+          outHeaders[key] = value;
+        });
+        res.writeHead(wrapRes.status, outHeaders);
+        res.end(req.method === 'HEAD' ? undefined : await wrapRes.text());
+        return;
+      }
       if (shouldRedirectAppDownloadToChromeApk(req, url.pathname)) {
         res.writeHead(302, {
           Location: '/cinova.apk',

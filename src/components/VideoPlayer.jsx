@@ -27,6 +27,13 @@ import {
   lockLandscapeOrientation,
   unlockOrientation,
 } from '../utils/mobileFullscreen';
+import { MOTION_DELAYS_MS } from '../../shared/motionTokens.mjs';
+import {
+  computeSeekTimeFromPointer,
+  resolvePlayerOverlayState,
+  shouldHidePlayerControls,
+  supportsProgrammaticVolume,
+} from '../utils/playerPresentation';
 
 function isHlsSource(source) {
   if (!source) return false;
@@ -82,13 +89,18 @@ export default function VideoPlayer({
   onProviderError,
   onFallbackToTrailer,
   onFullscreenChange,
+  onBack,
 }) {
   const containerRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
+  const seekBarRef = useRef(null);
   const lastSavedRef = useRef(0);
   const watchRecordedRef = useRef(false);
   const hideTimerRef = useRef(null);
+  const bufferingTimerRef = useRef(null);
+  const seekingTimerRef = useRef(null);
+  const flashTimerRef = useRef(null);
   const persistProgressRef = useRef(null);
   const pendingSeekRef = useRef(0);
   const pendingResumePlayRef = useRef(false);
@@ -96,7 +108,10 @@ export default function VideoPlayer({
   const pointerTypeRef = useRef('mouse');
   const wasControlsHiddenOnDownRef = useRef(false);
   const controlsInteractingRef = useRef(false);
+  const isScrubbingRef = useRef(false);
   const prevTargetKeyRef = useRef('');
+
+  const canControlVolume = useMemo(() => supportsProgrammaticVolume(), []);
 
   const [selectedIndex, setSelectedIndex] = useState(() => pickPreferredSourceIndex(sources));
   const [qualityNotice, setQualityNotice] = useState('');
@@ -118,6 +133,13 @@ export default function VideoPlayer({
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [hasCanPlay, setHasCanPlay] = useState(false);
+  const [showBufferingSpinner, setShowBufferingSpinner] = useState(false);
+  const [showSeekingSpinner, setShowSeekingSpinner] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
+  const [hoverSeek, setHoverSeek] = useState({ visible: false, time: 0, pct: 0 });
+  const [playPauseFlash, setPlayPauseFlash] = useState(null);
 
   const [errorMsg, setErrorMsg] = useState(null);
   const [unsupportedFormat, setUnsupportedFormat] = useState(false);
@@ -252,20 +274,69 @@ export default function VideoPlayer({
     onProviderError,
   ]);
 
+  const clearBufferingIndicator = useCallback(() => {
+    clearTimeout(bufferingTimerRef.current);
+    bufferingTimerRef.current = null;
+    setShowBufferingSpinner(false);
+  }, []);
+
+  const startBufferingTimer = useCallback(() => {
+    if (bufferingTimerRef.current) return;
+    bufferingTimerRef.current = setTimeout(() => {
+      bufferingTimerRef.current = null;
+      setShowBufferingSpinner(true);
+    }, MOTION_DELAYS_MS.playerBufferingSpinner);
+  }, []);
+
+  const clearSeekingIndicator = useCallback(() => {
+    clearTimeout(seekingTimerRef.current);
+    seekingTimerRef.current = null;
+    setShowSeekingSpinner(false);
+  }, []);
+
+  const startSeekingTimer = useCallback(() => {
+    if (seekingTimerRef.current) return;
+    seekingTimerRef.current = setTimeout(() => {
+      seekingTimerRef.current = null;
+      setShowSeekingSpinner(true);
+    }, 150);
+  }, []);
+
+  const triggerPlayPauseFlash = useCallback((type) => {
+    clearTimeout(flashTimerRef.current);
+    setPlayPauseFlash({ id: Date.now(), type });
+    flashTimerRef.current = setTimeout(() => {
+      flashTimerRef.current = null;
+      setPlayPauseFlash(null);
+    }, Math.min(360, MOTION_DELAYS_MS.playerPlayPauseFlashMax));
+  }, []);
+
   const scheduleHideControls = useCallback(() => {
     clearTimeout(hideTimerRef.current);
     setControlsVisible(true);
-    if (isPlaying && !controlsInteractingRef.current) {
+    if (
+      shouldHidePlayerControls({
+        isPlaying,
+        isScrubbing: isScrubbingRef.current,
+        isKeyboardFocused: controlsInteractingRef.current,
+      })
+    ) {
       hideTimerRef.current = setTimeout(() => {
-        if (!controlsInteractingRef.current) {
+        if (
+          shouldHidePlayerControls({
+            isPlaying: true,
+            isScrubbing: isScrubbingRef.current,
+            isKeyboardFocused: controlsInteractingRef.current,
+          })
+        ) {
           setControlsVisible(false);
         }
-      }, 2600);
+      }, MOTION_DELAYS_MS.playerControlsHide);
     }
   }, [isPlaying]);
 
   const hideControlsNow = useCallback(() => {
-    if (controlsInteractingRef.current) return;
+    if (controlsInteractingRef.current || isScrubbingRef.current) return;
     clearTimeout(hideTimerRef.current);
     if (isPlaying) {
       setControlsVisible(false);
@@ -278,10 +349,26 @@ export default function VideoPlayer({
     setControlsVisible(true);
   }, []);
 
-  const handleControlBlur = useCallback(() => {
-    controlsInteractingRef.current = false;
-    scheduleHideControls();
-  }, [scheduleHideControls]);
+  const handleControlBlur = useCallback(
+    (e) => {
+      if (e?.currentTarget && e?.relatedTarget && e.currentTarget.contains(e.relatedTarget)) {
+        return;
+      }
+      controlsInteractingRef.current = false;
+      scheduleHideControls();
+    },
+    [scheduleHideControls]
+  );
+
+  // Clear every presentation timer on unmount
+  useEffect(() => {
+    return () => {
+      clearTimeout(hideTimerRef.current);
+      clearTimeout(bufferingTimerRef.current);
+      clearTimeout(seekingTimerRef.current);
+      clearTimeout(flashTimerRef.current);
+    };
+  }, []);
 
   const handlePointerMove = useCallback(
     (e) => {
@@ -304,6 +391,9 @@ export default function VideoPlayer({
     setErrorMsg(null);
     setUnsupportedFormat(false);
     setLoading(true);
+    setHasCanPlay(false);
+    clearBufferingIndicator();
+    clearSeekingIndicator();
     setIsPlaying(false);
     setIsEnded(false);
     setResumedFrom(null);
@@ -548,14 +638,16 @@ export default function VideoPlayer({
     setIsEnded(false);
     try {
       if (video.paused || video.ended) {
+        triggerPlayPauseFlash('play');
         await video.play();
       } else {
+        triggerPlayPauseFlash('pause');
         video.pause();
       }
     } catch {
       // Autoplay or user gesture block ignored
     }
-  }, [errorMsg]);
+  }, [errorMsg, triggerPlayPauseFlash]);
 
   const seekTo = useCallback((nextTime) => {
     const video = videoRef.current;
@@ -726,7 +818,31 @@ export default function VideoPlayer({
     handleAudioChange(value);
   };
 
-  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const displayTime = isScrubbing ? scrubTime : currentTime;
+  const progressPct = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0;
+  const overlayState = resolvePlayerOverlayState({
+    errorMsg,
+    unsupportedFormat,
+    audioSwitching,
+    qualitySwitching: Boolean(qualityNotice && qualityNotice.toLowerCase().includes('switching')),
+    initialLoading: !hasCanPlay && loading,
+    showBufferingSpinner,
+    showSeekingSpinner,
+  });
+
+  const updateSeekPreview = (clientX) => {
+    const rect = seekBarRef.current?.getBoundingClientRect?.();
+    if (!rect || rect.width <= 0 || duration <= 0) return null;
+    const nextTime = computeSeekTimeFromPointer({
+      clientX,
+      rectLeft: rect.left,
+      rectWidth: rect.width,
+      duration,
+    });
+    const pct = Math.max(0, Math.min(100, (nextTime / duration) * 100));
+    setHoverSeek({ visible: true, time: nextTime, pct });
+    return nextTime;
+  };
 
   return (
     <div
@@ -775,12 +891,35 @@ export default function VideoPlayer({
               togglePlay();
             }}
             onDoubleClick={toggleFullscreen}
-            onLoadStart={() => setLoading(true)}
-            onWaiting={() => setLoading(true)}
-            onCanPlay={() => setLoading(false)}
+            onLoadStart={() => {
+              setLoading(true);
+              setHasCanPlay(false);
+            }}
+            onWaiting={() => {
+              setLoading(true);
+              if (hasCanPlay) startBufferingTimer();
+            }}
+            onStalled={() => {
+              if (hasCanPlay) startBufferingTimer();
+            }}
+            onSeeking={() => {
+              startSeekingTimer();
+            }}
+            onSeeked={() => {
+              clearSeekingIndicator();
+            }}
+            onCanPlay={() => {
+              setLoading(false);
+              setHasCanPlay(true);
+              clearBufferingIndicator();
+              clearSeekingIndicator();
+            }}
             onPlaying={() => {
               setIsPlaying(true);
               setLoading(false);
+              setHasCanPlay(true);
+              clearBufferingIndicator();
+              clearSeekingIndicator();
               scheduleHideControls();
             }}
             onPlay={() => {
@@ -833,23 +972,61 @@ export default function VideoPlayer({
           </video>
         )}
 
-        {/* Loading Overlay */}
-        {(loading || audioSwitching) && !errorMsg && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/55 backdrop-blur-[2px]">
+        {/* Distinct Media Status Overlays (initial-load / buffering / seeking / switching) */}
+        {overlayState === 'initial-load' && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/45">
             <Loader2 className="w-10 h-10 text-[#E50914] animate-spin mb-2" />
             <span className="text-xs sm:text-sm text-[#E5E5E5] font-medium">
-              {audioSwitching ? 'Switching audio language...' : 'Buffering stream...'}
+              Loading stream...
             </span>
           </div>
         )}
 
+        {overlayState === 'buffering' && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/25">
+            <Loader2 className="w-9 h-9 text-white animate-spin mb-1.5" />
+            <span className="text-xs text-[#E5E5E5] font-medium">
+              Buffering...
+            </span>
+          </div>
+        )}
+
+        {overlayState === 'seeking' && (
+          <div className="pointer-events-none absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 border border-white/15 text-[11px] text-white">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <span>Seeking...</span>
+          </div>
+        )}
+
+        {overlayState === 'switching' && (
+          <div className="pointer-events-none absolute top-3 left-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/75 border border-white/15 text-xs text-white font-medium">
+            <Loader2 className="w-3.5 h-3.5 text-[#E50914] animate-spin" />
+            <span>{audioSwitching ? 'Switching audio language...' : qualityNotice}</span>
+          </div>
+        )}
+
+        {/* Brief non-blocking centered play/pause flash (<400ms) */}
+        {playPauseFlash && !errorMsg && (
+          <div
+            key={playPauseFlash.id}
+            aria-hidden="true"
+            className="cinova-player-flash pointer-events-none absolute inset-0 z-10 m-auto w-16 h-16 rounded-full bg-black/55 border border-white/20 text-white flex items-center justify-center"
+          >
+            {playPauseFlash.type === 'play' ? (
+              <Play className="w-7 h-7 fill-current ml-0.5" />
+            ) : (
+              <Pause className="w-7 h-7 fill-current" />
+            )}
+          </div>
+        )}
+
         {/* Center Apple TV x Netflix White Circular Play Trigger when Paused */}
-        {!loading && !isPlaying && !isEnded && !errorMsg && (
+        {overlayState === 'idle' && !loading && !isPlaying && !isEnded && !errorMsg && (
           <button
             type="button"
             onClick={togglePlay}
             aria-label="Play video"
-            className="absolute inset-0 z-20 m-auto w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] rounded-full bg-white hover:bg-white/92 text-black flex items-center justify-center shadow-2xl transition transform hover:scale-105 cursor-pointer"
+            className="cinova-press-icon absolute inset-0 z-20 m-auto w-[72px] h-[72px] sm:w-[88px] sm:h-[88px] rounded-full bg-white hover:bg-white/92 text-black flex items-center justify-center shadow-2xl transition cursor-pointer"
           >
             <Play className="w-7 h-7 sm:w-9 sm:h-9 fill-current ml-1" />
           </button>
@@ -900,45 +1077,104 @@ export default function VideoPlayer({
           </div>
         )}
 
-        {/* Custom Bottom Overlay Controls */}
+        {/* Custom Bottom Overlay Controls (150ms fade in, 300ms fade out after 3s idle) */}
         {!errorMsg && !unsupportedFormat && (
           <div
-            className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 sm:px-5 pt-6 sm:pt-10 pb-2 sm:pb-3 transition-opacity duration-300 ${
-              controlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
-            }`}
+            data-visible={controlsVisible || !isPlaying || isScrubbing ? 'true' : 'false'}
+            onFocusCapture={handleControlFocus}
+            onBlurCapture={handleControlBlur}
+            className="cinova-player-controls pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 sm:px-5 pt-6 sm:pt-10 pb-2 sm:pb-3"
           >
-            {/* Progress / Seek Bar */}
+            {/* Progress / Seek Bar (44px touch target, scaleY thicken, zero-easing thumb, preview time) */}
             <div
-              className={`relative w-full h-4 flex items-center group/seek mb-1.5 sm:mb-2 ${
-                controlsVisible || !isPlaying ? 'pointer-events-auto' : 'pointer-events-none'
+              ref={seekBarRef}
+              data-scrubbing={isScrubbing ? 'true' : 'false'}
+              onPointerMove={(e) => {
+                if (isScrubbing) {
+                  const next = updateSeekPreview(e.clientX);
+                  if (next !== null) setScrubTime(next);
+                } else if (e.pointerType === 'mouse') {
+                  updateSeekPreview(e.clientX);
+                }
+              }}
+              onPointerLeave={() => {
+                if (!isScrubbing) {
+                  setHoverSeek((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+                }
+              }}
+              className={`cinova-seek-root relative w-full min-h-[44px] h-11 flex items-center mb-0.5 ${
+                controlsVisible || !isPlaying || isScrubbing ? 'pointer-events-auto' : 'pointer-events-none'
               }`}
             >
-              <div className="absolute inset-x-0 h-[5px] rounded-full bg-white/20 overflow-hidden">
+              {duration > 0 && (
                 <div
-                  className="h-full bg-white/[0.28] rounded-full transition-all"
+                  data-visible={hoverSeek.visible || isScrubbing ? 'true' : 'false'}
+                  style={{ left: `${isScrubbing ? progressPct : hoverSeek.pct}%` }}
+                  className="cinova-seek-preview absolute -top-5 px-2 py-0.5 rounded bg-black/85 border border-white/15 text-[11px] font-semibold text-white tabular-nums whitespace-nowrap"
+                >
+                  {formatTime(isScrubbing ? scrubTime : hoverSeek.time)}
+                </div>
+              )}
+
+              <div className="cinova-seek-track absolute inset-x-0 h-[8px] rounded-full bg-white/20 overflow-hidden">
+                <div
+                  className="h-full bg-white/[0.28] rounded-full"
                   style={{ width: `${bufferedPct}%` }}
                 />
                 <div
-                  className="h-full bg-white rounded-full absolute top-0 left-0"
+                  className="cinova-seek-fill h-full bg-white rounded-full absolute top-0 left-0"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
+
+              <span
+                aria-hidden="true"
+                style={{ left: `${progressPct}%` }}
+                className="cinova-seek-thumb pointer-events-none absolute top-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-md"
+              />
+
               <input
                 type="range"
                 min={0}
                 max={duration || 0}
                 step={0.5}
-                value={currentTime}
-                onChange={(e) => seekTo(Number(e.target.value))}
+                value={displayTime}
+                onPointerDown={(e) => {
+                  isScrubbingRef.current = true;
+                  setIsScrubbing(true);
+                  clearTimeout(hideTimerRef.current);
+                  setControlsVisible(true);
+                  const next = updateSeekPreview(e.clientX);
+                  setScrubTime(next !== null ? next : currentTime);
+                }}
+                onPointerUp={() => {
+                  if (isScrubbingRef.current) {
+                    isScrubbingRef.current = false;
+                    setIsScrubbing(false);
+                    setHoverSeek((prev) => ({ ...prev, visible: false }));
+                    scheduleHideControls();
+                  }
+                }}
+                onPointerCancel={() => {
+                  isScrubbingRef.current = false;
+                  setIsScrubbing(false);
+                  setHoverSeek((prev) => ({ ...prev, visible: false }));
+                  scheduleHideControls();
+                }}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setScrubTime(val);
+                  seekTo(val);
+                }}
                 aria-label="Seek video position"
-                className="relative z-10 w-full h-4 opacity-0 cursor-pointer"
+                className="relative z-10 w-full h-11 opacity-0 cursor-pointer"
               />
             </div>
 
             {/* Control Row */}
             <div
               className={`flex items-center justify-between gap-1 sm:gap-2 min-w-0 text-xs text-white ${
-                controlsVisible || !isPlaying ? 'pointer-events-auto' : 'pointer-events-none'
+                controlsVisible || !isPlaying || isScrubbing ? 'pointer-events-auto' : 'pointer-events-none'
               }`}
             >
               <div className="flex items-center gap-0.5 sm:gap-2.5 min-w-0">
@@ -946,20 +1182,22 @@ export default function VideoPlayer({
                   type="button"
                   onClick={togglePlay}
                   aria-label={isPlaying ? 'Pause' : 'Play'}
-                  className="p-1.5 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
+                  className="cinova-press-icon p-2 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
                 >
-                  {isPlaying ? (
-                    <Pause className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
-                  ) : (
-                    <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
-                  )}
+                  <span key={isPlaying ? 'pause' : 'play'} className="cinova-player-icon-swap inline-flex">
+                    {isPlaying ? (
+                      <Pause className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                    ) : (
+                      <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                    )}
+                  </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => skipBy(-10)}
                   aria-label="Rewind 10 seconds"
-                  className="p-1.5 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
+                  className="cinova-press-icon p-2 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
                 </button>
@@ -968,43 +1206,50 @@ export default function VideoPlayer({
                   type="button"
                   onClick={() => skipBy(10)}
                   aria-label="Forward 10 seconds"
-                  className="p-1.5 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
+                  className="cinova-press-icon p-2 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
                 >
                   <RotateCw className="w-4 h-4" />
                 </button>
 
-                {/* Volume Controls */}
+                {/* Volume Controls (volume slider hidden on iOS where browser ignores video.volume) */}
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setIsMuted((m) => !m)}
                     aria-label={isMuted || volume === 0 ? 'Unmute' : 'Mute'}
-                    className="p-1.5 rounded-md hover:bg-white/15 transition cursor-pointer"
+                    className="cinova-press-icon p-2 rounded-md hover:bg-white/15 transition cursor-pointer"
                   >
-                    {isMuted || volume === 0 ? (
-                      <VolumeX className="w-4 h-4 text-[#E50914]" />
-                    ) : (
-                      <Volume2 className="w-4 h-4" />
-                    )}
+                    <span
+                      key={isMuted || volume === 0 ? 'muted' : 'unmuted'}
+                      className="cinova-player-icon-swap inline-flex"
+                    >
+                      {isMuted || volume === 0 ? (
+                        <VolumeX className="w-4 h-4 text-[#E50914]" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
+                    </span>
                   </button>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={isMuted ? 0 : volume}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setVolume(val);
-                      setIsMuted(val === 0);
-                    }}
-                    aria-label="Volume"
-                    className="hidden sm:block w-16 md:w-20 accent-[#E50914] cursor-pointer"
-                  />
+                  {canControlVolume && (
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={isMuted ? 0 : volume}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setVolume(val);
+                        setIsMuted(val === 0);
+                      }}
+                      aria-label="Volume"
+                      className="hidden sm:block w-16 md:w-20 accent-[#E50914] cursor-pointer"
+                    />
+                  )}
                 </div>
 
                 <span className="text-[11px] sm:text-xs font-semibold text-[rgba(235,235,245,0.72)] tabular-nums whitespace-nowrap shrink-0 ml-1">
-                  {formatTime(currentTime)} / {duration > 0 ? `-${formatTime(Math.max(0, duration - currentTime))}` : '0:00'}
+                  {formatTime(displayTime)} / {duration > 0 ? `-${formatTime(Math.max(0, duration - displayTime))}` : '0:00'}
                 </span>
               </div>
 
@@ -1014,7 +1259,7 @@ export default function VideoPlayer({
                     type="button"
                     onClick={onNextEpisode}
                     aria-label="Play next episode"
-                    className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded bg-white/15 hover:bg-[#E50914] text-white font-semibold transition cursor-pointer"
+                    className="cinova-press-btn inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded bg-white/15 hover:bg-[#E50914] text-white font-semibold transition cursor-pointer"
                   >
                     <SkipForward className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Next Ep</span>
@@ -1031,7 +1276,7 @@ export default function VideoPlayer({
                     aria-label="Audio language"
                     className={`${
                       effectiveFullscreen ? 'block' : 'hidden sm:block'
-                    } rounded-full bg-white/[0.12] border border-white/[0.16] px-3 py-1 text-[11px] font-semibold text-white focus:outline-none focus:border-white/50 disabled:opacity-50 max-w-[132px] truncate`}
+                    } rounded-full bg-white/[0.12] border border-white/[0.16] px-3 py-1 text-[11px] font-semibold text-white focus:outline-none focus:border-white/50 disabled:opacity-50 max-w-[164px] whitespace-nowrap shrink-0`}
                   >
                     {(hasAudioDubs ? audioDubs : audioTracks).map((item) => {
                       const val = hasAudioDubs ? item.subjectId : item.id;
@@ -1063,13 +1308,18 @@ export default function VideoPlayer({
                   type="button"
                   onClick={toggleFullscreen}
                   aria-label={effectiveFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-                  className="p-1.5 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
+                  className="cinova-press-icon p-2 shrink-0 rounded-md hover:bg-white/15 transition cursor-pointer"
                 >
-                  {effectiveFullscreen ? (
-                    <Minimize2 className="w-4 h-4" />
-                  ) : (
-                    <Maximize2 className="w-4 h-4" />
-                  )}
+                  <span
+                    key={effectiveFullscreen ? 'exit-fs' : 'enter-fs'}
+                    className="cinova-player-icon-swap inline-flex"
+                  >
+                    {effectiveFullscreen ? (
+                      <Minimize2 className="w-4 h-4" />
+                    ) : (
+                      <Maximize2 className="w-4 h-4" />
+                    )}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1101,9 +1351,18 @@ export default function VideoPlayer({
                 <button
                   type="button"
                   onClick={onFallbackToTrailer}
-                  className="px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
+                  className="cinova-press-btn px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
                 >
                   Watch Official Trailer Instead
+                </button>
+              )}
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="cinova-press-btn px-4 py-2 rounded-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Back
                 </button>
               )}
             </div>

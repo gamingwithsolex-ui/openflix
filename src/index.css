@@ -1,4 +1,9 @@
 @import "tailwindcss";
+@import "./styles/motion-tokens.css";
+@import "./styles/motion-overlays.css";
+@import "./styles/motion-interactions.css";
+@import "./styles/motion-player.css";
+@import "./styles/motion-feedback.css";
 @source not "../native-android";
 
 @theme {

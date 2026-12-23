@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   ChevronLeft,
@@ -38,11 +39,14 @@ import {
 } from '../utils/mobileFullscreen';
 import EpisodeNavigatorPanel from './EpisodeNavigatorPanel';
 import VideoPlayer from './VideoPlayer';
+import { useOverlayLifecycle } from '../hooks/useOverlayLifecycle';
 
 const PROGRESS_INTERVAL_MS = 20000;
 
 export default function TrailerPlayer({
   target,
+  open = true,
+  phase = 'enter',
   region = 'US',
   preferences = {},
   getEpisodeProgress,
@@ -73,6 +77,7 @@ export default function TrailerPlayer({
 
   const embedStageRef = useRef(null);
   const embedIframeRef = useRef(null);
+  const dialogRef = useRef(null);
   const serverWatchdogRef = useRef(null);
   const embedFsTimerRef = useRef(null);
   const [embedFsBtnVisible, setEmbedFsBtnVisible] = useState(true);
@@ -163,27 +168,24 @@ export default function TrailerPlayer({
     setPlaybackMode(target?.preferredMode === 'trailer' ? 'trailer' : 'stream');
   }, [target?.id, target?.mediaType, target?.season, target?.episode, target?.preferredMode]);
 
-  useEffect(() => {
-    if (!target) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+  const handleOverlayEscape = useCallback(() => {
+    if (episodesPanelOpen) {
+      setEpisodesPanelOpen(false);
+    } else if (embedPseudoFullscreen) {
+      setEmbedPseudoFullscreen(false);
+    } else {
+      onClose();
+    }
+    return true;
+  }, [episodesPanelOpen, embedPseudoFullscreen, onClose]);
 
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape' && episodesPanelOpen) {
-        setEpisodesPanelOpen(false);
-      } else if (e.key === 'Escape' && embedPseudoFullscreen) {
-        setEmbedPseudoFullscreen(false);
-      } else if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [target, onClose, embedPseudoFullscreen, episodesPanelOpen]);
+  const { dataPhase } = useOverlayLifecycle({
+    open: Boolean(target) && open,
+    phase,
+    onClose,
+    onEscape: handleOverlayEscape,
+    dialogRef,
+  });
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -819,11 +821,14 @@ export default function TrailerPlayer({
     streamData.sources.length > 0 &&
     activeEmbedProvider?.id === 'stream';
 
-  return (
+  const modalNode = (
     <div
-      className="fixed inset-0 z-50 bg-[#141414] flex flex-col w-full h-[100dvh] overflow-hidden"
+      ref={dialogRef}
+      data-phase={dataPhase}
+      className="fixed inset-0 z-50 bg-[#141414] flex flex-col w-full h-[100dvh] overflow-hidden cinova-overlay-fullscreen"
       role="dialog"
       aria-modal="true"
+      aria-hidden={dataPhase === 'exit' ? 'true' : undefined}
       aria-label={`Player and watch options for ${target.title}`}
     >
       <div
@@ -1023,6 +1028,7 @@ export default function TrailerPlayer({
                     <div className={isEmbedFullscreen ? 'w-full' : 'w-full max-w-[calc((max(100dvh,540px)-11rem)*16/9)] mx-auto'}>
                     <VideoPlayer
                       target={playerTarget}
+                      onBack={onClose}
                       sources={streamData.sources}
                       subtitles={streamData.subtitles}
                       audioDubs={audioDubs}
@@ -1496,4 +1502,6 @@ export default function TrailerPlayer({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

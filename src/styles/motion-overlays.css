@@ -1,0 +1,173 @@
+/* Phase 3A shared overlay & modal transitions.
+ * Driven strictly by central custom properties from src/styles/motion-tokens.css.
+ * Transitions (not keyframes) are used so reopening mid-exit reverses smoothly from current state.
+ */
+
+.cinova-overlay-backdrop {
+  background-color: var(--motion-backdrop-color);
+  backdrop-filter: blur(var(--motion-backdrop-blur));
+  -webkit-backdrop-filter: blur(var(--motion-backdrop-blur));
+  opacity: 0;
+  transition: opacity var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-overlay-backdrop[data-phase="enter"] {
+  opacity: 1;
+  transition: opacity var(--motion-duration-overlay-in) var(--motion-ease-enter);
+}
+
+.cinova-overlay-backdrop[data-phase="exit"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+/* Standard centered modal panel (smooth spring enter, reversed overlay-out exit) */
+.cinova-overlay-panel {
+  opacity: 0;
+  transform: translate3d(0, var(--motion-offset-modal), 0) scale(var(--motion-scale-modal-start));
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-overlay-panel[data-phase="enter"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    opacity var(--motion-duration-overlay-in) var(--motion-ease-enter),
+    transform var(--motion-spring-smooth-settling) var(--motion-ease-smooth);
+}
+
+.cinova-overlay-panel[data-phase="exit"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, var(--motion-offset-modal), 0) scale(var(--motion-scale-modal-start));
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+/* Bottom sheet on mobile (<640px), centered modal on >=640px (AuthModal) */
+.cinova-overlay-sheet {
+  opacity: 0;
+  transform: translate3d(0, 100%, 0);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-overlay-sheet[data-phase="enter"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--motion-duration-overlay-in) var(--motion-ease-enter),
+    transform var(--motion-spring-sheet-settling) var(--motion-ease-sheet);
+}
+
+.cinova-overlay-sheet[data-phase="exit"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, 100%, 0);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-overlay-sheet[data-dragging="true"] {
+  transition: none !important;
+  will-change: transform;
+}
+
+@media (min-width: 640px) {
+  .cinova-overlay-sheet {
+    transform: translate3d(0, var(--motion-offset-modal), 0) scale(var(--motion-scale-modal-start));
+  }
+
+  .cinova-overlay-sheet[data-phase="enter"] {
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      opacity var(--motion-duration-overlay-in) var(--motion-ease-enter),
+      transform var(--motion-spring-smooth-settling) var(--motion-ease-smooth);
+  }
+
+  .cinova-overlay-sheet[data-phase="exit"] {
+    transform: translate3d(0, var(--motion-offset-modal), 0) scale(var(--motion-scale-modal-start));
+  }
+}
+
+/* Fullscreen dialog overlay (TrailerPlayer) — opacity only so fixed viewport never shifts */
+.cinova-overlay-fullscreen {
+  opacity: 0;
+  transition: opacity var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-overlay-fullscreen[data-phase="enter"] {
+  opacity: 1;
+  transition: opacity var(--motion-duration-overlay-in) var(--motion-ease-enter);
+}
+
+.cinova-overlay-fullscreen[data-phase="exit"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+/* Mobile-only sheet overlay inside TrailerPlayer (EpisodeNavigatorPanel) */
+.cinova-sheet-mobile-only {
+  opacity: 0;
+  transform: translate3d(0, 100%, 0);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-sheet-mobile-only[data-phase="enter"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--motion-duration-overlay-in) var(--motion-ease-enter),
+    transform var(--motion-spring-sheet-settling) var(--motion-ease-sheet);
+}
+
+.cinova-sheet-mobile-only[data-phase="exit"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, 100%, 0);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+@media (min-width: 1024px) {
+  .cinova-sheet-mobile-only,
+  .cinova-sheet-mobile-only[data-phase="enter"],
+  .cinova-sheet-mobile-only[data-phase="exit"] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+/* Reduced motion: opacity only <= 150ms, no transform/scale/blur */
+@media (prefers-reduced-motion: reduce) {
+  .cinova-overlay-backdrop,
+  .cinova-overlay-backdrop[data-phase="enter"],
+  .cinova-overlay-backdrop[data-phase="exit"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .cinova-overlay-panel,
+  .cinova-overlay-panel[data-phase="enter"],
+  .cinova-overlay-panel[data-phase="exit"],
+  .cinova-overlay-sheet,
+  .cinova-overlay-sheet[data-phase="enter"],
+  .cinova-overlay-sheet[data-phase="exit"],
+  .cinova-sheet-mobile-only,
+  .cinova-sheet-mobile-only[data-phase="enter"],
+  .cinova-sheet-mobile-only[data-phase="exit"] {
+    transform: none !important;
+    transition: opacity var(--motion-duration-overlay-out) var(--motion-ease-standard);
+  }
+}

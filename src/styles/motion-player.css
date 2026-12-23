@@ -1,0 +1,140 @@
+/* Phase 4 player presentation transitions.
+ * Driven strictly by central tokens from src/styles/motion-tokens.css.
+ * Animates transform and opacity only; honors prefers-reduced-motion.
+ */
+
+/* Controls bar: instant 150ms fade in, calm 300ms fade out */
+.cinova-player-controls {
+  opacity: 0;
+  transition: opacity var(--motion-duration-player-controls-out) var(--motion-ease-exit);
+}
+
+.cinova-player-controls[data-visible="true"] {
+  opacity: 1;
+  transition: opacity var(--motion-duration-micro) var(--motion-ease-enter);
+}
+
+/* Brief non-blocking centered play/pause flash (<400ms) */
+@keyframes cinovaPlayPauseFlash {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  28% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
+.cinova-player-flash {
+  pointer-events: none;
+  animation: cinovaPlayPauseFlash 360ms var(--motion-ease-standard) forwards;
+}
+
+/* 150ms icon cross-fade for play/pause, mute, fullscreen toggles */
+@keyframes cinovaPlayerIconFade {
+  from {
+    opacity: 0.25;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cinova-player-icon-swap {
+  animation: cinovaPlayerIconFade var(--motion-duration-micro) var(--motion-ease-standard) both;
+}
+
+/* Seek bar: 44px touch target, thickens via scaleY (never animates height) */
+.cinova-seek-track {
+  transform: scaleY(0.625);
+  transform-origin: center;
+  transition: transform var(--motion-duration-micro) var(--motion-ease-standard);
+}
+
+.cinova-seek-root:hover .cinova-seek-track,
+.cinova-seek-root[data-scrubbing="true"] .cinova-seek-track,
+.cinova-seek-root:focus-within .cinova-seek-track {
+  transform: scaleY(1);
+}
+
+/* Seek thumb: follows pointer/finger with zero easing; fades in on hover/drag/focus */
+.cinova-seek-thumb {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.75);
+  transition: opacity var(--motion-duration-micro) var(--motion-ease-standard);
+}
+
+.cinova-seek-root:hover .cinova-seek-thumb,
+.cinova-seek-root[data-scrubbing="true"] .cinova-seek-thumb,
+.cinova-seek-root:focus-within .cinova-seek-thumb {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.cinova-seek-root[data-scrubbing="true"] .cinova-seek-thumb,
+.cinova-seek-root[data-scrubbing="true"] .cinova-seek-fill {
+  transition: none !important;
+}
+
+/* Small preview tooltip above seek bar while hovering/scrubbing */
+.cinova-seek-preview {
+  opacity: 0;
+  transform: translate(-50%, var(--motion-offset-menu));
+  transition:
+    opacity var(--motion-duration-micro) var(--motion-ease-standard),
+    transform var(--motion-duration-micro) var(--motion-ease-standard);
+  pointer-events: none;
+}
+
+.cinova-seek-preview[data-visible="true"] {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* Player menu popover (4px offset from trigger) */
+.cinova-player-menu {
+  opacity: 0;
+  transform: translate3d(0, var(--motion-offset-menu), 0);
+  transition:
+    opacity var(--motion-duration-overlay-out) var(--motion-ease-exit),
+    transform var(--motion-duration-overlay-out) var(--motion-ease-exit);
+}
+
+.cinova-player-menu[data-open="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--motion-duration-micro) var(--motion-ease-enter),
+    transform var(--motion-duration-standard) var(--motion-ease-standard);
+}
+
+/* Reduced motion: opacity only <= 150ms, no scale or translation */
+@media (prefers-reduced-motion: reduce) {
+  .cinova-player-controls,
+  .cinova-player-controls[data-visible="true"],
+  .cinova-seek-track,
+  .cinova-seek-thumb,
+  .cinova-seek-preview,
+  .cinova-player-menu,
+  .cinova-player-menu[data-open="true"] {
+    transform: none !important;
+    transition: opacity var(--motion-duration-overlay-out) var(--motion-ease-standard) !important;
+  }
+
+  .cinova-seek-thumb,
+  .cinova-seek-root:hover .cinova-seek-thumb,
+  .cinova-seek-root[data-scrubbing="true"] .cinova-seek-thumb,
+  .cinova-seek-root:focus-within .cinova-seek-thumb {
+    transform: translate(-50%, -50%) !important;
+  }
+
+  .cinova-player-flash {
+    animation: cinovaPlayerIconFade var(--motion-duration-overlay-out) var(--motion-ease-standard) forwards;
+    transform: none !important;
+  }
+}

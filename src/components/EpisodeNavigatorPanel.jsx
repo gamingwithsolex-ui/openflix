@@ -1,6 +1,30 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Film, Loader2, Play, RefreshCw, X } from 'lucide-react';
 import { getImageUrl, IMAGE_SIZES } from '../services/tmdbService';
+import { useOverlayLifecycle, useOverlayPresence } from '../hooks/useOverlayLifecycle';
+
+function useIsMobileSheet() {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 1023px)').matches
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mql = window.matchMedia('(max-width: 1023px)');
+    const onChange = (e) => setIsMobile(e.matches);
+    setIsMobile(mql.matches);
+    if (mql.addEventListener) {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    mql.addListener?.(onChange);
+    return () => mql.removeListener?.(onChange);
+  }, []);
+
+  return isMobile;
+}
 
 export default function EpisodeNavigatorPanel({
   open,
@@ -19,7 +43,23 @@ export default function EpisodeNavigatorPanel({
   isEpisodeWatched,
   target,
 }) {
-  if (!open) return null;
+  const isMobileSheet = useIsMobileSheet();
+  const presence = useOverlayPresence(open);
+  const sheetRef = useRef(null);
+
+  const { dataPhase } = useOverlayLifecycle({
+    open: presence.open && isMobileSheet,
+    phase: presence.phase,
+    onClose,
+    lockScroll: false,
+    managesInert: false,
+    trapFocus: isMobileSheet,
+    dialogRef: sheetRef,
+  });
+
+  if (!presence.mounted) return null;
+
+  const panelPhase = isMobileSheet ? dataPhase : presence.open ? 'enter' : 'exit';
 
   const orderedSeasons = [...(Array.isArray(seasons) ? seasons : [])]
     .filter((s) => s && Number.isInteger(Number(s.season_number)) && Number(s.season_number) >= 0)
@@ -34,14 +74,22 @@ export default function EpisodeNavigatorPanel({
     <>
       {/* Mobile backdrop */}
       <div
-        onClick={onClose}
-        className="lg:hidden fixed inset-0 z-30 bg-black/70 backdrop-blur-[2px]"
+        onClick={() => {
+          if (panelPhase !== 'exit') onClose();
+        }}
+        data-phase={panelPhase}
+        className="lg:hidden fixed inset-0 z-30 cinova-overlay-backdrop"
         aria-hidden="true"
       />
 
       <aside
+        ref={sheetRef}
+        data-phase={panelPhase}
+        role={isMobileSheet ? 'dialog' : undefined}
+        aria-modal={isMobileSheet ? 'true' : undefined}
+        aria-hidden={panelPhase === 'exit' ? 'true' : undefined}
         aria-label="Season and episode navigator"
-        className="fixed inset-x-0 bottom-0 z-40 max-h-[78dvh] rounded-t-2xl bg-[#141414] border-t border-white/15 shadow-2xl flex flex-col lg:static lg:z-auto lg:w-88 xl:w-96 lg:max-h-full lg:rounded-none lg:border-t-0 lg:border-l lg:border-white/10 shrink-0"
+        className="fixed inset-x-0 bottom-0 z-40 max-h-[78dvh] rounded-t-2xl bg-[#141414] border-t border-white/15 shadow-2xl flex flex-col cinova-sheet-mobile-only lg:static lg:z-auto lg:w-88 xl:w-96 lg:max-h-full lg:rounded-none lg:border-t-0 lg:border-l lg:border-white/10 shrink-0"
       >
         {/* Header & Season Selector */}
         <div className="p-3.5 sm:p-4 bg-[#080808] border-b border-white/10 flex flex-col gap-2.5 shrink-0">

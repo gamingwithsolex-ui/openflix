@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Calendar,
   Check,
@@ -24,9 +25,12 @@ import { getPlaybackProgress } from '../services/storageService';
 import { resolveStreamingSources } from '../services/streamingService';
 import { ModalSkeleton } from './LoadingSkeleton';
 import ErrorState from './ErrorState';
+import { useOverlayLifecycle } from '../hooks/useOverlayLifecycle';
 
 export default function MovieDetailsModal({
   target,
+  open = true,
+  phase = 'enter',
   region = 'US',
   isSaved,
   isLiked,
@@ -47,23 +51,14 @@ export default function MovieDetailsModal({
   const [selectedSeason, setSelectedSeason] = useState(1);
   const [seasonData, setSeasonData] = useState(null);
   const [seasonLoading, setSeasonLoading] = useState(false);
+  const dialogRef = useRef(null);
 
-  // Lock body scroll & close on Escape
-  useEffect(() => {
-    if (!target) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [target, onClose]);
+  const { dataPhase } = useOverlayLifecycle({
+    open: Boolean(target) && open,
+    phase,
+    onClose,
+    dialogRef,
+  });
 
   // Fetch title details
   useEffect(() => {
@@ -187,17 +182,23 @@ export default function MovieDetailsModal({
     });
   };
 
-  return (
+  const modalNode = (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/80 backdrop-blur-sm p-2 sm:p-6 md:p-10"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-2 sm:p-6 md:p-10 cinova-overlay-backdrop"
+      data-phase={dataPhase}
       role="dialog"
       aria-modal="true"
+      aria-hidden={dataPhase === 'exit' ? 'true' : undefined}
       aria-label={`${activeItem.title} details`}
-      onClick={onClose}
+      onClick={() => {
+        if (dataPhase !== 'exit') onClose();
+      }}
     >
       <div
+        ref={dialogRef}
+        data-phase={dataPhase}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl rounded-3xl bg-[#141418] border border-white/15 shadow-[0_30px_90px_rgba(0,0,0,0.9)] overflow-hidden my-auto animate-modal-enter"
+        className="relative w-full max-w-4xl rounded-3xl bg-[#141418] border border-white/15 shadow-[0_30px_90px_rgba(0,0,0,0.9)] overflow-hidden my-auto cinova-overlay-panel"
       >
         {/* Close button */}
         <button
@@ -679,6 +680,8 @@ export default function MovieDetailsModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }
 
 function RelatedGrid({ heading, items, onSelect }) {
@@ -731,4 +734,6 @@ function RelatedGrid({ heading, items, onSelect }) {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

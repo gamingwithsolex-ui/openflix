@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   Eye,
@@ -18,8 +19,11 @@ import {
   isFirebaseAuthConfigured,
   isGoogleSignInSupported,
 } from '../services/firebaseClient';
+import { useBottomSheetDrag, useOverlayLifecycle } from '../hooks/useOverlayLifecycle';
 
 export default function AuthModal({
+  open = true,
+  phase = 'enter',
   firebaseConfig,
   initialRecoveryCodes = [],
   initialIdentifier = '',
@@ -51,6 +55,20 @@ export default function AuthModal({
   const [createdAccountMeta, setCreatedAccountMeta] = useState({
     identifier: initialIdentifier || '',
     verificationSent: false,
+  });
+  const sheetRef = useRef(null);
+
+  const { dataPhase, isActive } = useOverlayLifecycle({
+    open,
+    phase,
+    onClose,
+    dialogRef: sheetRef,
+  });
+
+  useBottomSheetDrag({
+    enabled: isActive,
+    sheetRef,
+    onDismiss: onClose,
   });
 
   const firebaseReady = isFirebaseAuthConfigured(firebaseConfig);
@@ -145,20 +163,26 @@ export default function AuthModal({
     }
   };
 
-  return (
+  const modalNode = (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-sm p-0 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto cinova-overlay-backdrop"
+      data-phase={dataPhase}
       role="dialog"
       aria-modal="true"
+      aria-hidden={dataPhase === 'exit' ? 'true' : undefined}
       aria-label="CINOVA Account"
-      onClick={onClose}
+      onClick={() => {
+        if (dataPhase !== 'exit') onClose();
+      }}
     >
       <div
+        ref={sheetRef}
+        data-phase={dataPhase}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md max-h-[94dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[#1C1C1E] border-t border-white/[0.12] sm:border shadow-[0_-10px_40px_rgba(0,0,0,0.65)] sm:shadow-2xl animate-sheet-enter sm:my-auto"
+        className="w-full sm:max-w-md max-h-[94dvh] overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-[#1C1C1E] border-t border-white/[0.12] sm:border shadow-[0_-10px_40px_rgba(0,0,0,0.65)] sm:shadow-2xl cinova-overlay-sheet sm:my-auto safe-bottom"
       >
-        <div className="px-5 pt-2.5 pb-2 sm:pt-5">
-          <div className="w-[38px] h-[5px] rounded-full bg-white/30 mx-auto mb-3 sm:hidden" aria-hidden="true" />
+        <div className="px-5 pt-2.5 pb-2 sm:pt-5" data-sheet-handle="true">
+          <div className="w-[38px] h-[5px] rounded-full bg-white/30 mx-auto mb-3 sm:hidden touch-none" aria-hidden="true" />
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <CinovaWordmark className="mb-3 [&_img]:h-6" />
@@ -519,4 +543,6 @@ export default function AuthModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

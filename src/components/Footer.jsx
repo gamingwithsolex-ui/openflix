@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowUpRight, ChevronDown, Smartphone, X } from 'lucide-react';
 import { FAQ_ITEMS, SITE_URL, TAB_TO_PATH } from '../../shared/seoMetadata.mjs';
 import { openDownloadPageInBrowser } from '../utils/appVersion';
 import { CinovaWordmark } from './Navbar';
+import { useOverlayLifecycle, useOverlayPresence } from '../hooks/useOverlayLifecycle';
 
 const INFO_CONTENT = {
   about: {
@@ -33,6 +35,7 @@ const INFO_CONTENT = {
 export default function Footer({ onNavigate } = {}) {
   const [activeDoc, setActiveDoc] = useState(null);
   const [openFaqIndex, setOpenFaqIndex] = useState(0);
+  const docPresence = useOverlayPresence(activeDoc);
 
   const links = [
     { id: 'about', label: 'About' },
@@ -175,67 +178,96 @@ export default function Footer({ onNavigate } = {}) {
         </div>
       </footer>
 
-      {activeDoc && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setActiveDoc(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-6 shadow-2xl animate-modal-enter"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-lg font-bold text-white">{activeDoc.title}</h3>
-              <button
-                type="button"
-                onClick={() => setActiveDoc(null)}
-                aria-label="Close dialog"
-                className="p-1.5 rounded-full hover:bg-white/10 text-[#B3B3B3] hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-sm text-[#B3B3B3] leading-relaxed">{activeDoc.body}</p>
-            {activeDoc.email && (
-              <div className="mt-4 pt-4 border-t border-white/10">
-                <a
-                  href={`mailto:${activeDoc.email}`}
-                  className="inline-flex items-center gap-2 text-sm font-semibold text-[#E50914] hover:text-[#ff4d57] transition break-all"
-                >
-                  <span>{activeDoc.email}</span>
-                  <ArrowUpRight className="w-4 h-4 shrink-0" />
-                </a>
-              </div>
-            )}
-            {activeDoc.id === 'about' && (
-              <div className="mt-5 pt-4 border-t border-white/10">
-                <a
-                  href={TAB_TO_PATH.download || '/download'}
-                  onClick={(e) => {
-                    if (onNavigate) {
-                      e.preventDefault();
-                      setActiveDoc(null);
-                      const res = openDownloadPageInBrowser({
-                        downloadUrl: `${SITE_URL}/download`,
-                        apkUrl: `${SITE_URL}/cinova.apk`,
-                        onInAppNavigate: onNavigate,
-                      });
-                      if (res === 'none') onNavigate('download');
-                    }
-                  }}
-                  className="cinova-shine-btn w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#E50914] hover:bg-[#F40612] text-xs font-bold tracking-wider uppercase text-white transition"
-                >
-                  <Smartphone className="w-4 h-4" />
-                  <span>DOWNLOAD APP</span>
-                  <ArrowUpRight className="w-4 h-4" />
-                </a>
-              </div>
-            )}
-          </div>
-        </div>
+      {docPresence.mounted && docPresence.value && (
+        <FooterInfoDialog
+          doc={docPresence.value}
+          open={docPresence.open}
+          phase={docPresence.phase}
+          onNavigate={onNavigate}
+          onClose={() => setActiveDoc(null)}
+        />
       )}
     </>
   );
+}
+
+function FooterInfoDialog({ doc, open, phase, onNavigate, onClose }) {
+  const dialogRef = useRef(null);
+  const { dataPhase } = useOverlayLifecycle({
+    open,
+    phase,
+    onClose,
+    dialogRef,
+  });
+
+  const modalNode = (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 cinova-overlay-backdrop"
+      data-phase={dataPhase}
+      role="dialog"
+      aria-modal="true"
+      aria-hidden={dataPhase === 'exit' ? 'true' : undefined}
+      aria-label={doc.title}
+      onClick={() => {
+        if (dataPhase !== 'exit') onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        data-phase={dataPhase}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/15 p-6 shadow-2xl cinova-overlay-panel"
+      >
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-lg font-bold text-white">{doc.title}</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="p-1.5 rounded-full hover:bg-white/10 text-[#B3B3B3] hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <p className="text-sm text-[#B3B3B3] leading-relaxed">{doc.body}</p>
+        {doc.email && (
+          <div className="mt-4 pt-4 border-t border-white/10">
+            <a
+              href={`mailto:${doc.email}`}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-[#E50914] hover:text-[#ff4d57] transition break-all"
+            >
+              <span>{doc.email}</span>
+              <ArrowUpRight className="w-4 h-4 shrink-0" />
+            </a>
+          </div>
+        )}
+        {doc.id === 'about' && (
+          <div className="mt-5 pt-4 border-t border-white/10">
+            <a
+              href={TAB_TO_PATH.download || '/download'}
+              onClick={(e) => {
+                if (onNavigate) {
+                  e.preventDefault();
+                  onClose();
+                  const res = openDownloadPageInBrowser({
+                    downloadUrl: `${SITE_URL}/download`,
+                    apkUrl: `${SITE_URL}/cinova.apk`,
+                    onInAppNavigate: onNavigate,
+                  });
+                  if (res === 'none') onNavigate('download');
+                }
+              }}
+              className="cinova-shine-btn w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#E50914] hover:bg-[#F40612] text-xs font-bold tracking-wider uppercase text-white transition"
+            >
+              <Smartphone className="w-4 h-4" />
+              <span>DOWNLOAD APP</span>
+              <ArrowUpRight className="w-4 h-4" />
+            </a>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

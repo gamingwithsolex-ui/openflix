@@ -366,7 +366,7 @@ export default function Hero({
                 onClick={(e) => handleSponsoredLinkClick(e, currentItem.destinationUrl)}
                 aria-label={`${currentItem.ctaLabel} — Opens official ${currentItem.brandName} website`}
                 style={{ '--stagger-delay': '280ms' }}
-                className="animate-cinova-stagger cinova-shine-btn mt-auto sm:mt-6 self-center sm:self-start inline-flex items-center justify-center gap-2 px-6 sm:px-7 py-2.5 sm:py-3 rounded-md bg-[#E50914] hover:bg-[#F40612] text-white font-bold text-xs sm:text-base tracking-[0.12em] uppercase shadow-lg shadow-[#E50914]/30 transition transform active:scale-95 cursor-pointer"
+                className="cinova-press-btn animate-cinova-stagger cinova-shine-btn mt-auto sm:mt-6 self-center sm:self-start inline-flex items-center justify-center gap-2 px-6 sm:px-7 py-2.5 sm:py-3 rounded-md bg-[#E50914] hover:bg-[#F40612] text-white font-bold text-xs sm:text-base tracking-[0.12em] uppercase shadow-lg shadow-[#E50914]/30 cursor-pointer"
               >
                 <span>{currentItem.ctaLabel}</span>
               </a>
@@ -463,7 +463,7 @@ export default function Hero({
               <button
                 type="button"
                 onClick={() => onPlayTrailer({ ...display, preferredMode: 'stream' })}
-                className="flex-1 sm:flex-none h-[50px] whitespace-nowrap inline-flex items-center justify-center gap-2 px-6 sm:px-8 rounded-full bg-white hover:bg-white/92 text-black font-bold text-[17px] sm:text-base shadow-lg transition transform active:scale-95 cursor-pointer"
+                className="cinova-press-btn flex-1 sm:flex-none h-[50px] whitespace-nowrap inline-flex items-center justify-center gap-2 px-6 sm:px-8 rounded-full bg-white hover:bg-white/92 text-black font-bold text-[17px] sm:text-base shadow-lg cursor-pointer"
               >
                 <Play className="w-[18px] h-[18px] fill-current shrink-0" />
                 {streamEnabled ? 'Play' : 'Play trailer'}
@@ -473,7 +473,7 @@ export default function Hero({
                 type="button"
                 onClick={() => onToggleSave(display)}
                 aria-label={saved ? 'Remove from My List' : 'Add to My List'}
-                className={`h-[50px] w-[50px] sm:w-auto sm:px-6 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-full backdrop-blur-md font-semibold text-sm transition border cursor-pointer shrink-0 ${
+                className={`cinova-press-btn h-[50px] w-[50px] sm:w-auto sm:px-6 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-full backdrop-blur-md font-semibold text-sm transition border cursor-pointer shrink-0 ${
                   saved
                     ? 'bg-white text-black border-white hover:bg-white/90'
                     : 'bg-white/[0.12] text-white border-white/[0.16] hover:bg-white/[0.20]'
@@ -487,7 +487,7 @@ export default function Hero({
                 type="button"
                 onClick={() => onOpenDetails(display)}
                 aria-label={`More info for ${display.title}`}
-                className="h-[50px] w-[50px] sm:w-auto sm:px-6 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-full bg-white/[0.12] hover:bg-white/[0.20] backdrop-blur-md text-white font-semibold text-sm border border-white/[0.16] transition cursor-pointer shrink-0"
+                className="cinova-press-btn h-[50px] w-[50px] sm:w-auto sm:px-6 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-full bg-white/[0.12] hover:bg-white/[0.20] backdrop-blur-md text-white font-semibold text-sm border border-white/[0.16] transition cursor-pointer shrink-0"
               >
                 <Info className="w-5 h-5" />
                 <span className="hidden sm:inline">More Info</span>
@@ -503,7 +503,7 @@ export default function Hero({
               type="button"
               onClick={goPrevSlide}
               aria-label="Previous featured slide"
-              className="p-1.5 rounded-full bg-black/50 sm:bg-white/[0.06] hover:bg-black/80 sm:hover:bg-white/15 border border-white/15 sm:border-transparent text-white/80 hover:text-white transition cursor-pointer"
+              className="cinova-press-icon p-2 rounded-full bg-black/50 sm:bg-white/[0.06] hover:bg-black/80 sm:hover:bg-white/15 border border-white/15 sm:border-transparent text-white/80 hover:text-white transition cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -528,7 +528,7 @@ export default function Hero({
               type="button"
               onClick={goNextSlide}
               aria-label="Next featured title"
-              className="p-1.5 rounded-full bg-black/50 sm:bg-white/[0.06] hover:bg-black/80 sm:hover:bg-white/15 border border-white/15 sm:border-transparent text-white/80 hover:text-white transition cursor-pointer"
+              className="cinova-press-icon p-2 rounded-full bg-black/50 sm:bg-white/[0.06] hover:bg-black/80 sm:hover:bg-white/15 border border-white/15 sm:border-transparent text-white/80 hover:text-white transition cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>

@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Compass, Trash2 } from 'lucide-react';
 import MovieCard from './MovieCard';
+import { getOverlayExitDurationMs } from '../utils/overlayLifecycle';
+import { prefersReducedMotion } from '../hooks/useOverlayLifecycle';
 
 export default function MyListPage({
   items = [],
@@ -17,6 +19,37 @@ export default function MyListPage({
 }) {
   const [filter, setFilter] = useState('all');
   const [sortBy, setSortBy] = useState('recent');
+  const [removingKeys, setRemovingKeys] = useState(() => new Set());
+  const removeTimersRef = useRef(new Map());
+
+  useEffect(() => {
+    const timers = removeTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const handleAnimatedRemove = (item) => {
+    const key = `${item.mediaType}-${item.id}`;
+    if (removingKeys.has(key)) return;
+    setRemovingKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    const delay = getOverlayExitDurationMs(prefersReducedMotion());
+    const timer = setTimeout(() => {
+      removeTimersRef.current.delete(key);
+      setRemovingKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+      onRemoveSaved?.(item);
+    }, delay);
+    removeTimersRef.current.set(key, timer);
+  };
 
   const visibleItems = useMemo(() => {
     const filtered =
@@ -101,7 +134,7 @@ export default function MyListPage({
           <button
             type="button"
             onClick={onExploreHome}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white shadow-[0_8px_24px_rgba(229,9,20,0.35)] transition cursor-pointer"
+            className="cinova-press-btn inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-[#E50914] hover:bg-[#F40612] text-sm font-bold text-white shadow-[0_8px_24px_rgba(229,9,20,0.35)] transition cursor-pointer"
           >
             <Compass className="w-4 h-4" />
             Explore Featured Titles
@@ -115,31 +148,39 @@ export default function MyListPage({
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-5">
-          {visibleItems.map((item) => (
-            <div key={`${item.mediaType}-${item.id}`} className="relative group/saved">
-              <MovieCard
-                layout="grid"
-                item={item}
-                genreMap={genreMap}
-                saved={isSaved?.(item)}
-                liked={isLiked?.(item)}
-                onPlayTrailer={onPlayTrailer}
-                onToggleSave={onToggleSave}
-                onToggleLike={onToggleLike}
-                onOpenDetails={onOpenDetails}
-              />
-              <button
-                type="button"
-                onClick={() => onRemoveSaved(item)}
-                aria-label={`Remove ${item.title} from My List`}
-                title="Remove from My List"
-                className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-[#808080] hover:text-[#E50914] transition cursor-pointer"
+          {visibleItems.map((item) => {
+            const key = `${item.mediaType}-${item.id}`;
+            const isRemoving = removingKeys.has(key);
+            return (
+              <div
+                key={key}
+                data-removing={isRemoving ? 'true' : 'false'}
+                className="cinova-watchlist-item relative group/saved"
               >
-                <Trash2 className="w-3 h-3" />
-                Remove
-              </button>
-            </div>
-          ))}
+                <MovieCard
+                  layout="grid"
+                  item={item}
+                  genreMap={genreMap}
+                  saved={isSaved?.(item)}
+                  liked={isLiked?.(item)}
+                  onPlayTrailer={onPlayTrailer}
+                  onToggleSave={onToggleSave}
+                  onToggleLike={onToggleLike}
+                  onOpenDetails={onOpenDetails}
+                />
+                <button
+                  type="button"
+                  onClick={() => handleAnimatedRemove(item)}
+                  aria-label={`Remove ${item.title} from My List`}
+                  title="Remove from My List"
+                  className="cinova-press-btn mt-1.5 inline-flex items-center gap-1 text-[11px] text-[#808080] hover:text-[#E50914] transition cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Remove
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
     </main>
