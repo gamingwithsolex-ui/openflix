@@ -165,7 +165,7 @@ try {
     $OldCertSha256 = $null
 
     if ($HasRotation) {
-        Write-Output "=== Signing Release APK with v1/v2 (old key, API 24-27) + v3 rotation lineage (new key, API 28+) ==="
+        Write-Output "=== Signing Release APK with default v3/v3.1 rotation (old key API 24-32, new key API 33+) ==="
         $env:CINOVA_OLD_STORE_PASS = $KsProps["oldStorePassword"]
         $env:CINOVA_OLD_KEY_PASS = $KsProps["oldKeyPassword"]
         $OldCertSha256 = Get-KeystoreCertSha256 $OldKsPath $KsProps["oldKeyAlias"] "CINOVA_OLD_STORE_PASS"
@@ -200,21 +200,28 @@ try {
         throw "Release APK exceeds 25 MiB limit: $ApkSize bytes (max $MaxApkBytes bytes)."
     }
 
-    Write-Output "=== Verifying Release APK signature (API 24+ and API 28+) ==="
+    Write-Output "=== Verifying Release APK signature (API 24-32 and API 33+) ==="
     $Digests24 = Get-ApkSignerCertSha256s $ApkSigner.FullName $ReleaseApk 24
-    $Digests28 = Get-ApkSignerCertSha256s $ApkSigner.FullName $ReleaseApk 28
+    $Digests33 = Get-ApkSignerCertSha256s $ApkSigner.FullName $ReleaseApk 33
+    $Verify24Full = & $ApkSigner.FullName verify --print-certs -v --min-sdk-version 24 --max-sdk-version 32 $ReleaseApk 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "apksigner verify (API 24-32) failed:`n$($Verify24Full -join "`n")" }
+    $Verify33Full = & $ApkSigner.FullName verify --print-certs -v --min-sdk-version 33 $ReleaseApk 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "apksigner verify (API 33+) failed:`n$($Verify33Full -join "`n")" }
 
-    if (-not ($Digests28 -contains $NewCertSha256)) {
-        throw "Release APK is NOT signed with the expected new release key on API 28+ (got: $($Digests28 -join ', '))."
-    }
-    if ($HasRotation -and -not ($Digests24 -contains $OldCertSha256)) {
-        throw "Rotated release APK does NOT verify with the old key on API 24-27 (Android 7.0-8.1 updates would fail)."
-    }
-    if (-not $HasRotation -and -not ($Digests24 -contains $NewCertSha256)) {
+    if ($HasRotation) {
+        $v24Str = ($Verify24Full -join "`n")
+        $v33Str = ($Verify33Full -join "`n")
+        if ($v24Str -notmatch $OldCertSha256) {
+            throw "Rotated release APK does NOT verify with the old key on API 24-32 (Android 7.0-12L updates would fail)."
+        }
+        if ($v33Str -notmatch $NewCertSha256) {
+            throw "Rotated release APK does NOT use the new release key on API 33+ (Android 13+)."
+        }
+    } elseif (-not ($Digests24 -contains $NewCertSha256) -or -not ($Digests33 -contains $NewCertSha256)) {
         throw "Release APK is NOT signed with the expected new release key on API 24+."
     }
 
-    Write-Output "Signature OK | API 24 certs: $($Digests24 -join ', ') | API 28 certs: $($Digests28 -join ', ')"
+    Write-Output "Signature OK | API 24-32 certs: $($Digests24 -join ', ') | API 33+ certs: $($Digests33 -join ', ')"
 } finally {
     Remove-Item Env:CINOVA_NEW_STORE_PASS -ErrorAction SilentlyContinue
     Remove-Item Env:CINOVA_NEW_KEY_PASS -ErrorAction SilentlyContinue
