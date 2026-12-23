@@ -201,6 +201,7 @@ export component HeroBannerCard inherits Rectangle {
 
 export component HomeView inherits Flickable {
     in property <string> active-tab: "home";
+    in property <string> app-version-name: "";
     in property <bool> is-loading: true;
     in property <string> error-message: "";
 
@@ -709,7 +710,7 @@ export component HomeView inherits Flickable {
                     padding: 16px;
                     spacing: 8px;
                     Text {
-                        text: "CINOVA Native - v1.4.0";
+                        text: root.app-version-name != "" ? "CINOVA Native - v" + root.app-version-name : "CINOVA Native";
                         color: CinovaTheme.text-primary;
                         font-family: "Space Grotesk";
                         font-size: 15px;

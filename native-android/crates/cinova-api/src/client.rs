@@ -153,6 +153,12 @@ impl CinovaClient {
         let res = self.attach_cookie_header(self.http.get(&url)).send().await?;
         let status = res.status();
         if !status.is_success() {
+            if status == StatusCode::UPGRADE_REQUIRED {
+                return Err(ApiError::UpdateRequired(format!(
+                    "App update required (HTTP {})",
+                    status.as_u16()
+                )));
+            }
             return Err(ApiError::Http {
                 status: status.as_u16(),
                 message: format!("Failed to fetch file ({status})"),
@@ -214,6 +220,11 @@ impl CinovaClient {
             return Ok((Vec::new(), None, code));
         }
         if !status.is_success() {
+            if status == StatusCode::UPGRADE_REQUIRED {
+                return Err(ApiError::UpdateRequired(format!(
+                    "App update required (HTTP {code})"
+                )));
+            }
             return Err(ApiError::Http {
                 status: code,
                 message: format!("Stream download returned HTTP {code}"),

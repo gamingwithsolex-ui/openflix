@@ -68,6 +68,8 @@ export component MainWindow inherits Window {
     // Platform Insets & Connectivity
     in-out property <length> safe-top: 24px;
     in-out property <length> safe-bottom: 16px;
+    in-out property <string> app-version-name: "";
+    in-out property <int> app-version-code: 0;
     in-out property <string> active-tab: "home";
     in-out property <bool> is-online: true;
     in-out property <string> sync-status: "Local Device";
@@ -460,6 +462,7 @@ export component MainWindow inherits Window {
                     width: 100%;
                     height: 100%;
                     active-tab: root.active-tab;
+                    app-version-name: root.app-version-name;
                     is-loading: root.catalog-loading;
                     error-message: root.catalog-error;
                     current-hero: root.current-hero;
@@ -705,6 +708,8 @@ export component MainWindow inherits Window {
         if root.settings-open: SettingsOverlay {
             width: 100%; height: 100%;
             region: root.pref-region;
+            app-version-name: root.app-version-name;
+            app-version-code: root.app-version-code;
             show-watch-providers: root.pref-show-watch-providers;
             autoplay-next-episode: root.pref-autoplay-next;
             biometric-lock-enabled: root.pref-biometric-lock;

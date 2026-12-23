@@ -57,6 +57,7 @@ class MainActivity : NativeActivity() {
     super.onResume()
     CinovaBridge.attachMainActivity(this)
     CinovaBridge.nativeOnConnectivityChanged(CinovaBridge.isNetworkOnline(this))
+    CinovaBridge.nativeOnAppResumed()
     dispatchSafeInsets()
     ViewCompat.requestApplyInsets(window.decorView)
   }

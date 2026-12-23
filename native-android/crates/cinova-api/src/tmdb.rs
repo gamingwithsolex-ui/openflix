@@ -1,7 +1,8 @@
-use crate::client::{ApiResult, CinovaClient};
+use crate::app_update::load_persisted_update_gate;
+use crate::client::{ApiError, ApiResult, CinovaClient};
 use cinova_core::{
-    CastMember, EpisodeInfo, Genre, MediaItem, MediaType, PersonDetails, PersonSummary,
-    RegionWatchProviders, SeasonSummary, TitleDetails, TmdbVideo,
+    APP_VERSION_CODE, CastMember, EpisodeInfo, Genre, MediaItem, MediaType, PersonDetails,
+    PersonSummary, RegionWatchProviders, SeasonSummary, TitleDetails, TmdbVideo,
     build_fallback_search_queries, score_titles_batch,
 };
 use cinova_storage::StorageRepo;
@@ -40,6 +41,12 @@ async fn fetch_tmdb_value(
     let cache_key = format!("tmdb:{rel_path}");
 
     if let Some(repo) = storage
+        && let Some(gate) = load_persisted_update_gate(repo, APP_VERSION_CODE)
+    {
+        return Err(ApiError::UpdateRequired(gate.message));
+    }
+
+    if let Some(repo) = storage
         && let Ok(Some(cached)) = repo.get_cached_json(&cache_key, false)
         && let Ok(val) = serde_json::from_str::<Value>(&cached)
     {
@@ -55,6 +62,7 @@ async fn fetch_tmdb_value(
             }
             Ok(val)
         }
+        Err(ApiError::UpdateRequired(msg)) => Err(ApiError::UpdateRequired(msg)),
         Err(err) => {
             if let Some(repo) = storage
                 && let Ok(Some(stale)) = repo.get_cached_json(&cache_key, true)

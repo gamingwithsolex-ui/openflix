@@ -1,3 +1,4 @@
+pub mod app_update;
 pub mod auth;
 pub mod client;
 pub mod image_cache;

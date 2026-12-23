@@ -24,6 +24,8 @@ dist-ssr/
 *.jks
 *.keystore
 *.p12
+*.lineage
+keystore.properties
 service-account*.json
 
 # Editor & OS files

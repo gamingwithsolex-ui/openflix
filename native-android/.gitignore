@@ -5,8 +5,12 @@ android/build/
 android/app/build/
 android/app/src/main/jniLibs/
 android/local.properties
+android/keystore.properties
+keystore.properties
 *.apk
 *.aab
 *.so
 *.keystore
 *.jks
+*.p12
+*.lineage

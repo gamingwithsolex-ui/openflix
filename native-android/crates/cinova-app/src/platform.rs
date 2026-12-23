@@ -11,6 +11,7 @@ pub enum PlatformEvent {
     ConnectivityChanged {
         online: bool,
     },
+    AppResumed,
     DeepLinkAuthTicket {
         ticket: String,
     },

@@ -5,14 +5,15 @@ use crate::{
     EpisodeCard, GenreTag, HeroSlideItem, HistoryCard, MainWindow, MediaCardItem,
     NotificationEntry, PersonCard, SeasonTab, StreamDubBadge, TopTenItem, WatchProviderBadge,
 };
-use cinova_api::{CinovaClient, auth, library_sync, streams, tmdb};
+use cinova_api::{CinovaClient, app_update, auth, library_sync, streams, tmdb};
 use cinova_core::{
-    EpisodeInfo, Genre, IMAGE_SIZE_BACKDROP_LG, IMAGE_SIZE_BACKDROP_MD, IMAGE_SIZE_POSTER_MD,
-    IMAGE_SIZE_POSTER_SM, IMAGE_SIZE_PROFILE, IMAGE_SIZE_STILL, MediaItem, MediaType,
-    NotificationItem, PlaybackProgressEntry, ResolvedStreamData, SITE_URL, TitleDetails,
-    UserPreferences, UserProfile, VERTEXX_SPONSORED_SLIDE, WatchHistoryEntry,
-    candidate_next_seasons, format_relative_time_ms, format_runtime_seconds,
-    match_genres_from_query, progress_entry_key, resolve_next_episode_in_season,
+    APP_VERSION_CODE, APP_VERSION_NAME, EpisodeInfo, Genre, IMAGE_SIZE_BACKDROP_LG,
+    IMAGE_SIZE_BACKDROP_MD, IMAGE_SIZE_POSTER_MD, IMAGE_SIZE_POSTER_SM, IMAGE_SIZE_PROFILE,
+    IMAGE_SIZE_STILL, MediaItem, MediaType, NotificationItem, PlaybackProgressEntry,
+    ResolvedStreamData, SITE_URL, TitleDetails, UserPreferences, UserProfile,
+    VERTEXX_SPONSORED_SLIDE, WatchHistoryEntry, candidate_next_seasons, format_relative_time_ms,
+    format_runtime_seconds, match_genres_from_query, progress_entry_key,
+    resolve_next_episode_in_season,
 };
 use cinova_storage::{DownloadEntry, StorageRepo};
 use serde_json::json;
@@ -594,10 +595,33 @@ impl AppState {
         } else {
             msg.trim().to_string()
         };
+        app_update::persist_update_blocked(&self.storage, &text, APP_VERSION_CODE.saturating_add(1));
         self.post_ui(move |ui| {
             ui.set_update_required_message(SharedString::from(text));
             ui.set_update_required(true);
         });
+    }
+
+    async fn check_update_gate_uncached(&mut self) -> bool {
+        match app_update::check_app_version_uncached(&self.client, &self.storage, APP_VERSION_CODE)
+            .await
+        {
+            app_update::UpdateCheckOutcome::Blocked(msg) => {
+                self.update_required = true;
+                self.post_ui(move |ui| {
+                    ui.set_update_required_message(SharedString::from(msg));
+                    ui.set_update_required(true);
+                });
+                true
+            }
+            app_update::UpdateCheckOutcome::Allowed => {
+                if self.update_required {
+                    self.update_required = false;
+                    self.post_ui(|ui| ui.set_update_required(false));
+                }
+                false
+            }
+        }
     }
 
     fn handle_if_update_required(&mut self, err: &cinova_api::ApiError) -> bool {
@@ -1406,11 +1430,21 @@ impl AppState {
                 had_error = Some(e.to_string());
             }
         }
-        if let Ok(v) = tr_m {
-            self.catalog.trending_movies = v;
+        match tr_m {
+            Ok(v) => self.catalog.trending_movies = v,
+            Err(e) if self.handle_if_update_required(&e) => {
+                self.post_ui(|ui| ui.set_catalog_loading(false));
+                return;
+            }
+            Err(_) => {}
         }
-        if let Ok(v) = tr_tv {
-            self.catalog.trending_tv = v;
+        match tr_tv {
+            Ok(v) => self.catalog.trending_tv = v,
+            Err(e) if self.handle_if_update_required(&e) => {
+                self.post_ui(|ui| ui.set_catalog_loading(false));
+                return;
+            }
+            Err(_) => {}
         }
         match pop_m {
             Ok(v) => self.catalog.popular_movies = v,
@@ -1424,20 +1458,45 @@ impl AppState {
                 }
             }
         }
-        if let Ok(v) = pop_tv {
-            self.catalog.popular_tv = v;
+        match pop_tv {
+            Ok(v) => self.catalog.popular_tv = v,
+            Err(e) if self.handle_if_update_required(&e) => {
+                self.post_ui(|ui| ui.set_catalog_loading(false));
+                return;
+            }
+            Err(_) => {}
         }
-        if let Ok(v) = top_m {
-            self.catalog.top_rated_movies = v;
+        match top_m {
+            Ok(v) => self.catalog.top_rated_movies = v,
+            Err(e) if self.handle_if_update_required(&e) => {
+                self.post_ui(|ui| ui.set_catalog_loading(false));
+                return;
+            }
+            Err(_) => {}
         }
-        if let Ok(v) = top_tv {
-            self.catalog.top_rated_tv = v;
+        match top_tv {
+            Ok(v) => self.catalog.top_rated_tv = v,
+            Err(e) if self.handle_if_update_required(&e) => {
+                self.post_ui(|ui| ui.set_catalog_loading(false));
+                return;
+            }
+            Err(_) => {}
         }
-        if let Ok(v) = upc {
-            self.catalog.upcoming = v;
+        match upc {
+            Ok(v) => self.catalog.upcoming = v,
+            Err(e) if self.handle_if_update_required(&e) => {
+                self.post_ui(|ui| ui.set_catalog_loading(false));
+                return;
+            }
+            Err(_) => {}
         }
-        if let Ok(v) = act {
-            self.catalog.action = v;
+        match act {
+            Ok(v) => self.catalog.action = v,
+            Err(e) if self.handle_if_update_required(&e) => {
+                self.post_ui(|ui| ui.set_catalog_loading(false));
+                return;
+            }
+            Err(_) => {}
         }
         if let Ok(gm) = gmaps {
             self.catalog.movie_genres = gm.movie;
@@ -2188,7 +2247,17 @@ async fn controller_loop(
     state.post_ui(move |ui| {
         ui.set_safe_top(top_dp);
         ui.set_safe_bottom(bot_dp);
+        ui.set_app_version_name(SharedString::from(APP_VERSION_NAME));
+        ui.set_app_version_code(APP_VERSION_CODE as i32);
     });
+    if let Some(gate) = app_update::load_persisted_update_gate(&state.storage, APP_VERSION_CODE) {
+        state.update_required = true;
+        let msg = gate.message;
+        state.post_ui(move |ui| {
+            ui.set_update_required_message(SharedString::from(msg));
+            ui.set_update_required(true);
+        });
+    }
 
     let mut search_debounce_deadline: Option<Instant> = None;
 
@@ -2234,6 +2303,9 @@ async fn handle_ui_command(
             state.push_auth_user_ui();
             state.refresh_user_library_ui();
             platform::mark_ui_ready();
+            if state.check_update_gate_uncached().await {
+                return;
+            }
             state.load_initial_data().await;
         }
         UiCommand::Navigate(tab) => {
@@ -3524,6 +3596,9 @@ async fn handle_platform_event(state: &mut AppState, pev: PlatformEvent) {
                 }
             }
             state.refresh_user_library_ui();
+        }
+        PlatformEvent::AppResumed => {
+            let _ = state.check_update_gate_uncached().await;
         }
         PlatformEvent::DeepLinkAuthTicket { ticket } => {
             state.post_ui(|ui| {

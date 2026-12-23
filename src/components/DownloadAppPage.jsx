@@ -138,8 +138,8 @@ const APP_HIGHLIGHTS = [
   },
   {
     icon: ShieldCheck,
-    title: 'Dynamic Cutout & Bar Fit',
-    detail: 'Adapts automatically to every phone’s status bar, camera cutout, and gesture bar across Android 7.0–16.',
+    title: 'Dynamic Cutout & Update Gate',
+    detail: 'Adapts automatically to every phone’s status bar, camera cutout, and gesture bar, with persistent uncached update checks across Android 7.0–16.',
   },
 ];
 

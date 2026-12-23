@@ -374,7 +374,7 @@ fn android_main(app: slint::android::AndroidApp) {
 mod tests {
     #[test]
     fn crate_links() {
-        assert_eq!(cinova_core::APP_VERSION_NAME, "1.4.2");
+        assert_eq!(cinova_core::APP_VERSION_NAME, "1.4.3");
     }
 
     #[test]

@@ -4,6 +4,8 @@ import { CinovaGlassButton, CinovaPrimaryButton } from "components.slint";
 
 export component SettingsOverlay inherits Rectangle {
     in property <string> region: "US";
+    in property <string> app-version-name: "";
+    in property <int> app-version-code: 0;
     in property <bool> show-watch-providers: true;
     in property <bool> autoplay-next-episode: true;
     in property <bool> biometric-lock-enabled: false;
@@ -151,7 +153,9 @@ export component SettingsOverlay inherits Rectangle {
                     spacing: 8px;
                     Text { text: "About CINOVA"; color: CinovaTheme.text-primary; font-size: 14px; font-weight: 700; }
                     Text {
-                        text: "CINOVA v1.4.0 (Build 5) · Designed & engineered by Amal Joe · amaljoe.dev@gmail.com";
+                        text: root.app-version-name != ""
+                            ? "CINOVA v" + root.app-version-name + " (Build " + root.app-version-code + ") · Designed & engineered by Amal Joe · amaljoe.dev@gmail.com"
+                            : "CINOVA · Designed & engineered by Amal Joe · amaljoe.dev@gmail.com";
                         color: CinovaTheme.text-secondary;
                         font-size: 11px;
                         wrap: word-wrap;

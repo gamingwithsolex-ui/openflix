@@ -1,6 +1,81 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
 }
+
+val appVersionPropsFile = rootProject.file("../app-version.properties")
+if (!appVersionPropsFile.exists()) {
+  throw GradleException("Missing version file: ${appVersionPropsFile.absolutePath}")
+}
+val appVersionProps = Properties().apply {
+  appVersionPropsFile.inputStream().use { load(it) }
+}
+val cinovaVersionName = appVersionProps.getProperty("versionName")?.trim().orEmpty()
+val cinovaVersionCode = appVersionProps.getProperty("versionCode")?.trim()?.toIntOrNull()
+  ?: throw GradleException("Invalid or missing versionCode in app-version.properties")
+if (cinovaVersionName.isEmpty() || cinovaVersionCode <= 0) {
+  throw GradleException("versionName and positive versionCode are required in app-version.properties")
+}
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val isReleaseRequested = gradle.startParameter.taskNames.any {
+  it.contains("Release", ignoreCase = true) || it.contains("bundle", ignoreCase = true)
+}
+
+fun loadValidatedReleaseProps(): Properties? {
+  if (!keystorePropsFile.exists()) {
+    if (isReleaseRequested) {
+      throw GradleException(
+        "Release build requires native-android/android/keystore.properties. " +
+          "Copy keystore.properties.example to keystore.properties and fill in your release keystore details. " +
+          "Debug keystore fallback is disabled."
+      )
+    }
+    return null
+  }
+  val props = Properties().apply {
+    keystorePropsFile.inputStream().use { load(it) }
+  }
+  val requiredKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+  val missing = requiredKeys.filter { props.getProperty(it)?.trim().isNullOrEmpty() }
+  if (missing.isNotEmpty()) {
+    throw GradleException(
+      "keystore.properties is missing required release key fields: ${missing.joinToString(", ")}. " +
+        "Debug keystore fallback is disabled."
+    )
+  }
+  val releaseStore = rootProject.file(props.getProperty("storeFile").trim())
+  if (!releaseStore.exists()) {
+    throw GradleException("Release keystore file not found (check storeFile in keystore.properties).")
+  }
+
+  val rotationKeys = listOf(
+    "oldStoreFile",
+    "oldStorePassword",
+    "oldKeyAlias",
+    "oldKeyPassword",
+    "signingLineageFile",
+  )
+  val presentRotation = rotationKeys.filter { !props.getProperty(it)?.trim().isNullOrEmpty() }
+  if (presentRotation.isNotEmpty() && presentRotation.size < rotationKeys.size) {
+    val missingRotation = rotationKeys - presentRotation.toSet()
+    throw GradleException(
+      "Partial v3 key rotation config in keystore.properties. Missing: ${missingRotation.joinToString(", ")}"
+    )
+  }
+  if (presentRotation.size == rotationKeys.size) {
+    if (!rootProject.file(props.getProperty("oldStoreFile").trim()).exists()) {
+      throw GradleException("Old keystore file not found (check oldStoreFile in keystore.properties).")
+    }
+    if (!rootProject.file(props.getProperty("signingLineageFile").trim()).exists()) {
+      throw GradleException("Signing lineage file not found (check signingLineageFile in keystore.properties).")
+    }
+  }
+  return props
+}
+
+val releaseKeystoreProps = loadValidatedReleaseProps()
 
 android {
   namespace = "com.cinova.app"
@@ -10,8 +85,8 @@ android {
     applicationId = "com.cinova.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.4.2"
+    versionCode = cinovaVersionCode
+    versionName = cinovaVersionName
 
     ndk {
       val cinovaAbis = (project.findProperty("cinovaAbis") as String?)
@@ -19,6 +94,20 @@ android {
         ?.map { it.trim() }
         ?.filter { it.isNotEmpty() }
       abiFilters.addAll(cinovaAbis?.ifEmpty { null } ?: setOf("arm64-v8a", "x86_64"))
+    }
+  }
+
+  signingConfigs {
+    if (releaseKeystoreProps != null) {
+      create("release") {
+        storeFile = rootProject.file(releaseKeystoreProps.getProperty("storeFile").trim())
+        storePassword = releaseKeystoreProps.getProperty("storePassword")
+        keyAlias = releaseKeystoreProps.getProperty("keyAlias").trim()
+        keyPassword = releaseKeystoreProps.getProperty("keyPassword")
+        enableV1Signing = true
+        enableV2Signing = true
+        enableV3Signing = true
+      }
     }
   }
 
@@ -30,8 +119,9 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Preserves existing cinova/android signing setup until custom release keystore is supplied
-      signingConfig = signingConfigs.getByName("debug")
+      if (releaseKeystoreProps != null) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
   }
 

@@ -141,6 +141,9 @@ object CinovaBridge {
   @JvmStatic
   external fun nativeOnConnectivityChanged(online: Boolean)
 
+  @JvmStatic
+  external fun nativeOnAppResumed()
+
   // --- Android Keystore AES-256-GCM Encrypted Vault ---
 
   @Synchronized

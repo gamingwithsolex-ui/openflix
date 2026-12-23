@@ -120,8 +120,8 @@ fn storage_isolates_accounts_and_dedups_tv_continue_watching() {
 
 #[test]
 fn firebase_error_and_api_version_constants_match_backend_policy() {
-    assert_eq!(APP_VERSION_NAME, "1.4.2");
-    const { assert!(APP_VERSION_CODE >= 6); }
+    assert_eq!(APP_VERSION_NAME, "1.4.3");
+    const { assert!(APP_VERSION_CODE >= 7); }
     assert!(auth::map_firebase_error_message("INVALID_LOGIN_CREDENTIALS").contains("Incorrect"));
     assert!(auth::map_firebase_error_message("WEAK_PASSWORD : 6 chars").contains("6 characters"));
 }

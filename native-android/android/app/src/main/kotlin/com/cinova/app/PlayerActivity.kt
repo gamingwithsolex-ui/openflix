@@ -75,7 +75,25 @@ class PlayerActivity : AppCompatActivity() {
     private const val EXTRA_CONTROL_TYPE = "control_type"
     private const val CTRL_PLAY_PAUSE = 1
     private const val CTRL_NEXT = 2
-    private const val APP_UA = "CinovaApp/1.4.0 (Android; Native Rust)"
+  }
+
+  private fun appVersionName(): String =
+    runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+
+  private fun appVersionCode(): Long =
+    runCatching {
+      val info = packageManager.getPackageInfo(packageName, 0)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        info.longVersionCode
+      } else {
+        @Suppress("DEPRECATION")
+        info.versionCode.toLong()
+      }
+    }.getOrDefault(0L)
+
+  private fun appUserAgent(): String {
+    val ver = appVersionName().ifBlank { "unknown" }
+    return "CinovaApp/$ver (Android; Native Rust)"
   }
 
   private data class SourceItem(val label: String, val url: String, val mimeType: String)
@@ -338,15 +356,17 @@ class PlayerActivity : AppCompatActivity() {
   private fun ensurePlayer(): ExoPlayer {
     exoPlayer?.let { return it }
 
+    val verName = appVersionName()
+    val verCode = appVersionCode()
     val upstreamFactory = DefaultHttpDataSource.Factory()
-      .setUserAgent(APP_UA)
+      .setUserAgent(appUserAgent())
       .setAllowCrossProtocolRedirects(true)
       .setConnectTimeoutMs(15_000)
       .setReadTimeoutMs(25_000)
       .setDefaultRequestProperties(
         buildMap {
-          put("X-Cinova-App-Version", "1.4.0")
-          put("X-Cinova-Version-Code", "5")
+          if (verName.isNotBlank()) put("X-Cinova-App-Version", verName)
+          if (verCode > 0L) put("X-Cinova-Version-Code", verCode.toString())
           if (sessionCookie.isNotBlank()) put("Cookie", "cinova_session=$sessionCookie")
         }
       )

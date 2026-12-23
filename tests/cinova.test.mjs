@@ -2194,7 +2194,7 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   assert.equal(dlPayload.canonicalUrl, 'https://cinova.coderxx.workers.dev/download');
   const appSchemaNode = dlPayload.jsonLdGraph.find((n) => n['@type'] === 'SoftwareApplication');
   assert.ok(appSchemaNode);
-  assert.equal(appSchemaNode.softwareVersion, '1.4.2');
+  assert.equal(appSchemaNode.softwareVersion, '1.4.3');
 
   const apkStat = fs.statSync(path.resolve(process.cwd(), 'public', 'cinova.apk'));
   assert.ok(apkStat.size > 100_000, 'public/cinova.apk should contain the built release APK');
@@ -2234,17 +2234,17 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   assert.equal(workerApkRes.headers.get('Content-Type'), 'application/vnd.android.package-archive');
   assert.equal(
     workerApkRes.headers.get('Content-Disposition'),
-    'attachment; filename="CINOVA-v1.4.2.apk"'
+    'attachment; filename="CINOVA-v1.4.3.apk"'
   );
 
-  // Legacy APK (v1.0.0 .. v1.4.1) update banner, Android v1.4.2 detection, & external browser opener
+  // Legacy APK (v1.0.0 .. v1.4.1) update banner, Android v1.4.2+ detection, & external browser opener
   const {
     detectLegacyCinovaAndroidApp,
     getCinovaAppUpdateState,
     LATEST_ANDROID_APP_VERSION,
     openDownloadPageInBrowser,
   } = await import('../src/utils/appVersion.js');
-  assert.equal(LATEST_ANDROID_APP_VERSION, '1.4.2');
+  assert.equal(LATEST_ANDROID_APP_VERSION, '1.4.3');
   assert.equal(
     detectLegacyCinovaAndroidApp({
       win: { matchMedia: () => ({ matches: false }) },

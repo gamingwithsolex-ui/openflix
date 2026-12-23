@@ -506,3 +506,11 @@ pub extern "system" fn Java_com_cinova_app_CinovaBridge_nativeOnConnectivityChan
         online: online == JNI_TRUE,
     });
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cinova_app_CinovaBridge_nativeOnAppResumed(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    emit_event(PlatformEvent::AppResumed);
+}

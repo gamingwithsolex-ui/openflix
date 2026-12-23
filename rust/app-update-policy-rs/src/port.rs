@@ -8,8 +8,8 @@
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 
-const LATEST_ANDROID_APP_VERSION: &str = "1.4.2";
-const LATEST_ANDROID_VERSION_CODE: i64 = 6;
+const LATEST_ANDROID_APP_VERSION: &str = "1.4.3";
+const LATEST_ANDROID_VERSION_CODE: i64 = 7;
 const MIN_SUPPORTED_ANDROID_APP_VERSION: &str = "1.4.2";
 const MIN_SUPPORTED_ANDROID_VERSION_CODE: f64 = 6.0;
 

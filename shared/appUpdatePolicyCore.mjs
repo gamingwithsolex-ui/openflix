@@ -3,8 +3,8 @@
  * Zero Web API (`Request`/`Headers`/`Response`) dependencies so it can be gated and ported to Rust.
  */
 
-export const LATEST_ANDROID_APP_VERSION = '1.4.2';
-export const LATEST_ANDROID_VERSION_CODE = 6;
+export const LATEST_ANDROID_APP_VERSION = '1.4.3';
+export const LATEST_ANDROID_VERSION_CODE = 7;
 export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.4.2';
 export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 6;
 

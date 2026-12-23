@@ -1,9 +1,7 @@
 pub const API_BASE_URL: &str = "https://cinova.coderxx.workers.dev";
 pub const SITE_URL: &str = "https://cinova.coderxx.workers.dev";
 
-pub const APP_VERSION_NAME: &str = "1.4.2";
-pub const APP_VERSION_CODE: u32 = 6;
-pub const APP_USER_AGENT: &str = "CinovaApp/1.4.2 (Android; Native Rust)";
+include!(concat!(env!("OUT_DIR"), "/version_consts.rs"));
 
 pub const DEFAULT_FIREBASE_PROJECT_ID: &str = "cinova-stream-auth";
 pub const DEFAULT_FIREBASE_AUTH_DOMAIN: &str = "cinova-stream-auth.firebaseapp.com";

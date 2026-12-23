@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "cinova-api"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "chrono",
  "cinova-core",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "cinova-app"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "android_logger",
  "chrono",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "cinova-core"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "chrono",
  "serde",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "cinova-storage"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "chrono",
  "cinova-core",
