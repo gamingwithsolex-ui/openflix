@@ -950,14 +950,23 @@ async function resolveFromExternalMovieBoxApi({
   }
 }
 
+function resolveH5Host(origin = '') {
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === 'https:' && parsed.hostname ? parsed.hostname : '';
+  } catch {
+    return '';
+  }
+}
+
 function buildH5Headers(extra = {}) {
   return {
     'User-Agent':
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     Accept: 'application/json, text/plain, */*',
     'Content-Type': 'application/json',
-    Referer: 'https://moviebox.ph/',
-    Origin: 'https://moviebox.ph',
+    Referer: `${MOVIEBOX_H5_DEFAULT_ORIGIN}/`,
+    Origin: MOVIEBOX_H5_DEFAULT_ORIGIN,
     'X-Client-Info': '{"timezone":"Asia/Dhaka"}',
     'X-Request-Lang': 'en',
     ...extra,
@@ -975,15 +984,19 @@ async function h5Request({
   fetchImpl = fetch,
   timeoutMs = 6000,
 }) {
+  const effectiveOrigin = origin || MOVIEBOX_H5_DEFAULT_ORIGIN;
+  const effectiveHost = resolveH5Host(effectiveOrigin) || 'moviebox.ph';
   const extraHeaders = {};
   if (token) extraHeaders.Authorization = `Bearer ${token}`;
-  if (referer) extraHeaders.Referer = referer;
-  if (origin) extraHeaders.Origin = origin;
+  extraHeaders.Referer = referer || `${effectiveOrigin}/`;
+  extraHeaders.Origin = effectiveOrigin;
 
   let lastResult = { status: 0, headers: new Headers(), json: null };
   for (const baseUrl of MOVIEBOX_H5_BASE_URLS) {
     const url = new URL(`${baseUrl}${endpoint}`);
-    url.searchParams.set('host', 'moviebox.ph');
+    // Dynamic playerOrigin host (e.g., mzfi.me) carries the full catalog, whereas hardcoded
+    // moviebox.ph returns a heavily stripped/DMCA-filtered subset.
+    url.searchParams.set('host', effectiveHost);
     if (params) {
       for (const [k, v] of Object.entries(params)) {
         if (v !== undefined && v !== null) {
@@ -1190,6 +1203,8 @@ export async function probeMovieBoxGateways({ fetchImpl = fetch, timeoutMs = 600
           method: 'POST',
           bodyObj: { keyword: 'Inception', page: 1, perPage: 3, subjectType: 1 },
           token: session.token,
+          origin: session.playerOrigin,
+          referer: `${session.playerOrigin}/`,
           fetchImpl,
           timeoutMs,
         });
@@ -1267,6 +1282,8 @@ async function resolveMovieBoxH5({
           method: 'POST',
           bodyObj: { keyword: kw, page: 1, perPage: 50, subjectType: st },
           token: session.token,
+          origin: session.playerOrigin,
+          referer: `${session.playerOrigin}/`,
           fetchImpl,
           timeoutMs: 8000,
         });
@@ -1278,6 +1295,8 @@ async function resolveMovieBoxH5({
             method: 'POST',
             bodyObj: { keyword: kw, page: 1, perPage: 50, subjectType: st },
             token: session.token,
+            origin: session.playerOrigin,
+            referer: `${session.playerOrigin}/`,
             fetchImpl,
             timeoutMs: 8000,
           });
