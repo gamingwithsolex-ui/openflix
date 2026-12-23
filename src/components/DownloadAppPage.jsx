@@ -73,7 +73,7 @@ const BENTO_FEATURES = [
   },
   {
     icon: Smartphone,
-    title: '14.5 MB Native Rust APK',
+    title: '14.6 MB Native Rust APK',
     badge: 'Android 7.0 – 16',
     description:
       'Standalone Rust + Slint + Jetpack Media3 native app (com.cinova.app, arm64-v8a) with Keystore encryption, offline downloads, and landscape playback.',
@@ -91,7 +91,7 @@ const INSTALL_STEPS = [
   {
     step: '01',
     title: 'Download CINOVA APK',
-    summary: `Tap "Download APK" to fetch the official 14.5 MB v${LATEST_ANDROID_APP_VERSION} release package directly from CINOVA.`,
+    summary: `Tap "Download APK" to fetch the official 14.6 MB v${LATEST_ANDROID_APP_VERSION} release package directly from CINOVA.`,
     tip: `File saved as ${APK_FILENAME} in your browser Downloads folder.`,
   },
   {
@@ -146,7 +146,7 @@ const APP_HIGHLIGHTS = [
 const SECURITY_SPECS = [
   { label: 'Package ID', value: 'com.cinova.app' },
   { label: 'Version', value: `v${LATEST_ANDROID_APP_VERSION} (Build ${LATEST_ANDROID_VERSION_CODE})` },
-  { label: 'APK Size', value: '14.5 MB (arm64-v8a)' },
+  { label: 'APK Size', value: '14.6 MB (arm64-v8a)' },
   { label: 'Min Android', value: 'Android 7.0+ (API 24)' },
   { label: 'Permissions', value: 'INTERNET, BIOMETRIC, NOTIF.' },
   { label: 'Transport', value: 'HTTPS Enforced' },
@@ -392,7 +392,7 @@ export default function DownloadAppPage({ onNavigate }) {
             </h1>
 
             <p className="text-sm sm:text-base lg:text-lg text-[#B3B3B3] max-w-2xl leading-relaxed">
-              Every single CINOVA feature built into a fast <strong className="text-white font-semibold">14.5 MB</strong> native Rust &amp; Slint Android app — Media3 landscape player, in-app Servers 2–5 with auto-hiding controls, offline Downloads, Google Sign-In, K-Drama &amp; Anime hubs, and cloud Watchlist sync.
+              Every single CINOVA feature built into a fast <strong className="text-white font-semibold">14.6 MB</strong> native Rust &amp; Slint Android app — Media3 landscape player, in-app Servers 2–5 with auto-hiding controls, offline Downloads, Google Sign-In, K-Drama &amp; Anime hubs, and cloud Watchlist sync.
             </p>
 
             {isLegacyAndroidApp && (
@@ -446,7 +446,7 @@ export default function DownloadAppPage({ onNavigate }) {
                     <Download className="w-5 h-5 transition-transform duration-300 group-hover:translate-y-0.5" />
                     <span>Download Android APK</span>
                     <span className="px-2 py-0.5 rounded-md bg-black/30 text-[11px] font-semibold tracking-wide text-white/95">
-                      14.5 MB
+                      14.6 MB
                     </span>
                   </>
                 )}
@@ -539,7 +539,7 @@ export default function DownloadAppPage({ onNavigate }) {
                 </div>
                 <div className="pr-1">
                   <p className="text-[11px] font-bold text-white leading-tight">v{LATEST_ANDROID_APP_VERSION} Live</p>
-                  <p className="text-[10px] text-[#B3B3B3]">14.5 MB · arm64</p>
+                  <p className="text-[10px] text-[#B3B3B3]">14.6 MB · arm64</p>
                 </div>
               </div>
 
@@ -835,7 +835,7 @@ export default function DownloadAppPage({ onNavigate }) {
               <div className="flex sm:hidden items-center justify-center gap-2 mt-4">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#141416] border border-white/12 text-[10px] font-semibold text-white">
                   <img src="/cinova-logo.png" alt="" className="h-2.5 w-auto object-contain" />
-                  v{LATEST_ANDROID_APP_VERSION} · 14.5 MB
+                  v{LATEST_ANDROID_APP_VERSION} · 14.6 MB
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#141416] border border-[#46D369]/35 text-[10px] font-semibold text-[#d9ffe3]">
                   <ShieldCheck className="w-3 h-3 text-[#46D369]" />
@@ -1264,7 +1264,7 @@ export default function DownloadAppPage({ onNavigate }) {
             className="cinova-shine-btn w-full inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl bg-[#E50914] text-white font-bold text-sm shadow-lg shadow-[#E50914]/35"
           >
             <Download className="w-4 h-4" />
-            <span>{downloadStarted ? 'Downloading APK...' : 'Download CINOVA APK (14.5 MB)'}</span>
+            <span>{downloadStarted ? 'Downloading APK...' : 'Download CINOVA APK (14.6 MB)'}</span>
           </a>
         </div>
       )}
