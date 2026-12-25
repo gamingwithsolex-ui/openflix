@@ -27,7 +27,9 @@ import {
 import { GridSkeleton } from './components/LoadingSkeleton';
 import { useUserLibrary } from './hooks/useUserLibrary';
 import { prefersReducedMotion, useOverlayLifecycle, useOverlayPresence } from './hooks/useOverlayLifecycle';
+import { useEasterEgg } from './easter-eggs/hooks/useEasterEgg';
 
+const EasterEggHost = lazy(() => import('./easter-eggs/EasterEggHost'));
 const MovieDetailsModal = lazy(() => import('./components/MovieDetailsModal'));
 const PersonDetailsModal = lazy(() => import('./components/PersonDetailsModal'));
 const TrailerPlayer = lazy(() => import('./components/TrailerPlayer'));
@@ -127,6 +129,11 @@ export default function App() {
   const [appUpdateState, setAppUpdateState] = useState(() => getCinovaAppUpdateState());
   const [forcedUpdatePayload, setForcedUpdatePayload] = useState(null);
   const [manualBrowserCopied, setManualBrowserCopied] = useState(false);
+  const {
+    activeId: activeEasterEggId,
+    tryTrigger: tryTriggerEasterEgg,
+    closeEasterEgg,
+  } = useEasterEgg();
   const requestedExtraKeysRef = useRef(new Set());
   const scrollPositionsRef = useRef(new Map());
   const routeAnimateRef = useRef(false);
@@ -522,6 +529,9 @@ export default function App() {
   }, []);
 
   const handleSearchSubmit = useCallback(() => {
+    if (tryTriggerEasterEgg(searchQuery, { force: true })) {
+      return;
+    }
     setDetailsTarget(null);
     setPersonTarget(null);
     setTrailerTarget(null);
@@ -530,7 +540,7 @@ export default function App() {
       setActiveTab('search');
       window.history.pushState(null, '', getPathForTab('search', searchQuery));
     }
-  }, [activeTab, searchQuery]);
+  }, [activeTab, searchQuery, tryTriggerEasterEgg]);
 
   // Keep /download out of any in-app Android WebView by handing off directly to Chrome
   useEffect(() => {
@@ -766,6 +776,7 @@ export default function App() {
           <SearchPage
             query={searchQuery}
             onQueryChange={handleSearchPageQueryChange}
+            onTriggerEasterEgg={tryTriggerEasterEgg}
             trendingSuggestions={catalog.trendingAll.items}
             catalogPool={catalogPool}
             genres={genreLists}
@@ -1196,6 +1207,23 @@ export default function App() {
       </Suspense>
 
       <ToastHost toast={toast} onDismiss={dismissToast} />
+
+      <Suspense fallback={null}>
+        <EasterEggHost
+          activeId={activeEasterEggId}
+          onClose={() => closeEasterEgg()}
+          onOpenMovie={openTitleDetails}
+          onContinueRegularSearch={() => {
+            setDetailsTarget(null);
+            setPersonTarget(null);
+            setTrailerTarget(null);
+            if (activeTab !== 'search') {
+              setPreviousTab(activeTab);
+              setActiveTab('search');
+            }
+          }}
+        />
+      </Suspense>
     </div>
   );
 }

@@ -22,6 +22,7 @@ import ErrorState from './ErrorState';
 export default function SearchPage({
   query,
   onQueryChange,
+  onTriggerEasterEgg,
   trendingSuggestions = [],
   catalogPool = [],
   genreMap = {},
@@ -87,6 +88,17 @@ export default function SearchPage({
     setActiveGenre(null);
     setGenreTitles([]);
   }, [debouncedQuery]);
+
+  // Intercept exact secret phrases after a brief pause so typing never hijacks partial titles
+  useEffect(() => {
+    if (!onTriggerEasterEgg) return undefined;
+    const trimmed = debouncedQuery.trim();
+    if (!trimmed) return undefined;
+    const t = setTimeout(() => {
+      onTriggerEasterEgg(trimmed);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [debouncedQuery, onTriggerEasterEgg]);
 
   // Smart search across movies, TV shows, people (actors/directors), and genres
   useEffect(() => {
@@ -224,6 +236,12 @@ export default function SearchPage({
             type="text"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && onTriggerEasterEgg) {
+                const triggered = onTriggerEasterEgg(e.currentTarget.value, { force: true });
+                if (triggered) e.preventDefault();
+              }
+            }}
             placeholder="Search titles, actors, directors, or genres..."
             aria-label="Search movies, TV shows, actors, directors, and genres"
             autoFocus
