@@ -74,11 +74,87 @@ export function createRelayServer({
 
     if (url.pathname === '/probe') {
       const probe = await probeMovieBoxGateways({ fetchImpl });
-      return json(res, probe.ok ? 200 : 502, {
-        ok: probe.ok,
+      const deep = url.searchParams.get('deep') === '1';
+      if (!deep) {
+        return json(res, probe.ok ? 200 : 502, {
+          ok: probe.ok,
+          service: 'cinova-moviebox-relay',
+          region,
+          ...probe,
+        });
+      }
+
+      const canaryTitle = (url.searchParams.get('title') || 'The Matrix').trim().slice(0, 120);
+      const canaryYear = (url.searchParams.get('year') || '1999').trim().slice(0, 4);
+      const startedAt = Date.now();
+      const playback = {
+        ok: false,
+        title: canaryTitle,
+        year: canaryYear,
+        sourcesCount: 0,
+        subtitlesCount: 0,
+        gateway: '',
+        mediaStatus: 0,
+        contentType: '',
+        contentRange: '',
+        hasValidHeader: false,
+        elapsedMs: 0,
+      };
+
+      try {
+        const resolved = await resolveMovieBoxDirect({
+          titles: [canaryTitle],
+          year: canaryYear,
+          mediaType: 'movie',
+          memoryCache,
+          fetchImpl,
+          proxyUrls: false,
+        });
+        playback.sourcesCount = Array.isArray(resolved?.sources) ? resolved.sources.length : 0;
+        playback.subtitlesCount = Array.isArray(resolved?.subtitles) ? resolved.subtitles.length : 0;
+        playback.gateway = resolved?.gateway || '';
+
+        const first = resolved?.sources?.[0];
+        if (first?.url && isAllowedMovieBoxMediaUrl(first.url)) {
+          const mediaHeaders = buildMovieBoxMediaHeaders({
+            referer: first.referer || resolved?.referer || '',
+            cookie: first.signCookie || '',
+            range: 'bytes=0-15',
+          });
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 10_000);
+          try {
+            const mediaRes = await fetchImpl(first.url, {
+              method: 'GET',
+              headers: mediaHeaders,
+              signal: controller.signal,
+            });
+            playback.mediaStatus = mediaRes.status;
+            playback.contentType = mediaRes.headers.get('content-type') || '';
+            playback.contentRange = mediaRes.headers.get('content-range') || '';
+            if (mediaRes.status === 206 || mediaRes.status === 200) {
+              const buf = new Uint8Array(await mediaRes.arrayBuffer());
+              const box = buf.length >= 8 ? String.fromCharCode(buf[4], buf[5], buf[6], buf[7]) : '';
+              const textHead = buf.length >= 7 ? String.fromCharCode(...buf.slice(0, 7)) : '';
+              playback.hasValidHeader = box === 'ftyp' || textHead === '#EXTM3U';
+              playback.ok = playback.hasValidHeader;
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      } catch (err) {
+        playback.error = err?.name === 'AbortError' ? 'timeout' : 'probe_error';
+      }
+      playback.elapsedMs = Date.now() - startedAt;
+
+      const allOk = Boolean(probe.ok && playback.ok);
+      return json(res, allOk ? 200 : 502, {
+        ...probe,
+        ok: allOk,
         service: 'cinova-moviebox-relay',
         region,
-        ...probe,
+        playback,
       });
     }
 
