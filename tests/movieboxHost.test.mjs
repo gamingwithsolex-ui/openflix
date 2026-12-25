@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveMovieBoxDirect } from '../shared/movieboxProvider.mjs';
+import { createRelayServer } from '../relay/server.mjs';
 
 test('resolveMovieBoxDirect uses dynamic playerOrigin host (not hardcoded moviebox.ph) for H5 search and play', async () => {
   const seen = [];
@@ -224,4 +225,108 @@ test('resolveMovieBoxDirect uses /subject/download streams + inline captions whe
   );
   assert.ok(!calledPaths.some((p) => p.endsWith('/subject/caption')), 'Should reuse inline /subject/download captions');
   assert.ok(!calledPaths.some((p) => p.endsWith('/subject/play')), 'Should not need /subject/play when /subject/download succeeds');
+});
+
+test('relay /probe?deep=1 checks real stream resolution and MP4 ftyp header without leaking upstream URLs', async () => {
+  const makeFetch = (mediaBytes, { returnStreams = true } = {}) => async (rawUrl) => {
+    const u = new URL(String(rawUrl));
+    if (u.pathname.endsWith('/media-player/get-domain')) {
+      return new Response(JSON.stringify({ code: 0, data: 'https://mzfi.me/' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'x-user': JSON.stringify({ token: 'tok-probe' }) },
+      });
+    }
+    if (u.pathname.endsWith('/subject/search')) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            items: [
+              {
+                subjectId: '7976741359531216672',
+                detailPath: 'the-matrix-WVUBuQIyfv9',
+                title: 'The Matrix',
+                releaseDate: '1999-03-31',
+                subjectType: 1,
+                hasResource: true,
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.pathname.endsWith('/subject/download')) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            downloads: returnStreams
+              ? [
+                  {
+                    id: 'm1',
+                    format: 'MP4',
+                    resolution: 720,
+                    codecName: 'h264',
+                    duration: 8178,
+                    url: 'https://bcdnw.hakunaymatata.com/resource/matrix-secret-sig.mp4?sign=xyz',
+                  },
+                ]
+              : [],
+            captions: [{ lan: 'en', lanName: 'English', url: 'https://cacdn.hakunaymatata.com/sub/en.srt' }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.hostname === 'bcdnw.hakunaymatata.com') {
+      return new Response(mediaBytes, {
+        status: 206,
+        headers: {
+          'Content-Type': 'video/mp4',
+          'Content-Range': 'bytes 0-15/123456',
+        },
+      });
+    }
+    return new Response(JSON.stringify({ code: 0, data: {} }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  // Passing deep probe: valid MP4 ftyp header
+  const ftyp = new Uint8Array([0, 0, 0, 32, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 2, 0]);
+  const okServer = createRelayServer({ fetchImpl: makeFetch(ftyp), region: 'singapore' });
+  await new Promise((r) => okServer.listen(0, '127.0.0.1', r));
+  try {
+    const port = okServer.address().port;
+    const res = await fetch(`http://127.0.0.1:${port}/probe?deep=1`);
+    assert.equal(res.status, 200);
+    const bodyText = await res.text();
+    assert.ok(!bodyText.includes('matrix-secret-sig'), 'Must not leak signed upstream URL');
+    const json = JSON.parse(bodyText);
+    assert.equal(json.ok, true);
+    assert.equal(json.playback.ok, true);
+    assert.equal(json.playback.hasValidHeader, true);
+    assert.equal(json.playback.mediaStatus, 206);
+    assert.equal(json.playback.sourcesCount, 1);
+    assert.equal(json.playback.subtitlesCount, 1);
+  } finally {
+    await new Promise((r) => okServer.close(r));
+  }
+
+  // Failing deep probe: search works (200) but stream resolution is empty -> must return 502
+  const failServer = createRelayServer({ fetchImpl: makeFetch(ftyp, { returnStreams: false }), region: 'singapore' });
+  await new Promise((r) => failServer.listen(0, '127.0.0.1', r));
+  try {
+    const port = failServer.address().port;
+    const res = await fetch(`http://127.0.0.1:${port}/probe?deep=1`);
+    assert.equal(res.status, 502);
+    const json = await res.json();
+    assert.equal(json.ok, false);
+    assert.equal(json.playback.ok, false);
+    assert.equal(json.playback.sourcesCount, 0);
+  } finally {
+    await new Promise((r) => failServer.close(r));
+  }
 });

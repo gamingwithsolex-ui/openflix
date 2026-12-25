@@ -1,0 +1,28 @@
+name: Server 1 Playback Canary
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe Server 1 Real Playback (/probe?deep=1)
+        env:
+          RENDER_RELAY_URL: ${{ vars.MOVIEBOX_API_URL }}
+        run: |
+          TARGET="${RENDER_RELAY_URL:-https://cinova-moviebox-relay.onrender.com}"
+          URL="${TARGET%/}/probe?deep=1"
+          echo "Checking $URL"
+          RESPONSE_FILE=$(mktemp)
+          STATUS=$(curl -sS --max-time 45 -o "$RESPONSE_FILE" -w "%{http_code}" "$URL" || true)
+          echo "HTTP status: $STATUS"
+          cat "$RESPONSE_FILE"
+          echo ""
+          if [ "$STATUS" != "200" ]; then
+            echo "::error::Server 1 deep playback canary failed (HTTP $STATUS)"
+            exit 1
+          fi

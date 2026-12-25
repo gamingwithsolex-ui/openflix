@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-25
+- `relay/server.mjs`, `tests/movieboxHost.test.mjs`, `.github/workflows/server1-canary.yml`: Added `/probe?deep=1` end-to-end playback canary (verifies real stream resolution + `Range: bytes=0-15` MP4 `ftyp` / HLS `#EXTM3U` header, returns `502` on trap/empty failures without leaking signed upstream URLs), regression test, and a 30-min GitHub Actions canary workflow that fails on real playback outages.
 - `shared/movieboxProvider.mjs`, `shared/apiHandlers.mjs`, `relay/server.mjs`, `tests/movieboxHost.test.mjs`: Fixed Server 1 returning empty `sources` for all titles after MovieBox H5 `/subject/play` switched to 23s notice clips (`freeNum: 0`) — switched H5 stream resolution to `/subject/download` first (supporting numeric `resolution` and reusing inline `captions`, falling back to `/subject/play` only when empty), bumped cache keys (`moviebox-resolved/v7`, `relay:resolve:v6`), and added a regression test.
 
 ## 2026-12-23
