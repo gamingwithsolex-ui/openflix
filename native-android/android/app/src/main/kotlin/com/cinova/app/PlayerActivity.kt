@@ -882,7 +882,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private companion object {
-      const val CHUNK_BYTES = 1024L * 1024L // 1 MB matching Cloudflare Worker DEFAULT_MEDIA_CHUNK_BYTES
+      const val CHUNK_BYTES = 2L * 1024L * 1024L // 2 MB matching Cloudflare Worker DEFAULT_MEDIA_CHUNK_BYTES
     }
 
     private var activeSpec: DataSpec? = null

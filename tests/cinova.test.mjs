@@ -3242,14 +3242,14 @@ test('Server 1 media proxy bounds open-ended MP4 ranges and VideoPlayer avoids e
     },
   });
 
-  // Open-ended MP4 Range: bytes=0- is bounded to 1 MB chunk (bytes=0-1048575) for fast startup
+  // Open-ended MP4 Range: bytes=0- is bounded to 2 MB chunk (bytes=0-2097151) for fast moov startup
   const openRes = await handler(
     new Request('https://cinova.example/api/streams/media?u=' + encodeURIComponent('https://macdn.hakunaymatata.com/movie.mp4'), {
       headers: { Range: 'bytes=0-' },
     })
   );
   assert.equal(openRes.status, 206);
-  assert.equal(seenRanges[0].range, 'bytes=0-1048575');
+  assert.equal(seenRanges[0].range, 'bytes=0-2097151');
 
   // Explicit closed Range stays untouched
   await handler(

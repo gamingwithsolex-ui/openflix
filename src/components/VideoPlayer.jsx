@@ -56,7 +56,7 @@ function formatTime(seconds) {
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 const BUFFER_STALL_STEPDOWN_MS = 8000;
-const BUFFER_STALL_FAILOVER_MS = 16000;
+const BUFFER_STALL_FAILOVER_MS = 20000;
 
 export function pickPreferredSourceIndex(sources = []) {
   if (!Array.isArray(sources) || sources.length <= 1) return 0;
@@ -225,7 +225,7 @@ export default function VideoPlayer({
     [selectedIndex, sources.length, onProviderError]
   );
 
-  // Wait up to 16s for initial moov/startup before failing over cleanly, or step down after 8s mid-playback stall
+  // Wait up to 20s for initial moov/startup before failing over cleanly, or step down after 8s mid-playback stall
   useEffect(() => {
     if (
       !loading ||

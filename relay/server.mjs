@@ -109,7 +109,7 @@ export function createRelayServer({
       }
 
       const forceRefresh = url.searchParams.get('refresh') === '1';
-      const resolveCacheKey = `relay:resolve:v4:${mediaType}:${subjectId || titles.join('|')}:${detailPath}:${year}:${season}:${episode}`;
+      const resolveCacheKey = `relay:resolve:v6:${mediaType}:${subjectId || titles.join('|')}:${detailPath}:${year}:${season}:${episode}`;
       const cachedResolve = forceRefresh ? null : memoryCache.get(resolveCacheKey);
       if (cachedResolve) {
         return json(res, 200, cachedResolve);

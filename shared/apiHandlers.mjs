@@ -1800,7 +1800,7 @@ export function createApiHandler({
     }
   }
 
-  const DEFAULT_MEDIA_CHUNK_BYTES = 1 * 1024 * 1024;
+  const DEFAULT_MEDIA_CHUNK_BYTES = 2 * 1024 * 1024;
 
   function capOpenMediaRangeHeader(rangeHeader, rawUrl, maxChunkBytes = DEFAULT_MEDIA_CHUNK_BYTES) {
     const cleaned = String(rangeHeader || '').trim();
@@ -2068,7 +2068,7 @@ export function createApiHandler({
         const dubCacheSuffix = subjectIdParam
           ? `/dub-${subjectIdParam}-${detailPathParam || 'x'}`
           : '';
-        const mbCacheKeyUrl = `https://cinova.internal/moviebox-resolved/v5/${mediaType}/${id}/s${resolvedSeason ?? 0}e${resolvedEpisode ?? 0}${dubCacheSuffix}`;
+        const mbCacheKeyUrl = `https://cinova.internal/moviebox-resolved/v7/${mediaType}/${id}/s${resolvedSeason ?? 0}e${resolvedEpisode ?? 0}${dubCacheSuffix}`;
         let movieboxResult = null;
 
         if (!forceRefresh && edgeCache) {
