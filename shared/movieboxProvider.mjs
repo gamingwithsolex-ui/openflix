@@ -964,6 +964,18 @@ function resolveH5Host(origin = '') {
   }
 }
 
+// Verified H5 playback gate headers from MovieBox's videoPlayPage bundle (trailing NBSP is significant).
+const MOVIEBOX_H5_DEFAULT_PLAY_HEADERS = Object.freeze({
+  'x-fetc-url': 'h5sec\u00A0',
+  'x-fetch-thief': 'everyday\u00A0',
+});
+const MOVIEBOX_H5_PLAY_HEADER_ENDPOINTS = new Set([
+  '/subject/play',
+  '/subject/play/v2',
+  '/subject/download',
+  '/detail',
+]);
+
 function buildH5Headers(extra = {}) {
   return {
     'User-Agent':
@@ -974,6 +986,7 @@ function buildH5Headers(extra = {}) {
     Origin: MOVIEBOX_H5_DEFAULT_ORIGIN,
     'X-Client-Info': '{"timezone":"Asia/Dhaka"}',
     'X-Request-Lang': 'en',
+    'X-No-High-Risk-Restrict': '0',
     ...extra,
   };
 }
@@ -991,7 +1004,9 @@ async function h5Request({
 }) {
   const effectiveOrigin = origin || MOVIEBOX_H5_DEFAULT_ORIGIN;
   const effectiveHost = resolveH5Host(effectiveOrigin) || 'moviebox.ph';
-  const extraHeaders = {};
+  const extraHeaders = MOVIEBOX_H5_PLAY_HEADER_ENDPOINTS.has(endpoint)
+    ? { ...MOVIEBOX_H5_DEFAULT_PLAY_HEADERS }
+    : {};
   if (token) extraHeaders.Authorization = `Bearer ${token}`;
   extraHeaders.Referer = referer || `${effectiveOrigin}/`;
   extraHeaders.Origin = effectiveOrigin;

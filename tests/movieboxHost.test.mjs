@@ -111,7 +111,7 @@ test('resolveMovieBoxDirect uses dynamic playerOrigin host (not hardcoded movieb
 
 test('resolveMovieBoxDirect uses /subject/download streams + inline captions when /subject/play returns 23s notice clip', async () => {
   const calledPaths = [];
-  const mockFetch = async (url) => {
+  const mockFetch = async (url, init = {}) => {
     const parsed = new URL(String(url));
     calledPaths.push(parsed.pathname);
 
@@ -147,6 +147,12 @@ test('resolveMovieBoxDirect uses /subject/download streams + inline captions whe
     }
 
     if (parsed.pathname.endsWith('/subject/download')) {
+      const fetcUrl = init?.headers?.['x-fetc-url'] || init?.headers?.['X-Fetc-Url'];
+      const fetchThief = init?.headers?.['x-fetch-thief'] || init?.headers?.['X-Fetch-Thief'];
+      const noRisk = init?.headers?.['X-No-High-Risk-Restrict'] || init?.headers?.['x-no-high-risk-restrict'];
+      assert.equal(fetcUrl, 'h5sec\u00A0', 'Must preserve trailing NBSP on x-fetc-url');
+      assert.equal(fetchThief, 'everyday\u00A0', 'Must preserve trailing NBSP on x-fetch-thief');
+      assert.equal(noRisk, '0', 'Must send X-No-High-Risk-Restrict: 0');
       return new Response(
         JSON.stringify({
           code: 0,
