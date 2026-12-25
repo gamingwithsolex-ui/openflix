@@ -687,7 +687,12 @@ function normalizeMovieBoxSubtitles(rawSubs = [], { proxyUrls = true, referer = 
         : { lang, label, url: subUrl, referer: sub.referer || referer || '' }
     );
   }
-  return subtitles;
+  // Prefer English subtitles first while preserving original order for all other languages.
+  return subtitles.sort((a, b) => {
+    const aEn = /^en(?:$|[-_])/i.test(a.lang) || /^eng$/i.test(a.lang) ? 0 : 1;
+    const bEn = /^en(?:$|[-_])/i.test(b.lang) || /^eng$/i.test(b.lang) ? 0 : 1;
+    return aEn - bEn;
+  });
 }
 
 export function extractStreamsFromSubjectData({
@@ -762,7 +767,7 @@ export function extractStreamsFromSubjectData({
     if (isPlayableDirectMediaUrl(mediaUrl)) {
       rawCandidates.push({
         url: mediaUrl,
-        resolution: st.resolutions || st.quality,
+        resolution: st.resolutions || st.resolution || st.quality,
         codec: st.codecName || st.codec || '',
         signCookie: st.signCookie || '',
         duration: Number(st.duration || 0),
@@ -1323,21 +1328,11 @@ async function resolveMovieBoxH5({
     const dp = String(candidate.detailPath || '');
     const playerReferer = `${session.playerOrigin}/spa/videoPlayPage/movies/${encodeURIComponent(dp || sid)}?id=${encodeURIComponent(sid)}&type=/movie/detail&detailSe=${playSe}&detailEp=${playEp}&lang=en`;
 
-    let playRes = await h5Request({
-      endpoint: '/subject/play',
-      method: 'GET',
-      params: { subjectId: sid, se: playSe, ep: playEp, detailPath: dp },
-      token: session.token,
-      referer: playerReferer,
-      origin: session.playerOrigin,
-      fetchImpl,
-      timeoutMs: 8000,
-    });
-    if (isH5AuthError(playRes)) {
-      session = await getH5Session({ memoryCache, kvCache, fetchImpl, forceRefresh: true });
-      if (!session?.token) break;
-      playRes = await h5Request({
-        endpoint: '/subject/play',
+    // Prefer /subject/download because MovieBox H5 /subject/play now serves 23s notice clips
+    // (freeNum: 0 / adUnlockRequired) while /subject/download returns full MP4 streams + captions.
+    const fetchH5Streams = async (endpoint) => {
+      let res = await h5Request({
+        endpoint,
         method: 'GET',
         params: { subjectId: sid, se: playSe, ep: playEp, detailPath: dp },
         token: session.token,
@@ -1346,23 +1341,60 @@ async function resolveMovieBoxH5({
         fetchImpl,
         timeoutMs: 8000,
       });
-    }
-    if (playRes.status !== 200) continue;
+      if (isH5AuthError(res)) {
+        session = await getH5Session({ memoryCache, kvCache, fetchImpl, forceRefresh: true });
+        if (!session?.token) return null;
+        res = await h5Request({
+          endpoint,
+          method: 'GET',
+          params: { subjectId: sid, se: playSe, ep: playEp, detailPath: dp },
+          token: session.token,
+          referer: playerReferer,
+          origin: session.playerOrigin,
+          fetchImpl,
+          timeoutMs: 8000,
+        });
+      }
+      return res;
+    };
 
-    const playStreams = Array.isArray(playRes.json?.data?.streams) ? playRes.json.data.streams : [];
-    const sources = extractStreamsFromSubjectData({
-      playStreams,
-      mediaType,
-      season,
-      episode,
-      proxyUrls,
-      referer: playerReferer,
-    });
+    let playStreams = [];
+    let inlineCaptions = [];
+    let sources = [];
+
+    const dlRes = await fetchH5Streams('/subject/download');
+    if (dlRes?.status === 200) {
+      playStreams = Array.isArray(dlRes.json?.data?.downloads) ? dlRes.json.data.downloads : [];
+      inlineCaptions = Array.isArray(dlRes.json?.data?.captions) ? dlRes.json.data.captions : [];
+      sources = extractStreamsFromSubjectData({
+        playStreams,
+        mediaType,
+        season,
+        episode,
+        proxyUrls,
+        referer: playerReferer,
+      });
+    }
+
+    if (sources.length === 0) {
+      const playRes = await fetchH5Streams('/subject/play');
+      if (playRes?.status !== 200) continue;
+      playStreams = Array.isArray(playRes.json?.data?.streams) ? playRes.json.data.streams : [];
+      inlineCaptions = [];
+      sources = extractStreamsFromSubjectData({
+        playStreams,
+        mediaType,
+        season,
+        episode,
+        proxyUrls,
+        referer: playerReferer,
+      });
+    }
     if (sources.length === 0) continue;
 
     const refStream = playStreams.find((st) => isPlayableDirectMediaUrl(st?.url)) || playStreams[0];
     const [capRes, detailRes] = await Promise.all([
-      refStream?.id
+      inlineCaptions.length === 0 && refStream?.id
         ? h5Request({
             endpoint: '/subject/caption',
             method: 'GET',
@@ -1388,11 +1420,12 @@ async function resolveMovieBoxH5({
             referer: playerReferer,
             origin: session.playerOrigin,
             fetchImpl,
-            timeoutMs: 5000,
+            timeoutMs: 8000,
           }).catch(() => null)
         : Promise.resolve(null),
     ]);
-    const subtitles = normalizeMovieBoxSubtitles(capRes?.json?.data?.captions || [], {
+    const rawCaptions = inlineCaptions.length > 0 ? inlineCaptions : capRes?.json?.data?.captions || [];
+    const subtitles = normalizeMovieBoxSubtitles(rawCaptions, {
       proxyUrls,
       referer: playerReferer,
     });
