@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveMovieBoxDirect } from '../shared/movieboxProvider.mjs';
+import {
+  extractH5PlayHeadersFromBundle,
+  resolveMovieBoxDirect,
+} from '../shared/movieboxProvider.mjs';
 import { createRelayServer } from '../relay/server.mjs';
 
 test('resolveMovieBoxDirect uses dynamic playerOrigin host (not hardcoded moviebox.ph) for H5 search and play', async () => {
@@ -335,4 +338,145 @@ test('relay /probe?deep=1 checks real stream resolution and MP4 ftyp header with
   } finally {
     await new Promise((r) => failServer.close(r));
   }
+});
+
+test('extractH5PlayHeadersFromBundle parses rotated MovieBox headers safely and ignores invalid input', () => {
+  const currentSample =
+    'const xS={"x-fetc-url":"h5sec\\xA0","x-fetch-thief":"everyday\\xA0"};if(r==="/wefeed-h5api-bff/subject/play")for(const[o,s]of Object.entries(xS))n.set(o,s);Ld="X-No-High-Risk-Restrict",MS="0"';
+  assert.deepEqual(extractH5PlayHeadersFromBundle(currentSample), {
+    'x-fetc-url': 'h5sec\u00A0',
+    'x-fetch-thief': 'everyday\u00A0',
+    'X-No-High-Risk-Restrict': '0',
+  });
+
+  const rotatedSample =
+    'const zQ={"x-next-gate":"alpha\\u00A0","x-check-v2":"beta\\xA0","cookie":"blocked"};if(r==="/wefeed-h5api-bff/subject/play")for(const[o,s]of Object.entries(zQ))n.set(o,s);Ld="X-No-High-Risk-Restrict",MS="1"';
+  assert.deepEqual(extractH5PlayHeadersFromBundle(rotatedSample), {
+    'x-next-gate': 'alpha\u00A0',
+    'x-check-v2': 'beta\u00A0',
+    'X-No-High-Risk-Restrict': '1',
+  });
+
+  assert.equal(extractH5PlayHeadersFromBundle('not a bundle'), null);
+  assert.equal(extractH5PlayHeadersFromBundle(''), null);
+});
+
+test('resolveMovieBoxDirect auto-refreshes rotated H5 play headers from allowlisted bundle and caches them', async () => {
+  const store = new Map();
+  const memoryCache = {
+    get: (k) => store.get(k) || null,
+    set: (k, v) => store.set(k, v),
+  };
+
+  let htmlFetches = 0;
+  let bundleFetches = 0;
+  let blockedBundleFetches = 0;
+  const mockFetch = async (rawUrl, init = {}) => {
+    const u = new URL(String(rawUrl));
+    if (u.hostname === 'evil.example') {
+      blockedBundleFetches += 1;
+      return new Response('', { status: 500 });
+    }
+    if (u.pathname.endsWith('/media-player/get-domain')) {
+      return new Response(JSON.stringify({ code: 0, data: 'https://mzfi.me/' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'x-user': JSON.stringify({ token: 'tok-auto' }) },
+      });
+    }
+    if (u.pathname.endsWith('/subject/search')) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            items: [
+              {
+                subjectId: '7976741359531216672',
+                detailPath: 'the-matrix-WVUBuQIyfv9',
+                title: 'The Matrix',
+                releaseDate: '1999-03-31',
+                subjectType: 1,
+                hasResource: true,
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.hostname === 'mzfi.me' && u.pathname.startsWith('/spa/videoPlayPage/')) {
+      htmlFetches += 1;
+      return new Response(
+        '<script src="https://evil.example/spa/videoPlayPage/assets/index.bad.js"></script>' +
+          '<script src="https://h5-static.aoneroom.com/spa/videoPlayPage/assets/index.new999.js"></script>',
+        { status: 200, headers: { 'Content-Type': 'text/html' } }
+      );
+    }
+    if (u.hostname === 'h5-static.aoneroom.com' && u.pathname === '/spa/videoPlayPage/assets/index.new999.js') {
+      bundleFetches += 1;
+      return new Response(
+        'const nH={"x-new-lock":"fresh\\xA0","x-new-key":"auto\\xA0"};if(r==="/wefeed-h5api-bff/subject/play")for(const[o,s]of Object.entries(nH))n.set(o,s);Ld="X-No-High-Risk-Restrict",MS="0"',
+        { status: 200, headers: { 'Content-Type': 'application/javascript' } }
+      );
+    }
+    if (u.pathname.endsWith('/subject/download') || u.pathname.endsWith('/subject/play')) {
+      const hasRotated = init?.headers?.['x-new-lock'] === 'fresh\u00A0' && init?.headers?.['x-new-key'] === 'auto\u00A0';
+      if (!hasRotated) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: {
+              downloads: [{ id: '1', format: 'MP4', resolution: 0, duration: 23, url: 'https://macdn.aoneroom.com/other/2026/10/10/80da52722ee7de7a4303290af6783424.mp4' }],
+              streams: [{ id: '1', format: 'MP4', resolutions: '', duration: 23, url: 'https://macdn.aoneroom.com/other/2026/10/10/80da52722ee7de7a4303290af6783424.mp4' }],
+              freeNum: 0,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            downloads: [
+              { id: 'real1', format: 'MP4', resolution: 720, codecName: 'h264', duration: 8180, url: 'https://bcdnw.hakunaymatata.com/resource/matrix-720.mp4' },
+            ],
+            captions: [{ lan: 'en', lanName: 'English', url: 'https://cacdn.hakunaymatata.com/sub/en.srt' }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ code: 0, data: {} }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  // First call: stale headers -> trap -> auto-discovers rotated headers -> succeeds!
+  const first = await resolveMovieBoxDirect({
+    titles: ['The Matrix'],
+    year: '1999',
+    mediaType: 'movie',
+    memoryCache,
+    fetchImpl: mockFetch,
+    proxyUrls: true,
+  });
+  assert.equal(first.sources.length, 1);
+  assert.equal(first.subtitles[0]?.lang, 'en');
+  assert.equal(htmlFetches, 1);
+  assert.equal(bundleFetches, 1);
+  assert.equal(blockedBundleFetches, 0, 'Must never fetch non-allowlisted bundle hosts');
+
+  // Second call: reuses cached rotated headers -> succeeds on first hop with zero extra bundle fetches!
+  const second = await resolveMovieBoxDirect({
+    titles: ['The Matrix'],
+    year: '1999',
+    mediaType: 'movie',
+    memoryCache,
+    fetchImpl: mockFetch,
+    proxyUrls: true,
+  });
+  assert.equal(second.sources.length, 1);
+  assert.equal(htmlFetches, 1);
+  assert.equal(bundleFetches, 1);
 });

@@ -968,6 +968,7 @@ function resolveH5Host(origin = '') {
 const MOVIEBOX_H5_DEFAULT_PLAY_HEADERS = Object.freeze({
   'x-fetc-url': 'h5sec\u00A0',
   'x-fetch-thief': 'everyday\u00A0',
+  'X-No-High-Risk-Restrict': '0',
 });
 const MOVIEBOX_H5_PLAY_HEADER_ENDPOINTS = new Set([
   '/subject/play',
@@ -975,6 +976,160 @@ const MOVIEBOX_H5_PLAY_HEADER_ENDPOINTS = new Set([
   '/subject/download',
   '/detail',
 ]);
+const MOVIEBOX_H5_PLAY_HEADERS_CACHE_KEY = 'moviebox:h5-play-headers:v1';
+const MOVIEBOX_H5_PLAY_HEADERS_TTL_MS = 60 * 60 * 1000;
+const MOVIEBOX_H5_BUNDLE_PATH_RE = /^\/spa\/videoPlayPage\/assets\/index\.[a-zA-Z0-9_-]+\.js$/;
+const MOVIEBOX_H5_HEADER_NAME_RE = /^x-[a-z0-9-]{1,40}$/i;
+const MOVIEBOX_H5_MAX_BUNDLE_CHARS = 2_000_000;
+const inflightPlayHeadersByCache = new WeakMap();
+let fallbackPlayHeaders = MOVIEBOX_H5_DEFAULT_PLAY_HEADERS;
+let fallbackPlayHeadersExpiresAt = 0;
+
+function decodeSafeJsHeaderValue(raw = '') {
+  return String(raw)
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+function isSafeHeaderValue(val) {
+  return typeof val === 'string' && val.length > 0 && val.length <= 80 && !/[\r\n\0]/.test(val);
+}
+
+/**
+ * Safely extracts H5 playback gate headers (`x-*`) from MovieBox's videoPlayPage JS bundle
+ * without evaluating remote code.
+ */
+export function extractH5PlayHeadersFromBundle(jsText = '') {
+  if (typeof jsText !== 'string' || !jsText || jsText.length > MOVIEBOX_H5_MAX_BUNDLE_CHARS) {
+    return null;
+  }
+
+  const parsed = {};
+  const playIdx = jsText.indexOf('/wefeed-h5api-bff/subject/play');
+  if (playIdx >= 0) {
+    const windowSlice = jsText.slice(playIdx, Math.min(jsText.length, playIdx + 420));
+    const refMatch = windowSlice.match(/Object\.entries\(([A-Za-z_$][A-Za-z0-9_$]{0,24})\)/);
+    if (refMatch) {
+      const varName = refMatch[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const objMatch = jsText.match(new RegExp(`(?:const|let|var|,)\\s*${varName}\\s*=\\s*\\{([^{}]{1,400})\\}`));
+      if (objMatch) {
+        const pairRe = /["'](x-[a-z0-9-]{1,40})["']\s*:\s*["']([^"'\r\n]{1,120})["']/gi;
+        let m;
+        while ((m = pairRe.exec(objMatch[1])) !== null) {
+          const key = m[1].toLowerCase();
+          const val = decodeSafeJsHeaderValue(m[2]);
+          if (MOVIEBOX_H5_HEADER_NAME_RE.test(key) && isSafeHeaderValue(val)) {
+            parsed[key] = val;
+          }
+        }
+      }
+    }
+  }
+
+  const noRiskMatch = jsText.match(
+    /["'](X-No-High-Risk-Restrict)["']\s*,\s*[A-Za-z_$][A-Za-z0-9_$]{0,24}\s*=\s*["']([01])["']/
+  );
+  if (noRiskMatch) {
+    parsed['X-No-High-Risk-Restrict'] = noRiskMatch[2];
+  }
+
+  const xKeys = Object.keys(parsed).filter((k) => k !== 'X-No-High-Risk-Restrict');
+  return xKeys.length > 0 ? parsed : null;
+}
+
+function isAllowedH5BundleUrl(rawUrl = '') {
+  try {
+    const u = new URL(rawUrl);
+    return u.protocol === 'https:' && u.hostname === 'h5-static.aoneroom.com' && MOVIEBOX_H5_BUNDLE_PATH_RE.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function getCachedH5PlayHeaders(memoryCache) {
+  const fromMem = memoryCache?.get?.(MOVIEBOX_H5_PLAY_HEADERS_CACHE_KEY);
+  if (fromMem && typeof fromMem === 'object' && Object.keys(fromMem).length > 0) {
+    return fromMem;
+  }
+  if (Date.now() < fallbackPlayHeadersExpiresAt) {
+    return fallbackPlayHeaders;
+  }
+  return MOVIEBOX_H5_DEFAULT_PLAY_HEADERS;
+}
+
+function setCachedH5PlayHeaders(memoryCache, headers) {
+  const frozen = Object.freeze({
+    'X-No-High-Risk-Restrict': '0',
+    ...headers,
+  });
+  fallbackPlayHeaders = frozen;
+  fallbackPlayHeadersExpiresAt = Date.now() + MOVIEBOX_H5_PLAY_HEADERS_TTL_MS;
+  memoryCache?.set?.(MOVIEBOX_H5_PLAY_HEADERS_CACHE_KEY, frozen, MOVIEBOX_H5_PLAY_HEADERS_TTL_MS);
+  return frozen;
+}
+
+function playHeadersEqual(a = {}, b = {}) {
+  const keysA = Object.keys(a).sort();
+  const keysB = Object.keys(b).sort();
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k, i) => k === keysB[i] && a[k] === b[k]);
+}
+
+async function fetchTextWithTimeout(url, headers, fetchImpl, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
+    if (!res.ok) return '';
+    return await res.text();
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refreshH5PlayHeaders({
+  origin = MOVIEBOX_H5_DEFAULT_ORIGIN,
+  playerReferer = '',
+  memoryCache = null,
+  fetchImpl = fetch,
+  timeoutMs = 6000,
+} = {}) {
+  const cacheKeyObj = memoryCache || null;
+  const inflight = cacheKeyObj ? inflightPlayHeadersByCache.get(cacheKeyObj) : null;
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    const pageUrl = normalizeMovieBoxReferer(playerReferer) || `${origin || MOVIEBOX_H5_DEFAULT_ORIGIN}/`;
+    const html = await fetchTextWithTimeout(
+      pageUrl,
+      {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      fetchImpl,
+      timeoutMs
+    );
+    if (!html) return null;
+
+    const scriptMatches = [...html.matchAll(/src=["'](https:\/\/h5-static\.aoneroom\.com\/spa\/videoPlayPage\/assets\/index\.[a-zA-Z0-9_-]+\.js)["']/g)];
+    const bundleUrl = scriptMatches.map((m) => m[1]).find((u) => isAllowedH5BundleUrl(u));
+    if (!bundleUrl) return null;
+
+    const jsText = await fetchTextWithTimeout(bundleUrl, { 'User-Agent': 'Mozilla/5.0' }, fetchImpl, timeoutMs);
+    const extracted = extractH5PlayHeadersFromBundle(jsText);
+    if (!extracted) return null;
+
+    return setCachedH5PlayHeaders(memoryCache, extracted);
+  })().finally(() => {
+    if (cacheKeyObj) inflightPlayHeadersByCache.delete(cacheKeyObj);
+  });
+
+  if (cacheKeyObj) inflightPlayHeadersByCache.set(cacheKeyObj, task);
+  return task;
+}
 
 function buildH5Headers(extra = {}) {
   return {
@@ -999,13 +1154,14 @@ async function h5Request({
   token = '',
   referer = '',
   origin = '',
+  playHeaders = null,
   fetchImpl = fetch,
   timeoutMs = 6000,
 }) {
   const effectiveOrigin = origin || MOVIEBOX_H5_DEFAULT_ORIGIN;
   const effectiveHost = resolveH5Host(effectiveOrigin) || 'moviebox.ph';
   const extraHeaders = MOVIEBOX_H5_PLAY_HEADER_ENDPOINTS.has(endpoint)
-    ? { ...MOVIEBOX_H5_DEFAULT_PLAY_HEADERS }
+    ? { ...(playHeaders || MOVIEBOX_H5_DEFAULT_PLAY_HEADERS) }
     : {};
   if (token) extraHeaders.Authorization = `Bearer ${token}`;
   extraHeaders.Referer = referer || `${effectiveOrigin}/`;
@@ -1337,6 +1493,8 @@ async function resolveMovieBoxH5({
 
   const playSe = mediaType === 'tv' ? season : 0;
   const playEp = mediaType === 'tv' ? episode : 0;
+  let activePlayHeaders = getCachedH5PlayHeaders(memoryCache);
+  let refreshedPlayHeaders = false;
 
   for (const candidate of candidates) {
     const sid = String(candidate.subjectId);
@@ -1353,6 +1511,7 @@ async function resolveMovieBoxH5({
         token: session.token,
         referer: playerReferer,
         origin: session.playerOrigin,
+        playHeaders: activePlayHeaders,
         fetchImpl,
         timeoutMs: 8000,
       });
@@ -1366,6 +1525,7 @@ async function resolveMovieBoxH5({
           token: session.token,
           referer: playerReferer,
           origin: session.playerOrigin,
+          playHeaders: activePlayHeaders,
           fetchImpl,
           timeoutMs: 8000,
         });
@@ -1373,37 +1533,62 @@ async function resolveMovieBoxH5({
       return res;
     };
 
-    let playStreams = [];
-    let inlineCaptions = [];
-    let sources = [];
+    const resolveFromEndpoints = async () => {
+      let streams = [];
+      let captions = [];
+      let found = [];
+      let saw200 = false;
 
-    const dlRes = await fetchH5Streams('/subject/download');
-    if (dlRes?.status === 200) {
-      playStreams = Array.isArray(dlRes.json?.data?.downloads) ? dlRes.json.data.downloads : [];
-      inlineCaptions = Array.isArray(dlRes.json?.data?.captions) ? dlRes.json.data.captions : [];
-      sources = extractStreamsFromSubjectData({
-        playStreams,
-        mediaType,
-        season,
-        episode,
-        proxyUrls,
-        referer: playerReferer,
-      });
-    }
+      const dlRes = await fetchH5Streams('/subject/download');
+      if (dlRes?.status === 200) {
+        saw200 = true;
+        streams = Array.isArray(dlRes.json?.data?.downloads) ? dlRes.json.data.downloads : [];
+        captions = Array.isArray(dlRes.json?.data?.captions) ? dlRes.json.data.captions : [];
+        found = extractStreamsFromSubjectData({
+          playStreams: streams,
+          mediaType,
+          season,
+          episode,
+          proxyUrls,
+          referer: playerReferer,
+        });
+      }
 
-    if (sources.length === 0) {
-      const playRes = await fetchH5Streams('/subject/play');
-      if (playRes?.status !== 200) continue;
-      playStreams = Array.isArray(playRes.json?.data?.streams) ? playRes.json.data.streams : [];
-      inlineCaptions = [];
-      sources = extractStreamsFromSubjectData({
-        playStreams,
-        mediaType,
-        season,
-        episode,
-        proxyUrls,
-        referer: playerReferer,
+      if (found.length === 0) {
+        const playRes = await fetchH5Streams('/subject/play');
+        if (playRes?.status === 200) {
+          saw200 = true;
+          streams = Array.isArray(playRes.json?.data?.streams) ? playRes.json.data.streams : [];
+          captions = [];
+          found = extractStreamsFromSubjectData({
+            playStreams: streams,
+            mediaType,
+            season,
+            episode,
+            proxyUrls,
+            referer: playerReferer,
+          });
+        }
+      }
+
+      return { playStreams: streams, inlineCaptions: captions, sources: found, saw200 };
+    };
+
+    let { playStreams, inlineCaptions, sources, saw200 } = await resolveFromEndpoints();
+
+    // Auto-heal when MovieBox rotates its H5 gate headers inside videoPlayPage/assets/index.*.js
+    if (sources.length === 0 && saw200 && !refreshedPlayHeaders) {
+      refreshedPlayHeaders = true;
+      const updated = await refreshH5PlayHeaders({
+        origin: session.playerOrigin,
+        playerReferer,
+        memoryCache,
+        fetchImpl,
       });
+      if (updated && !playHeadersEqual(updated, activePlayHeaders)) {
+        activePlayHeaders = updated;
+        ({ playStreams, inlineCaptions, sources } = await resolveFromEndpoints());
+      }
     }
     if (sources.length === 0) continue;
 
