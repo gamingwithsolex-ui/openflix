@@ -59,6 +59,30 @@ export {
     DownloadSubtitleOption,
 }
 
+component StatusBarScrim inherits Rectangle {
+    in property <length> safe-top: 24px;
+    in property <length> fade-height: 12px;
+    in property <color> top-color: CinovaTheme.black;
+    height: root.safe-top + root.fade-height;
+    background: transparent;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: root.safe-top;
+        background: root.top-color;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: root.safe-top;
+        width: parent.width;
+        height: root.fade-height;
+        background: @linear-gradient(180deg, root.top-color 0%, #00000000 100%);
+    }
+}
+
 export component MainWindow inherits Window {
     title: "CINOVA";
     background: CinovaTheme.bg-primary;
@@ -501,6 +525,17 @@ export component MainWindow inherits Window {
             animate opacity { duration: CinovaTheme.anim-chrome; easing: ease-out; }
         }
 
+        // Persistent black area (+ short feather fade) behind the status bar once scrolled or
+        // when the top bar auto-hides, so titles and posters never collide with the clock.
+        StatusBarScrim {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            safe-top: root.safe-top;
+            opacity: root.chrome-hidden ? 1.0 : root.scroll-glass-opacity;
+            animate opacity { duration: CinovaTheme.anim-chrome; easing: ease-out; }
+        }
+
         // Floating liquid-glass Top Bar: transparent at top, fades to GlassSurface on scroll,
         // auto-hides cleanly on scroll down (slides past safe-top). Zero glass-on-glass buttons!
         GlassSurface {
@@ -821,6 +856,16 @@ export component MainWindow inherits Window {
             safe-bottom: root.safe-bottom;
             close => { root.notifications-open = false; }
             open-title(id, mt) => { root.notifications-open = false; root.open-details(id, mt); }
+        }
+
+        // Keep status-bar clock legible above full-screen scrollable overlays too.
+        if root.details-open || root.person-open || root.auth-open || root.security-open ||
+           root.settings-open || root.notifications-open: StatusBarScrim {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            safe-top: root.safe-top;
+            top-color: root.details-open ? #000000CC : CinovaTheme.black;
         }
 
         if root.about-open: Rectangle {
