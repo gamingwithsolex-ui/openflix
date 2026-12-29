@@ -38,6 +38,7 @@ pub enum UiCommand {
     HeroToggleList(i64, String),
     HeroNext,
     HeroPrev,
+    HeroSelect(usize),
     ChangePopularSegment(String),
     ChangeTopRatedSegment(String),
     ChangeGenreExplorer(String),
@@ -2781,6 +2782,12 @@ async fn handle_ui_command(
                 } else {
                     state.hero_index - 1
                 };
+                state.push_hero_to_ui();
+            }
+        }
+        UiCommand::HeroSelect(idx) => {
+            if idx < state.hero_slides.len() && idx != state.hero_index {
+                state.hero_index = idx;
                 state.push_hero_to_ui();
             }
         }

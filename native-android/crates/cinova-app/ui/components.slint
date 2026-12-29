@@ -669,6 +669,7 @@ export component CinovaPrimaryButton inherits Rectangle {
 export component CinovaGlassButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
+    in property <bool> soft-active: false;
     in property <bool> inside-glass: false;
     in property <length> btn-height: CinovaTheme.touch-min;
     callback clicked();
@@ -686,18 +687,22 @@ export component CinovaGlassButton inherits Rectangle {
         border-radius: CinovaTheme.radius-sm;
         background: root.active
             ? CinovaTheme.cinova-red
-            : (root.inside-glass
-                ? (root.is-pressed ? CinovaTheme.glass-pressed-overlay : transparent)
-                : (root.is-pressed ? #FFFFFF26 : (CinovaTheme.glass-is-solid ? CinovaTheme.glass-raised-solid-fill : CinovaTheme.surface)));
-        border-width: (root.inside-glass && !root.active) ? 0px : 1px;
-        border-color: root.active ? CinovaTheme.cinova-red : CinovaTheme.border-subtle;
+            : (root.soft-active
+                ? (root.is-pressed ? #E0102A3D : (CinovaTheme.glass-is-solid ? #240D11FF : #E0102A24))
+                : (root.inside-glass
+                    ? (root.is-pressed ? CinovaTheme.glass-pressed-overlay : transparent)
+                    : (root.is-pressed ? #FFFFFF26 : (CinovaTheme.glass-is-solid ? CinovaTheme.glass-raised-solid-fill : CinovaTheme.surface))));
+        border-width: (root.inside-glass && !root.active && !root.soft-active) ? 0px : 1px;
+        border-color: root.active
+            ? CinovaTheme.cinova-red
+            : (root.soft-active ? #E0102A80 : CinovaTheme.border-subtle);
 
         animate x, y, width, height { duration: CinovaTheme.anim-press; easing: spring(0.0); }
         animate background { duration: CinovaTheme.anim-press; }
 
         Text {
             text: root.label;
-            color: root.active ? CinovaTheme.text-on-red : CinovaTheme.text;
+            color: root.active ? CinovaTheme.text-on-red : (root.soft-active ? #FF6B7B : CinovaTheme.text);
             font-size: 13px;
             font-weight: 600;
             horizontal-alignment: center;

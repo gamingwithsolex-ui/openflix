@@ -9,13 +9,13 @@ import {
     CategoryChipRail,
     CinovaGlassButton,
     CinovaIconArrowUpRight,
-    CinovaIconChevronLeft,
-    CinovaIconChevronRight,
     CinovaIconClose,
+    CinovaIconMovies,
     CinovaIconPlay,
     CinovaIconStar,
     CinovaPrimaryButton,
     HorizontalPosterRow,
+    PosterImage,
     PosterTile,
     SectionHeaderBar,
     SegmentedMediaToggle,
@@ -25,42 +25,86 @@ export component HeroBannerCard inherits Rectangle {
     in property <HeroSlideItem> slide;
     in property <int> slide-index: 0;
     in property <int> slide-count: 1;
+    in property <length> top-inset: 0px;
     callback play-clicked(HeroSlideItem);
     callback info-clicked(HeroSlideItem);
     callback toggle-list-clicked(HeroSlideItem);
     callback next-slide();
     callback prev-slide();
+    callback select-slide(int);
 
-    height: 368px;
-    border-radius: 20px;
+    property <length> drag-offset: 0px;
+    property <bool> is-dragging: false;
+
+    height: 416px + root.top-inset;
     clip: true;
-    background: CinovaTheme.surface;
-    border-width: 1px;
-    border-color: CinovaTheme.border-subtle;
+    background: CinovaTheme.black;
 
-    if root.slide.is-sponsored: Image {
-        width: 100%;
-        height: 100%;
-        source: @image-url("../assets/vertexx-hero-mobile.jpg");
-        image-fit: cover;
+    // Subtle drag-responsive full-bleed hero artwork up to the status bar
+    Rectangle {
+        x: clamp(root.drag-offset * 0.35, -36px, 36px);
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: CinovaTheme.surface;
+
+        animate x { duration: root.is-dragging ? 0ms : CinovaTheme.anim-tab-indicator; easing: spring(0.0); }
+
+        if root.slide.is-sponsored: Image {
+            width: 100%;
+            height: 100%;
+            source: @image-url("../assets/vertexx-hero-mobile.jpg");
+            image-fit: cover;
+        }
+
+        if !root.slide.is-sponsored: Image {
+            width: 100%;
+            height: 100%;
+            source: root.slide.backdrop-img;
+            image-fit: cover;
+            opacity: root.slide.has-backdrop ? 1.0 : 0.0;
+            animate opacity { duration: CinovaTheme.anim-poster-fade; easing: ease-out; }
+        }
     }
 
-    if !root.slide.is-sponsored && root.slide.has-backdrop: Image {
-        width: 100%;
-        height: 100%;
-        source: root.slide.backdrop-img;
-        image-fit: cover;
-    }
-
-    // Dark obsidian vignette scrim for crisp foreground legibility
+    // Top legibility scrim (under transparent status & top bar) + seamless bottom fade to true black
     Rectangle {
         width: 100%;
         height: 100%;
-        background: @linear-gradient(180deg, #08080822 0%, #08080888 42%, #080808E6 78%, #080808F8 100%);
+        background: @linear-gradient(180deg, #000000C4 0%, #00000059 22%, #00000018 42%, #000000A8 68%, #000000F2 88%, #000000FF 100%);
+    }
+
+    // Horizontal swipe area behind buttons and dots (yields vertical scroll to parent Flickable)
+    hero-swipe := TouchArea {
+        width: 100%;
+        height: 100%;
+        moved => {
+            if (self.pressed) {
+                if (abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y)) {
+                    root.is-dragging = true;
+                    root.drag-offset = clamp(self.mouse-x - self.pressed-x, -96px, 96px);
+                } else if (!root.is-dragging) {
+                    root.drag-offset = 0px;
+                }
+            }
+        }
+        changed pressed => {
+            if (!self.pressed) {
+                if (root.slide-count > 1 && root.drag-offset <= -44px) {
+                    root.next-slide();
+                } else if (root.slide-count > 1 && root.drag-offset >= 44px) {
+                    root.prev-slide();
+                }
+                root.is-dragging = false;
+                root.drag-offset = 0px;
+            }
+        }
     }
 
     VerticalLayout {
-        padding: 18px;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-bottom: 12px;
         alignment: end;
         spacing: 8px;
 
@@ -73,14 +117,14 @@ export component HeroBannerCard inherits Rectangle {
                 border-radius: 11px;
                 background: root.slide.is-sponsored ? #27272ACC : CinovaTheme.accent-soft;
                 border-width: 1px;
-                border-color: root.slide.is-sponsored ? CinovaTheme.border-strong : #E5091480;
+                border-color: root.slide.is-sponsored ? CinovaTheme.border-strong : #E0102A80;
 
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
                     Text {
                         text: root.slide.eyebrow;
-                        color: root.slide.is-sponsored ? CinovaTheme.text-primary : #FF4D57;
+                        color: root.slide.is-sponsored ? CinovaTheme.text : #FF6B7B;
                         font-size: 10px;
                         font-weight: 700;
                         vertical-alignment: center;
@@ -88,16 +132,18 @@ export component HeroBannerCard inherits Rectangle {
                 }
             }
 
-            if root.slide.rating != "": HorizontalLayout {
+            if root.slide.rating != "" || root.slide.year != "": HorizontalLayout {
                 spacing: 4px;
                 alignment: center;
-                VerticalLayout {
+                if root.slide.rating != "": VerticalLayout {
                     alignment: center;
                     CinovaIconStar { width: 12px; height: 12px; filled: true; icon-color: #FACC15; }
                 }
                 Text {
-                    text: root.slide.rating + (root.slide.year != "" ? " - " + root.slide.year : "");
-                    color: #FACC15;
+                    text: root.slide.rating != ""
+                        ? root.slide.rating + (root.slide.year != "" ? " · " + root.slide.year : "")
+                        : root.slide.year;
+                    color: #F6F2F3;
                     font-size: 11px;
                     font-weight: 700;
                     vertical-alignment: center;
@@ -109,17 +155,19 @@ export component HeroBannerCard inherits Rectangle {
             text: root.slide.title;
             color: #FFFFFF;
             font-family: "Space Grotesk";
-            font-size: 24px;
+            font-size: 25px;
             font-weight: 700;
             wrap: word-wrap;
+            overflow: elide;
         }
 
         Text {
             text: root.slide.tagline;
-            color: #D4D4D8;
-            font-size: 12px;
+            color: #DFD8DA;
+            font-size: 12.5px;
             wrap: word-wrap;
             overflow: elide;
+            height: 34px;
         }
 
         HorizontalLayout {
@@ -128,7 +176,7 @@ export component HeroBannerCard inherits Rectangle {
 
             CinovaPrimaryButton {
                 horizontal-stretch: 2;
-                btn-height: 42px;
+                btn-height: 44px;
                 show-play-icon: !root.slide.is-sponsored;
                 label: root.slide.is-sponsored ? root.slide.cta-label : "Watch Now";
                 clicked => { root.play-clicked(root.slide); }
@@ -136,63 +184,44 @@ export component HeroBannerCard inherits Rectangle {
 
             if !root.slide.is-sponsored: CinovaGlassButton {
                 horizontal-stretch: 1;
-                btn-height: 42px;
+                btn-height: 44px;
                 label: root.slide.in-list ? "Listed" : "+ List";
-                active: root.slide.in-list;
+                soft-active: root.slide.in-list;
                 clicked => { root.toggle-list-clicked(root.slide); }
             }
 
             if !root.slide.is-sponsored: CinovaGlassButton {
                 horizontal-stretch: 1;
-                btn-height: 42px;
+                btn-height: 44px;
                 label: "Details";
                 clicked => { root.info-clicked(root.slide); }
             }
         }
 
+        // Tappable page dots replacing Prev / 1 of 6 / Next
         if root.slide-count > 1: HorizontalLayout {
-            alignment: space-between;
-            padding-top: 4px;
+            alignment: center;
+            spacing: 0px;
+            padding-top: 2px;
 
-            TouchArea {
-                width: 60px;
-                height: 26px;
-                clicked => { root.prev-slide(); }
-                HorizontalLayout {
-                    alignment: start;
-                    spacing: 3px;
-                    VerticalLayout { alignment: center; CinovaIconChevronLeft { width: 13px; height: 13px; icon-color: #D4D4D8; } }
-                    Text {
-                        text: "Prev";
-                        color: #D4D4D8;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                    }
+            for idx in root.slide-count: Rectangle {
+                width: 28px;
+                height: 28px;
+                background: transparent;
+
+                Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: idx == root.slide-index ? 20px : 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: idx == root.slide-index ? CinovaTheme.cinova-red : #FFFFFF66;
+                    animate width { duration: CinovaTheme.anim-tab-indicator; easing: spring(0.0); }
+                    animate background { duration: CinovaTheme.anim-fast; }
                 }
-            }
 
-            Text {
-                text: (root.slide-index + 1) + " / " + root.slide-count;
-                color: #D4D4D8;
-                font-size: 11px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
-
-            TouchArea {
-                width: 60px;
-                height: 26px;
-                clicked => { root.next-slide(); }
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: 3px;
-                    Text {
-                        text: "Next";
-                        color: #D4D4D8;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                    }
-                    VerticalLayout { alignment: center; CinovaIconChevronRight { width: 13px; height: 13px; icon-color: #D4D4D8; } }
+                TouchArea {
+                    clicked => { root.select-slide(idx); }
                 }
             }
         }
@@ -202,6 +231,7 @@ export component HeroBannerCard inherits Rectangle {
 export component HomeView inherits Flickable {
     in property <string> active-tab: "home";
     in property <length> top-inset: 0px;
+    in property <length> safe-bottom: 16px;
     in property <string> app-version-name: "";
     in property <bool> is-loading: true;
     in property <string> error-message: "";
@@ -236,6 +266,7 @@ export component HomeView inherits Flickable {
     callback hero-toggle-list(HeroSlideItem);
     callback hero-next();
     callback hero-prev();
+    callback hero-select(int);
     callback open-details(int, string);
     callback resume-continue(ContinueWatchingCard);
     callback dismiss-continue(string);
@@ -253,13 +284,44 @@ export component HomeView inherits Flickable {
     changed active-tab => { self.content-y = 0px; }
 
     VerticalLayout {
-        spacing: 18px;
-        padding-top: root.top-inset + 4px;
-        padding-bottom: 108px;
+        spacing: 20px;
+        padding-top: root.current-hero.title != "" ? 0px : root.top-inset + 4px;
+        padding-bottom: root.safe-bottom + 96px;
 
-        CategoryChipRail {
+        // When loading or on error before hero arrives, keep chips below the top bar.
+        if root.current-hero.title == "": CategoryChipRail {
             active-tab: root.active-tab;
             select-tab(tab) => { root.navigate(tab); }
+        }
+
+        // Full-bleed hero starting at y=0 behind the status bar & transparent top bar,
+        // with slim category glass pills overlaid directly beneath the top bar.
+        if root.current-hero.title != "": Rectangle {
+            height: 416px + root.top-inset;
+            background: CinovaTheme.black;
+
+            HeroBannerCard {
+                width: 100%;
+                height: 100%;
+                top-inset: root.top-inset;
+                slide: root.current-hero;
+                slide-index: root.hero-index;
+                slide-count: root.hero-count;
+                play-clicked(s) => { root.hero-play(s); }
+                info-clicked(s) => { root.hero-info(s); }
+                toggle-list-clicked(s) => { root.hero-toggle-list(s); }
+                next-slide => { root.hero-next(); }
+                prev-slide => { root.hero-prev(); }
+                select-slide(i) => { root.hero-select(i); }
+            }
+
+            CategoryChipRail {
+                x: 0px;
+                y: root.top-inset + 2px;
+                width: parent.width;
+                active-tab: root.active-tab;
+                select-tab(tab) => { root.navigate(tab); }
+            }
         }
 
         if root.error-message != "": VerticalLayout {
@@ -308,21 +370,6 @@ export component HomeView inherits Flickable {
             }
         }
 
-        if root.current-hero.title != "": VerticalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            HeroBannerCard {
-                slide: root.current-hero;
-                slide-index: root.hero-index;
-                slide-count: root.hero-count;
-                play-clicked(s) => { root.hero-play(s); }
-                info-clicked(s) => { root.hero-info(s); }
-                toggle-list-clicked(s) => { root.hero-toggle-list(s); }
-                next-slide => { root.hero-next(); }
-                prev-slide => { root.hero-prev(); }
-            }
-        }
-
         // HOME FEED
         if root.active-tab == "home": VerticalLayout {
             spacing: 22px;
@@ -358,7 +405,7 @@ export component HomeView inherits Flickable {
                     }
                 }
                 Flickable {
-                    height: 186px;
+                    height: 220px;
                     interactive: true;
                     content-width: max(self.width, top10-row.preferred-width);
                     content-height: self.height;
@@ -369,52 +416,56 @@ export component HomeView inherits Flickable {
                         padding-right: 16px;
                         spacing: 14px;
                         for entry in root.top-ten-items: Rectangle {
-                            width: 142px;
-                            height: 178px;
+                            width: entry.rank >= 10 ? 198px : 174px;
+                            height: 212px;
                             background: transparent;
                             TouchArea { clicked => { root.open-details(entry.tmdb-id, entry.media-type); } }
 
-                            // Oversized bold rank number on the left (matching TopTenRow.jsx)
+                            // Full oversized rank number beside the poster (zero overlap / never clipped)
                             Text {
                                 x: 0px;
-                                y: 68px;
-                                width: 58px;
-                                height: 106px;
+                                y: 92px;
+                                width: entry.rank >= 10 ? 66px : 42px;
+                                height: 94px;
                                 text: entry.rank;
-                                color: #E50914;
-                                opacity: 0.92;
+                                color: CinovaTheme.cinova-red;
                                 font-family: "Space Grotesk";
-                                font-size: entry.rank >= 10 ? 54px : 74px;
+                                font-size: entry.rank >= 10 ? 54px : 68px;
                                 font-weight: 700;
+                                horizontal-alignment: right;
                                 vertical-alignment: bottom;
                             }
 
-                            // Rounded poster overlapping slightly right of the rank
+                            // Uniform 126x186px poster with explicit loading and failed states
                             Rectangle {
-                                x: entry.rank >= 10 ? 38px : 32px;
+                                x: entry.rank >= 10 ? 72px : 48px;
                                 y: 0px;
-                                width: 104px;
-                                height: 154px;
-                                border-radius: 12px;
+                                width: 126px;
+                                height: 186px;
+                                border-radius: CinovaTheme.radius-md;
                                 clip: true;
-                                background: CinovaTheme.surface-alt;
+                                background: CinovaTheme.raised;
                                 border-width: 1px;
                                 border-color: CinovaTheme.border-subtle;
-                                if entry.has-poster: Image {
+
+                                PosterImage {
                                     width: 100%;
                                     height: 100%;
-                                    source: entry.poster-img;
-                                    image-fit: cover;
+                                    corner-radius: CinovaTheme.radius-md;
+                                    img: entry.poster-img;
+                                    has-image: entry.has-poster;
+                                    failed: entry.poster-failed;
+                                    fallback-title: entry.title;
                                 }
                             }
 
                             Text {
-                                x: entry.rank >= 10 ? 38px : 32px;
-                                y: 159px;
-                                width: 104px;
+                                x: entry.rank >= 10 ? 72px : 48px;
+                                y: 192px;
+                                width: 126px;
                                 text: entry.title;
                                 color: CinovaTheme.text-primary;
-                                font-size: 11px;
+                                font-size: 12px;
                                 font-weight: 600;
                                 overflow: elide;
                             }
@@ -451,12 +502,26 @@ export component HomeView inherits Flickable {
                                 Rectangle {
                                     height: 124px;
                                     clip: true;
-                                    background: CinovaTheme.surface-alt;
-                                    if cw.has-art: Image {
+                                    background: CinovaTheme.raised;
+                                    if !cw.has-art: Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        background: @linear-gradient(180deg, #1C1517 0%, #140E10 60%, #0F0B0C 100%);
+                                        CinovaIconMovies {
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            width: 22px;
+                                            height: 22px;
+                                            icon-color: #FFFFFF38;
+                                        }
+                                    }
+                                    Image {
                                         width: 100%;
                                         height: 100%;
                                         source: cw.art-img;
                                         image-fit: cover;
+                                        opacity: cw.has-art ? 1.0 : 0.0;
+                                        animate opacity { duration: CinovaTheme.anim-poster-fade; easing: ease-out; }
                                     }
                                     Rectangle {
                                         x: 8px;

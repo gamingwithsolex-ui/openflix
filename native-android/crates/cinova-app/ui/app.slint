@@ -275,6 +275,7 @@ export component MainWindow inherits Window {
     callback hero-toggle-list(HeroSlideItem);
     callback hero-next();
     callback hero-prev();
+    callback hero-select(int);
 
     callback change-popular-segment(string);
     callback change-top-rated-segment(string);
@@ -373,6 +374,7 @@ export component MainWindow inherits Window {
                 width: 100%;
                 height: 100%;
                 top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
+                safe-bottom: root.safe-bottom;
                 active-tab: root.active-tab;
                 app-version-name: root.app-version-name;
                 is-loading: root.catalog-loading;
@@ -403,6 +405,7 @@ export component MainWindow inherits Window {
                 hero-toggle-list(s) => { root.hero-toggle-list(s); }
                 hero-next => { root.hero-next(); }
                 hero-prev => { root.hero-prev(); }
+                hero-select(i) => { root.hero-select(i); }
                 open-details(id, mt) => { root.open-details(id, mt); }
                 resume-continue(cw) => { root.resume-continue(cw); }
                 dismiss-continue(k) => { root.dismiss-continue(k); }

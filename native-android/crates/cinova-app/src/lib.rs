@@ -146,6 +146,11 @@ pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
     bind!(on_hero_prev, tx => move || {
         let _ = tx.send(UiCommand::HeroPrev);
     });
+    bind!(on_hero_select, tx => move |idx: i32| {
+        if idx >= 0 {
+            let _ = tx.send(UiCommand::HeroSelect(idx as usize));
+        }
+    });
 
     bind!(on_change_popular_segment, tx => move |seg: slint::SharedString| {
         let _ = tx.send(UiCommand::ChangePopularSegment(seg.to_string()));
@@ -704,7 +709,7 @@ mod tests {
             .find(|(rc, _)| {
                 let f = rc.downcast::<Flickable>().unwrap();
                 let g = rc.geometry();
-                (g.height() - 186.0).abs() < 1.0 && f.as_pin_ref().content_width().get() > g.width()
+                (g.height() - 220.0).abs() < 1.0 && f.as_pin_ref().content_width().get() > g.width()
             })
             .expect("Top 10 horizontal Flickable")
             .clone();
