@@ -1029,6 +1029,80 @@ export component SegmentedMediaToggle inherits Rectangle {
     }
 }
 
+export component CinovaToggleRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    min-height: 52px;
+    border-radius: CinovaTheme.radius-sm;
+    background: root.enabled && row-ta.pressed ? CinovaTheme.raised : transparent;
+    animate background { duration: CinovaTheme.anim-press; }
+
+    HorizontalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 12px;
+        alignment: space-between;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            vertical-stretch: 0;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                color: root.enabled ? CinovaTheme.text : CinovaTheme.text-muted;
+                font-size: 13px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                color: CinovaTheme.text-muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 50px;
+                height: 30px;
+                border-radius: 15px;
+                background: !root.enabled
+                    ? #1C1517
+                    : (root.checked ? CinovaTheme.cinova-red : #2B2326);
+                border-width: 1px;
+                border-color: root.enabled && root.checked ? CinovaTheme.cinova-red : #FFFFFF24;
+                opacity: root.enabled ? 1.0 : 0.55;
+                animate background, border-color { duration: CinovaTheme.anim-fast; }
+
+                Rectangle {
+                    x: root.checked ? 23px : 3px;
+                    y: 3px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: #FFFFFF;
+                    animate x { duration: CinovaTheme.anim-fast; easing: spring(0.0); }
+                }
+            }
+        }
+    }
+
+    row-ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.toggled(); }
+    }
+}
+
 export component MobileBottomBar inherits Rectangle {
     in property <string> active-tab: "home";
     in property <int> downloads-count: 0;
