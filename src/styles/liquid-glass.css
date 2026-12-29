@@ -1,0 +1,242 @@
+/* Apple-style Liquid Glass navigation surface (black + subtle crimson accent).
+ * Layered strictly over existing nav elements — zero route, link, or behavior changes.
+ */
+
+:root {
+  --lg-tint-rgb: 8, 8, 11;
+  --lg-tint-alpha: 0.64;
+  --lg-tint-alpha-fallback: 0.74;
+  --lg-accent-rgb: 229, 9, 20;
+  --lg-active-bg-top: rgba(212, 8, 19, 0.94);
+  --lg-active-bg-bottom: rgba(154, 5, 13, 0.96);
+  --lg-spring-ease: cubic-bezier(0.22, 1.32, 0.36, 1);
+  --lg-spring-duration: 380ms;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    /* Subtle underdamped spring curve (slight overshoot ~1.055) for sliding active indicator */
+    --lg-spring-ease: linear(
+      0, 0.064, 0.211, 0.402, 0.601, 0.779, 0.918, 1.008, 1.052, 1.059,
+      1.044, 1.022, 1.004, 0.994, 0.991, 0.994, 0.998, 1.001, 1.002, 1
+    );
+    --lg-spring-duration: 460ms;
+  }
+}
+
+/* --- Core Liquid Glass surface container --- */
+.cinova-liquid-glass {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--lg-radius, 9999px);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.62),
+    0 2px 10px rgba(0, 0, 0, 0.42),
+    0 0 0 0.5px rgba(255, 255, 255, 0.14) inset,
+    0 -1px 0 0 rgba(var(--lg-accent-rgb), 0.22) inset;
+  background-color: rgba(var(--lg-tint-rgb), var(--lg-tint-alpha-fallback));
+  background-image:
+    radial-gradient(
+      120% 140% at 50% 115%,
+      rgba(var(--lg-accent-rgb), 0.16) 0%,
+      rgba(var(--lg-accent-rgb), 0.03) 42%,
+      transparent 72%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.09) 0%,
+      rgba(255, 255, 255, 0.02) 48%,
+      rgba(0, 0, 0, 0.16) 100%
+    );
+}
+
+/* Dedicated backdrop filter layer so text/icons stay razor-sharp & unaffected */
+.cinova-liquid-glass-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  -webkit-backdrop-filter: blur(18px) saturate(1.8) brightness(0.76);
+  backdrop-filter: blur(18px) saturate(1.8) brightness(0.76);
+}
+
+/* Chromium real SVG feDisplacementMap refraction mode */
+.cinova-liquid-glass[data-glass-mode="refraction"] {
+  background-color: rgba(var(--lg-tint-rgb), var(--lg-tint-alpha));
+}
+
+.cinova-liquid-glass[data-glass-mode="refraction"] > .cinova-liquid-glass-backdrop {
+  /* Light blur BEFORE url(#filter) preserves crisp curved-rim refraction & faint prism fringe */
+  -webkit-backdrop-filter: blur(1.5px) var(--lg-filter, none) saturate(1.9) brightness(0.78);
+  backdrop-filter: blur(1.5px) var(--lg-filter, none) saturate(1.9) brightness(0.78);
+}
+
+/* Subtle crimson rim refraction glow inside the glass edge */
+.cinova-liquid-glass-edge {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 1px rgba(var(--lg-accent-rgb), 0.28),
+    inset 1px 0 2px rgba(255, 255, 255, 0.14),
+    inset -1px 0 2px rgba(var(--lg-accent-rgb), 0.16);
+}
+
+/* 1px specular rim gradient tracking pointer/touch (--lg-x, --lg-y) with zero React re-renders */
+.cinova-liquid-glass-specular {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    radial-gradient(
+      140px circle at var(--lg-x, 24%) var(--lg-y, 12%),
+      rgba(255, 255, 255, 0.85) 0%,
+      rgba(255, 118, 108, 0.34) 28%,
+      rgba(var(--lg-accent-rgb), 0.16) 52%,
+      rgba(255, 255, 255, 0.06) 72%,
+      transparent 100%
+    ),
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.36) 0%,
+      rgba(255, 255, 255, 0.04) 45%,
+      rgba(var(--lg-accent-rgb), 0.26) 100%
+    );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0.92;
+  transition: opacity 220ms ease;
+}
+
+.cinova-liquid-glass[data-pointer-active="true"] > .cinova-liquid-glass-specular {
+  opacity: 1;
+}
+
+/* Ensure nav children sit cleanly above backdrop, edge, and specular layers */
+.cinova-liquid-glass > .cinova-liquid-glass-content {
+  position: relative;
+  z-index: 3;
+}
+
+/* Hidden SVG filter host (must stay rendered, NOT display:none, so Chromium samples feImage) */
+.cinova-liquid-glass-svg {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* --- Active crimson-red Liquid Glass sliding indicator (guaranteed >= 4.5:1 with #FFFFFF text) --- */
+.cinova-glass-active-pill {
+  background: linear-gradient(180deg, var(--lg-active-bg-top) 0%, var(--lg-active-bg-bottom) 100%);
+  border: 0.5px solid rgba(255, 165, 158, 0.48);
+  box-shadow:
+    0 4px 14px rgba(229, 9, 20, 0.42),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.45),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.28);
+}
+
+/* Spring-like sliding transitions for nav indicators */
+.cinova-liquid-glass .cinova-nav-indicator {
+  transition:
+    transform var(--lg-spring-duration) var(--lg-spring-ease),
+    width var(--lg-spring-duration) var(--lg-spring-ease),
+    opacity 160ms ease;
+}
+
+.cinova-liquid-glass .cinova-bottom-nav-indicator {
+  transition: transform var(--lg-spring-duration) var(--lg-spring-ease);
+}
+
+/* Crisp legibility shadow for text over dynamic posters */
+.cinova-glass-text {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+/* Header container must NOT create a persistent backdrop root (no view-transition-name,
+ * no permanent transform fill-mode, no header-level backdrop-filter), otherwise Chromium
+ * blocks backdrop-filter refraction inside every child Liquid Glass capsule. */
+.cinova-header-bar.animate-cinova-bar-in {
+  animation-fill-mode: backwards;
+}
+
+.cinova-header-glass-scrolled {
+  background: linear-gradient(
+    180deg,
+    rgba(6, 6, 9, 0.72) 0%,
+    rgba(6, 6, 9, 0.34) 72%,
+    transparent 100%
+  );
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+}
+
+/* --- Safari / iOS / Firefox frosted fallback (clean blur + saturation + specular rim) --- */
+.cinova-liquid-glass[data-glass-mode="fallback"] {
+  background-color: rgba(var(--lg-tint-rgb), var(--lg-tint-alpha-fallback));
+}
+
+.cinova-liquid-glass[data-glass-mode="fallback"] > .cinova-liquid-glass-backdrop {
+  -webkit-backdrop-filter: blur(20px) saturate(1.85) brightness(0.76);
+  backdrop-filter: blur(20px) saturate(1.85) brightness(0.76);
+}
+
+/* --- prefers-reduced-transparency: solid high-contrast surface --- */
+.cinova-liquid-glass[data-glass-mode="solid"],
+.cinova-header-glass-solid {
+  background: #0b0b0e !important;
+  border: 1px solid rgba(var(--lg-accent-rgb), 0.42) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.82) !important;
+}
+
+.cinova-liquid-glass[data-glass-mode="solid"] > .cinova-liquid-glass-backdrop,
+.cinova-liquid-glass[data-glass-mode="solid"] > .cinova-liquid-glass-specular,
+.cinova-liquid-glass[data-glass-mode="solid"] > .cinova-liquid-glass-edge {
+  display: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .cinova-liquid-glass,
+  .cinova-header-glass-scrolled {
+    background: #0b0b0e !important;
+    background-image: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    border: 1px solid rgba(var(--lg-accent-rgb), 0.42) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.82) !important;
+  }
+
+  .cinova-liquid-glass-backdrop,
+  .cinova-liquid-glass-specular,
+  .cinova-liquid-glass-edge {
+    display: none !important;
+  }
+}
+
+/* --- prefers-reduced-motion: zero spring overshoot / pointer motion --- */
+@media (prefers-reduced-motion: reduce) {
+  .cinova-liquid-glass .cinova-nav-indicator,
+  .cinova-liquid-glass .cinova-bottom-nav-indicator,
+  .cinova-liquid-glass-specular {
+    transition: none !important;
+  }
+
+  .cinova-liquid-glass-specular {
+    --lg-x: 24% !important;
+    --lg-y: 12% !important;
+  }
+}

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { getImageUrl, IMAGE_SIZES } from '../services/tmdbService';
 import { useOverlayPresence } from '../hooks/useOverlayLifecycle';
+import LiquidGlass from './LiquidGlass';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', icon: Home },
@@ -215,10 +216,10 @@ export default function Navbar({
     <header
       className={`cinova-header-bar animate-cinova-bar-in fixed top-0 inset-x-0 z-40 pt-[env(safe-area-inset-top,0px)] ${
         mobileMenuOpen
-          ? 'bg-black/95 backdrop-blur-xl border-b border-white/[0.12] shadow-lg'
+          ? 'bg-black/88 backdrop-blur-2xl border-b border-[#E50914]/25 shadow-lg'
           : scrolled
-          ? 'bg-black/95 backdrop-blur-xl border-b border-white/[0.12] shadow-lg'
-          : 'bg-gradient-to-b from-black/82 via-black/35 to-transparent border-b border-transparent'
+          ? 'cinova-header-glass-scrolled'
+          : 'bg-gradient-to-b from-black/78 via-black/32 to-transparent border-b border-transparent'
       }`}
     >
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-14 h-16 sm:h-[70px] flex items-center justify-between gap-2 lg:gap-3">
@@ -236,70 +237,85 @@ export default function Navbar({
             <CinovaWordmark />
           </button>
 
-          <nav
-            ref={desktopNavRef}
-            className="hidden md:flex relative items-center gap-0.5 lg:gap-1 p-1 rounded-full bg-white/[0.10] backdrop-blur-xl border border-white/[0.14] min-w-0 overflow-x-auto no-scrollbar"
+          <LiquidGlass
+            as="nav"
+            radius={9999}
+            refractionScale={28}
+            chromaticFringe={5}
+            className="hidden md:block min-w-0 max-w-full"
+            contentClassName="relative flex items-center gap-0.5 lg:gap-1 p-1 min-w-0 overflow-x-auto no-scrollbar"
             aria-label="Primary navigation"
           >
-            <span
-              aria-hidden="true"
-              className="cinova-nav-indicator pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-white shadow-sm"
-              style={{
-                width: `${navIndicator.width}px`,
-                transform: `translate3d(${navIndicator.left}px, 0, 0)`,
-                opacity: navIndicator.visible ? 1 : 0,
-              }}
-            />
-            {NAV_ITEMS.map((item) => {
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  ref={(el) => {
-                    if (el) navBtnRefs.current[item.id] = el;
-                  }}
-                  type="button"
-                  onClick={() => onNavigate(item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`cinova-press-btn relative z-10 shrink-0 whitespace-nowrap text-[11px] lg:text-[13px] transition-colors cursor-pointer px-2 lg:px-3.5 py-1.5 rounded-full ${
-                    isActive
-                      ? 'text-black font-semibold'
-                      : 'text-[rgba(235,235,245,0.78)] hover:text-white hover:bg-white/[0.08] font-medium'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    {item.label}
-                    {item.id === 'mylist' && myListCount > 0 && (
-                      <span
-                        className={`px-1.5 py-0.5 text-[10px] font-bold leading-none rounded-full ${
-                          isActive ? 'bg-[#E50914] text-white' : 'bg-[#E50914]/90 text-white'
-                        }`}
-                      >
-                        {myListCount}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </nav>
+            <div
+              ref={desktopNavRef}
+              className="relative flex items-center gap-0.5 lg:gap-1 min-w-0"
+            >
+              <span
+                aria-hidden="true"
+                className="cinova-nav-indicator cinova-glass-active-pill pointer-events-none absolute top-0 bottom-0 left-0 rounded-full"
+                style={{
+                  width: `${navIndicator.width}px`,
+                  transform: `translate3d(${navIndicator.left}px, 0, 0)`,
+                  opacity: navIndicator.visible ? 1 : 0,
+                }}
+              />
+              {NAV_ITEMS.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    ref={(el) => {
+                      if (el) navBtnRefs.current[item.id] = el;
+                    }}
+                    type="button"
+                    onClick={() => onNavigate(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`cinova-press-btn cinova-glass-text relative z-10 shrink-0 whitespace-nowrap text-[11px] lg:text-[13px] transition-colors cursor-pointer px-2 lg:px-3.5 py-1.5 rounded-full ${
+                      isActive
+                        ? 'text-white font-semibold'
+                        : 'text-[rgba(245,245,250,0.88)] hover:text-white hover:bg-white/[0.08] font-medium'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {item.label}
+                      {item.id === 'mylist' && myListCount > 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-bold leading-none rounded-full ${
+                            isActive
+                              ? 'bg-black/75 text-white ring-1 ring-white/30'
+                              : 'bg-[#C40812] text-white'
+                          }`}
+                        >
+                          {myListCount}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </LiquidGlass>
         </div>
 
         {/* Right: Search, Notifications, Profile, Mobile Menu */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Expandable Desktop/Tablet Search */}
-          <div
-            className={`hidden sm:flex items-center transition-all duration-300 rounded-full border ${
-              searchOpen || searchQuery
-                ? 'w-44 lg:w-56 xl:w-64 bg-[#141418]/90 backdrop-blur-xl border-white/20 px-3.5 py-2'
-                : 'w-10 h-10 border-white/[0.08] bg-[#141418]/75 backdrop-blur-xl justify-center hover:bg-white/10'
+          <LiquidGlass
+            radius={9999}
+            refractionScale={16}
+            chromatic={false}
+            className={`hidden sm:block transition-all duration-300 ${
+              searchOpen || searchQuery ? 'w-44 lg:w-56 xl:w-64' : 'w-10 h-10'
+            }`}
+            contentClassName={`flex items-center h-full ${
+              searchOpen || searchQuery ? 'px-3.5 py-2' : 'justify-center'
             }`}
           >
             <button
               type="button"
               onClick={handleSearchIconClick}
               aria-label="Toggle search"
-              className="text-white/90 hover:text-white shrink-0 cursor-pointer"
+              className="text-white/95 hover:text-white shrink-0 cursor-pointer"
             >
               <Search className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
@@ -313,49 +329,59 @@ export default function Navbar({
                   onKeyDown={handleSearchKeyDown}
                   placeholder="Titles, genres, series..."
                   aria-label="Search movies and TV shows"
-                  className="ml-2 w-full bg-transparent text-sm text-white placeholder-[#808080] focus:outline-none"
+                  className="ml-2 w-full bg-transparent text-sm text-white placeholder-[#B4B4BE] focus:outline-none"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => onSearchChange('')}
                     aria-label="Clear search"
-                    className="text-[#808080] hover:text-white ml-1 cursor-pointer"
+                    className="text-[#B4B4BE] hover:text-white ml-1 cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 )}
               </>
             )}
-          </div>
+          </LiquidGlass>
 
           {/* Mobile Search Button */}
-          <button
+          <LiquidGlass
+            as="button"
             type="button"
+            radius={9999}
+            refractionScale={14}
+            chromatic={false}
             onClick={() => {
               setMobileMenuOpen(false);
               onNavigate('search');
             }}
             aria-label="Search"
-            className="cinova-press-icon sm:hidden w-10 h-10 flex items-center justify-center rounded-full bg-white/[0.10] border border-white/[0.14] text-white hover:bg-white/[0.16] transition cursor-pointer shrink-0"
+            className="cinova-press-icon sm:hidden w-10 h-10 cursor-pointer shrink-0"
+            contentClassName="w-full h-full flex items-center justify-center text-white"
           >
             <Search className="w-[18px] h-[18px]" />
-          </button>
+          </LiquidGlass>
 
           {/* Notifications Dropdown */}
           <div className="relative" ref={notifRef}>
-            <button
+            <LiquidGlass
+              as="button"
               type="button"
+              radius={9999}
+              refractionScale={14}
+              chromatic={false}
               onClick={handleToggleNotif}
               aria-label="Notifications"
               aria-expanded={notifOpen}
-              className="cinova-press-icon relative w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center rounded-full bg-white/[0.10] backdrop-blur-xl border border-white/[0.14] text-white hover:bg-white/[0.16] transition cursor-pointer shrink-0"
+              className="cinova-press-icon w-10 h-10 sm:w-11 sm:h-11 cursor-pointer shrink-0"
+              contentClassName="relative w-full h-full flex items-center justify-center text-white"
             >
               <Bell className="w-[18px] h-[18px]" />
               {unreadCount > 0 && (
                 <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#FF453A] ring-2 ring-black" />
               )}
-            </button>
+            </LiquidGlass>
 
             {notifPresence.mounted && (
               <div
@@ -414,27 +440,28 @@ export default function Navbar({
 
           {/* Profile & Preferences Dropdown */}
           <div className="relative" ref={profileRef}>
-            <button
+            <LiquidGlass
+              as="button"
               type="button"
+              radius={16}
+              refractionScale={12}
+              chromatic={false}
               onClick={() => {
                 setProfileOpen((p) => !p);
                 setNotifOpen(false);
               }}
               aria-label="Profile and preferences"
               aria-expanded={profileOpen}
-              className={`flex items-center gap-1.5 p-0.5 rounded-[14px] transition cursor-pointer ${
-                profileOpen
-                  ? 'ring-2 ring-white bg-white/10'
-                  : 'hover:bg-white/10'
-              }`}
+              className={`cursor-pointer ${profileOpen ? 'ring-2 ring-[#E50914]/80' : ''}`}
+              contentClassName="flex items-center gap-1.5 p-1"
             >
               <UserAvatar user={user} className="w-8 h-8 sm:w-9 sm:h-9 text-xs" />
               <ChevronDown
-                className={`hidden sm:block w-4 h-4 text-[#B4B4BC] mr-1 transition-transform ${
+                className={`hidden sm:block w-4 h-4 text-[#D4D4DC] mr-1 transition-transform ${
                   profileOpen ? 'rotate-180 text-white' : ''
                 }`}
               />
-            </button>
+            </LiquidGlass>
 
             {profilePresence.mounted && (
               <div
@@ -600,15 +627,20 @@ export default function Navbar({
           </div>
 
           {/* Mobile Hamburger */}
-          <button
+          <LiquidGlass
+            as="button"
             type="button"
+            radius={9999}
+            refractionScale={14}
+            chromatic={false}
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label="Toggle menu"
             aria-expanded={mobileMenuOpen}
-            className="cinova-press-icon md:hidden w-10 h-10 flex items-center justify-center rounded-full text-white/90 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            className="cinova-press-icon md:hidden w-10 h-10 cursor-pointer shrink-0"
+            contentClassName="w-full h-full flex items-center justify-center text-white"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+          </LiquidGlass>
         </div>
       </div>
 
