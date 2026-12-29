@@ -4269,9 +4269,14 @@ test('MobileBottomNav renders floating pill navigation and auto-hides on scroll 
   for (const label of ['Home', 'Movies', 'TV', 'Search', 'My List']) {
     assert.ok(navCode.includes(`label: '${label}'`), `MobileBottomNav must include ${label}`);
   }
-  assert.match(navCode, /rounded-full/);
-  assert.match(navCode, /backdrop-blur-2xl/);
+  assert.match(navCode, /<LiquidGlass/);
+  assert.match(navCode, /rounded-\[23px\]/);
   assert.match(navCode, /translate-y-\[140%\]/);
+  const lgCss = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'styles', 'liquid-glass.css'),
+    'utf8'
+  );
+  assert.match(lgCss, /backdrop-filter:\s*blur\(/);
 
   const appCode = fs.readFileSync(path.resolve(process.cwd(), 'src', 'App.jsx'), 'utf8');
   assert.match(appCode, /<MobileBottomNav/);

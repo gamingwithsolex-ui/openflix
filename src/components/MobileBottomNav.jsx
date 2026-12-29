@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { resolveScrollNavVisibility } from '../utils/navScrollVisibility';
+import LiquidGlass from './LiquidGlass';
 
 const BOTTOM_NAV_ITEMS = [
   { id: 'home', label: 'Home' },
@@ -10,12 +11,12 @@ const BOTTOM_NAV_ITEMS = [
 ];
 
 function NavTabIcon({ id, active }) {
-  const stroke = active ? '#FF453A' : 'rgba(235, 235, 245, 0.72)';
+  const stroke = active ? '#FFFFFF' : 'rgba(245, 245, 250, 0.88)';
 
   switch (id) {
     case 'home':
       return active ? (
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="#FF453A" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true">
           <path d="M12.71 2.29a1 1 0 0 0-1.42 0l-9 9A1 1 0 0 0 3 13h1v7a2 2 0 0 0 2 2h3.5a1 1 0 0 0 1-1v-4.5a1.5 1.5 0 0 1 3 0V21a1 1 0 0 0 1 1H18a2 2 0 0 0 2-2v-7h1a1 1 0 0 0 .71-1.71l-9-9Z" />
         </svg>
       ) : (
@@ -91,7 +92,7 @@ function NavTabIcon({ id, active }) {
           width="18"
           height="18"
           viewBox="0 0 24 24"
-          fill={active ? '#FF453A' : 'none'}
+          fill={active ? '#FFFFFF' : 'none'}
           stroke={stroke}
           strokeWidth="1.8"
           strokeLinecap="round"
@@ -158,14 +159,19 @@ export default function MobileBottomNav({
         isShown ? 'translate-y-0 opacity-100' : 'translate-y-[140%] opacity-0'
       }`}
     >
-      <nav
+      <LiquidGlass
+        as="nav"
+        radius={27}
+        refractionScale={28}
+        chromaticFringe={5}
         aria-label="Mobile bottom navigation"
-        className="pointer-events-auto relative w-full max-w-[356px] h-[54px] grid grid-cols-5 items-center rounded-full p-1 bg-[#1C1C1E]/86 backdrop-blur-2xl border border-white/[0.14] shadow-[0_8px_28px_rgba(0,0,0,0.62)] overflow-hidden"
+        className="pointer-events-auto w-full max-w-[356px] h-[54px] overflow-hidden"
+        contentClassName="relative w-full h-full grid grid-cols-5 items-center p-1"
       >
         {activeIdx >= 0 && (
           <span
             aria-hidden="true"
-            className="cinova-bottom-nav-indicator pointer-events-none absolute top-1 bottom-1 left-1 rounded-full bg-white/[0.13] border border-white/[0.06]"
+            className="cinova-bottom-nav-indicator cinova-glass-active-pill pointer-events-none absolute top-1 bottom-1 left-1 rounded-[23px]"
             style={{
               width: `calc((100% - 8px) / ${BOTTOM_NAV_ITEMS.length})`,
               transform: `translate3d(${activeIdx * 100}%, 0, 0)`,
@@ -181,20 +187,24 @@ export default function MobileBottomNav({
               type="button"
               onClick={() => onNavigate?.(item.id)}
               aria-current={active ? 'page' : undefined}
-              className="cinova-press-icon relative z-10 flex flex-col items-center justify-center h-full min-h-[44px] rounded-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              className="cinova-press-icon relative z-10 flex flex-col items-center justify-center h-full min-h-[44px] rounded-[23px] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
             >
               <span className="relative z-10 inline-flex items-center justify-center">
                 <NavTabIcon id={item.id} active={active} />
                 {item.id === 'mylist' && myListCount > 0 && (
-                  <span className="absolute -top-1 -right-2 min-w-[13px] h-[13px] px-0.5 rounded-full bg-[#FF453A] text-[8px] font-bold leading-[13px] text-white text-center shadow">
+                  <span
+                    className={`absolute -top-1 -right-2 min-w-[13px] h-[13px] px-0.5 rounded-full text-[8px] font-bold leading-[13px] text-white text-center shadow ${
+                      active ? 'bg-black/80 ring-1 ring-white/40' : 'bg-[#C40812]'
+                    }`}
+                  >
                     {myListCount > 99 ? '99+' : myListCount}
                   </span>
                 )}
               </span>
 
               <span
-                className={`relative z-10 mt-[3px] text-[9.5px] leading-none tracking-[-0.01em] ${
-                  active ? 'font-semibold text-[#FF453A]' : 'font-medium text-[rgba(235,235,245,0.72)]'
+                className={`cinova-glass-text relative z-10 mt-[3px] text-[9.5px] leading-none tracking-[-0.01em] ${
+                  active ? 'font-semibold text-white' : 'font-medium text-[rgba(245,245,250,0.88)]'
                 }`}
               >
                 {item.label}
@@ -202,7 +212,7 @@ export default function MobileBottomNav({
             </button>
           );
         })}
-      </nav>
+      </LiquidGlass>
     </div>
   );
 }
