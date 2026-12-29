@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -547,6 +547,60 @@ pub fn spawn_app_controller(
     cmd_tx
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct TabRefreshPlan {
+    rebuild_home: bool,
+    rebuild_tab_grid: bool,
+    rebuild_hero: bool,
+}
+
+#[derive(Debug, Default)]
+struct TabRefreshTracker {
+    rendered_home_rev: Option<u64>,
+    rendered_tab_name: Option<String>,
+    rendered_tab_rev: Option<u64>,
+    rendered_hero_is_home: Option<bool>,
+    rendered_hero_rev: Option<u64>,
+}
+
+impl TabRefreshTracker {
+    fn is_secondary_catalog_tab(tab: &str) -> bool {
+        matches!(tab, "movies" | "tv" | "kdrama" | "anime" | "trending")
+    }
+
+    fn plan_for_tab(&self, tab: &str, catalog_rev: u64) -> TabRefreshPlan {
+        let is_home = tab == "home";
+        let is_secondary = Self::is_secondary_catalog_tab(tab);
+        if !is_home && !is_secondary {
+            return TabRefreshPlan::default();
+        }
+        TabRefreshPlan {
+            rebuild_home: is_home && self.rendered_home_rev != Some(catalog_rev),
+            rebuild_tab_grid: is_secondary
+                && (self.rendered_tab_name.as_deref() != Some(tab)
+                    || self.rendered_tab_rev != Some(catalog_rev)),
+            rebuild_hero: self.rendered_hero_is_home != Some(is_home)
+                || self.rendered_hero_rev != Some(catalog_rev),
+        }
+    }
+
+    fn mark_home_rendered(&mut self, catalog_rev: u64) {
+        self.rendered_home_rev = Some(catalog_rev);
+    }
+
+    fn mark_tab_grid_rendered(&mut self, tab: &str, catalog_rev: u64) {
+        if Self::is_secondary_catalog_tab(tab) {
+            self.rendered_tab_name = Some(tab.to_string());
+            self.rendered_tab_rev = Some(catalog_rev);
+        }
+    }
+
+    fn mark_hero_rendered(&mut self, tab: &str, catalog_rev: u64) {
+        self.rendered_hero_is_home = Some(tab == "home");
+        self.rendered_hero_rev = Some(catalog_rev);
+    }
+}
+
 struct AppState {
     ui_weak: Weak<MainWindow>,
     client: CinovaClient,
@@ -558,6 +612,8 @@ struct AppState {
     biometric_purpose: BiometricPurpose,
     biometric_available: bool,
     catalog: CatalogCache,
+    catalog_rev: AtomicU64,
+    tab_tracker: TabRefreshTracker,
     active_tab: String,
     popular_segment: String,
     top_rated_segment: String,
@@ -828,7 +884,16 @@ impl AppState {
             .collect()
     }
 
+    fn mark_catalog_dirty(&self) {
+        self.catalog_rev.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn current_catalog_rev(&self) -> u64 {
+        self.catalog_rev.load(Ordering::Relaxed)
+    }
+
     fn refresh_user_library_ui(&self) {
+        self.mark_catalog_dirty();
         let owner = self.owner_key();
         let wl = self.storage.get_watchlist(&owner).unwrap_or_default();
         let wl_keys: HashSet<String> = wl.iter().map(MediaItem::item_key).collect();
@@ -1199,7 +1264,16 @@ impl AppState {
         });
     }
 
-    fn refresh_catalog_ui(&self) {
+    fn refresh_catalog_ui(&mut self) {
+        let rev = self.current_catalog_rev();
+        self.refresh_home_catalog_ui();
+        self.refresh_tab_grid_ui(&self.active_tab.clone());
+        self.tab_tracker.mark_home_rendered(rev);
+        self.tab_tracker.mark_tab_grid_rendered(&self.active_tab, rev);
+        self.tab_tracker.mark_hero_rendered(&self.active_tab, rev);
+    }
+
+    fn refresh_home_catalog_ui(&self) {
         let wl = self.watchlist_key_set();
         let to_cards = |list: &[MediaItem]| -> Vec<SendMediaCard> {
             list.iter().take(20).map(|m| self.to_media_card(m, &wl)).collect()
@@ -1269,7 +1343,31 @@ impl AppState {
             .map(|m| self.to_media_card(m, &wl))
             .collect();
 
-        let (tab_heading, tab_p, tab_s) = match self.active_tab.as_str() {
+        let pop_seg = self.popular_segment.clone();
+        let top_seg = self.top_rated_segment.clone();
+        let g_key = self.active_genre_key.clone();
+
+        self.post_ui(move |ui| {
+            ui.set_top_ten_items(vec_to_model(top_ten, SendTopTenCard::into_slint));
+            ui.set_popular_segment(SharedString::from(pop_seg));
+            ui.set_popular_items(vec_to_model(popular, SendMediaCard::into_slint));
+            ui.set_top_rated_segment(SharedString::from(top_seg));
+            ui.set_top_rated_items(vec_to_model(top_rated, SendMediaCard::into_slint));
+            ui.set_upcoming_items(vec_to_model(upcoming, SendMediaCard::into_slint));
+            ui.set_active_genre_key(SharedString::from(g_key));
+            ui.set_genre_explorer_items(vec_to_model(genre_items, SendMediaCard::into_slint));
+            ui.set_trending_movies_items(vec_to_model(tr_movies, SendMediaCard::into_slint));
+            ui.set_trending_tv_items(vec_to_model(tr_tv, SendMediaCard::into_slint));
+            ui.set_search_trending_suggestions(vec_to_model(search_trending, SendMediaCard::into_slint));
+        });
+    }
+
+    fn refresh_tab_grid_ui(&self, tab: &str) {
+        let wl = self.watchlist_key_set();
+        let to_cards = |list: &[MediaItem]| -> Vec<SendMediaCard> {
+            list.iter().take(20).map(|m| self.to_media_card(m, &wl)).collect()
+        };
+        let (tab_heading, tab_p, tab_s) = match tab {
             "movies" => (
                 "Popular Movies",
                 to_cards(&self.catalog.popular_movies),
@@ -1295,28 +1393,13 @@ impl AppState {
                 to_cards(&self.catalog.trending_all),
                 to_cards(&self.catalog.upcoming),
             ),
-            _ => ("", Vec::new(), Vec::new()),
+            _ => return,
         };
 
-        let pop_seg = self.popular_segment.clone();
-        let top_seg = self.top_rated_segment.clone();
-        let g_key = self.active_genre_key.clone();
-
         self.post_ui(move |ui| {
-            ui.set_top_ten_items(vec_to_model(top_ten, SendTopTenCard::into_slint));
-            ui.set_popular_segment(SharedString::from(pop_seg));
-            ui.set_popular_items(vec_to_model(popular, SendMediaCard::into_slint));
-            ui.set_top_rated_segment(SharedString::from(top_seg));
-            ui.set_top_rated_items(vec_to_model(top_rated, SendMediaCard::into_slint));
-            ui.set_upcoming_items(vec_to_model(upcoming, SendMediaCard::into_slint));
-            ui.set_active_genre_key(SharedString::from(g_key));
-            ui.set_genre_explorer_items(vec_to_model(genre_items, SendMediaCard::into_slint));
-            ui.set_trending_movies_items(vec_to_model(tr_movies, SendMediaCard::into_slint));
-            ui.set_trending_tv_items(vec_to_model(tr_tv, SendMediaCard::into_slint));
             ui.set_tab_heading(SharedString::from(tab_heading));
             ui.set_tab_primary_items(vec_to_model(tab_p, SendMediaCard::into_slint));
             ui.set_tab_secondary_items(vec_to_model(tab_s, SendMediaCard::into_slint));
-            ui.set_search_trending_suggestions(vec_to_model(search_trending, SendMediaCard::into_slint));
         });
     }
 
@@ -1518,6 +1601,7 @@ impl AppState {
             self.catalog.tv_genres = gm.tv;
         }
 
+        self.mark_catalog_dirty();
         self.rebuild_hero_slides();
         self.refresh_catalog_ui();
         self.push_notifications_ui();
@@ -1535,22 +1619,40 @@ impl AppState {
     }
 
     async fn load_tab_if_needed(&mut self, tab: &str) {
+        let mut fetched_new = false;
         let repo = Some(&self.storage);
         match tab {
             "kdrama" if self.catalog.kdrama.is_empty() => {
                 if let Ok(v) = tmdb::get_korean_dramas(&self.client, repo).await {
                     self.catalog.kdrama = v;
+                    fetched_new = true;
                 }
             }
             "anime" if self.catalog.anime.is_empty() => {
                 if let Ok(v) = tmdb::get_anime_series(&self.client, repo).await {
                     self.catalog.anime = v;
+                    fetched_new = true;
                 }
             }
             _ => {}
         }
-        self.rebuild_hero_slides();
-        self.refresh_catalog_ui();
+        if fetched_new {
+            self.mark_catalog_dirty();
+        }
+        let rev = self.current_catalog_rev();
+        let plan = self.tab_tracker.plan_for_tab(tab, rev);
+        if plan.rebuild_hero {
+            self.rebuild_hero_slides();
+            self.tab_tracker.mark_hero_rendered(tab, rev);
+        }
+        if plan.rebuild_home {
+            self.refresh_home_catalog_ui();
+            self.tab_tracker.mark_home_rendered(rev);
+        }
+        if plan.rebuild_tab_grid {
+            self.refresh_tab_grid_ui(tab);
+            self.tab_tracker.mark_tab_grid_rendered(tab, rev);
+        }
     }
 
     async fn open_details_flow(&mut self, media_type: MediaType, id: i64) {
@@ -2234,6 +2336,8 @@ async fn controller_loop(
         biometric_purpose: BiometricPurpose::None,
         biometric_available: bio_avail,
         catalog: CatalogCache::default(),
+        catalog_rev: AtomicU64::new(0),
+        tab_tracker: TabRefreshTracker::default(),
         active_tab: "home".into(),
         popular_segment: "movies".into(),
         top_rated_segment: "movies".into(),
@@ -3615,8 +3719,7 @@ async fn handle_ui_command(
                     && let Ok(true) = rx.await
                 {
                     state.active_tab = "home".to_string();
-                    state.rebuild_hero_slides();
-                    state.refresh_catalog_ui();
+                    state.load_tab_if_needed("home").await;
                 }
             }
         }
@@ -4464,4 +4567,67 @@ fn apply_single_image(ui: &MainWindow, target: &ImageSlotTarget, img: slint::Ima
                 }
             }
         }
+}
+
+#[cfg(test)]
+mod tab_refresh_tests {
+    use super::TabRefreshTracker;
+
+    #[test]
+    fn non_catalog_tabs_never_rebuild_catalog_or_hero() {
+        let mut tracker = TabRefreshTracker::default();
+        tracker.mark_home_rendered(1);
+        tracker.mark_hero_rendered("home", 1);
+
+        for tab in ["search", "downloads", "mylist", "history"] {
+            let plan = tracker.plan_for_tab(tab, 1);
+            assert!(!plan.rebuild_home, "{tab} must not rebuild home");
+            assert!(!plan.rebuild_tab_grid, "{tab} must not rebuild tab grid");
+            assert!(!plan.rebuild_hero, "{tab} must not rebuild hero");
+        }
+
+        let back_home = tracker.plan_for_tab("home", 1);
+        assert!(!back_home.rebuild_home);
+        assert!(!back_home.rebuild_hero);
+    }
+
+    #[test]
+    fn secondary_tabs_rebuild_only_tab_grid_and_hero_mode_when_needed() {
+        let mut tracker = TabRefreshTracker::default();
+        tracker.mark_home_rendered(1);
+        tracker.mark_hero_rendered("home", 1);
+
+        let movies = tracker.plan_for_tab("movies", 1);
+        assert!(!movies.rebuild_home);
+        assert!(movies.rebuild_tab_grid);
+        assert!(movies.rebuild_hero);
+        tracker.mark_tab_grid_rendered("movies", 1);
+        tracker.mark_hero_rendered("movies", 1);
+
+        let movies_again = tracker.plan_for_tab("movies", 1);
+        assert!(!movies_again.rebuild_home);
+        assert!(!movies_again.rebuild_tab_grid);
+        assert!(!movies_again.rebuild_hero);
+
+        let tv = tracker.plan_for_tab("tv", 1);
+        assert!(!tv.rebuild_home);
+        assert!(tv.rebuild_tab_grid);
+        assert!(!tv.rebuild_hero, "hero already in non-home mode for rev 1");
+    }
+
+    #[test]
+    fn catalog_revision_bump_invalidates_stale_tabs() {
+        let mut tracker = TabRefreshTracker::default();
+        tracker.mark_home_rendered(1);
+        tracker.mark_tab_grid_rendered("movies", 1);
+        tracker.mark_hero_rendered("movies", 1);
+
+        // Simulate My List / History / Region / Account / Catalog mutation bumping rev 1 -> 2.
+        let movies = tracker.plan_for_tab("movies", 2);
+        assert!(movies.rebuild_tab_grid);
+        assert!(movies.rebuild_hero);
+        let home = tracker.plan_for_tab("home", 2);
+        assert!(home.rebuild_home);
+        assert!(home.rebuild_hero);
+    }
 }
