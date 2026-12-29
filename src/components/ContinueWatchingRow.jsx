@@ -68,7 +68,7 @@ function ContinueWatchingCard({ entry, idx, onResume, onRemove, onOpenDetails })
         </div>
 
         {entry.mediaType === 'tv' && (
-          <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/65 backdrop-blur-sm text-[11px] font-semibold text-white">
+          <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/78 text-[11px] font-semibold text-white">
             S{entry.season || 1} · E{entry.episode || 1}
           </span>
         )}
@@ -174,7 +174,7 @@ export default function ContinueWatchingRow({
             type="button"
             onClick={() => scrollByAmount('left')}
             aria-label="Scroll Continue Watching left"
-            className="cinova-press-icon hidden md:flex absolute left-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/cw:opacity-100 transition shadow-2xl cursor-pointer"
+            className="cinova-press-icon hidden md:flex absolute left-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/95 hover:bg-[#1E1E24] border border-white/15 text-white items-center justify-center opacity-0 group-hover/cw:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -208,7 +208,7 @@ export default function ContinueWatchingRow({
             type="button"
             onClick={() => scrollByAmount('right')}
             aria-label="Scroll Continue Watching right"
-            className="cinova-press-icon hidden md:flex absolute right-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/cw:opacity-100 transition shadow-2xl cursor-pointer"
+            className="cinova-press-icon hidden md:flex absolute right-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/95 hover:bg-[#1E1E24] border border-white/15 text-white items-center justify-center opacity-0 group-hover/cw:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>

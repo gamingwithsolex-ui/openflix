@@ -16,6 +16,7 @@ export default function MovieCard({
   layout = 'carousel',
   variant = 'poster',
   staggerIndex = null,
+  eager = false,
 }) {
   const cardRef = useRef(null);
   const imgRef = useRef(null);
@@ -122,6 +123,7 @@ export default function MovieCard({
             }
           }}
           aria-label={`${item.title}${item.year ? ` (${item.year})` : ''}`}
+          style={{ contain: 'layout style' }}
           className={`cinova-card-frame cinova-press-card relative ${
             isLandscape ? 'aspect-video' : 'aspect-[2/3]'
           } w-full rounded-[14px] overflow-hidden bg-[#1C1C1E] border border-white/[0.12] md:group-hover:border-white/30 shadow-md cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]`}
@@ -136,7 +138,7 @@ export default function MovieCard({
                 src={posterUrl}
                 alt={item.title}
                 data-loaded={imgLoaded ? 'true' : 'false'}
-                loading={staggerIndex !== null && staggerIndex < 6 ? 'eager' : 'lazy'}
+                loading={eager && staggerIndex !== null && staggerIndex < 6 ? 'eager' : 'lazy'}
                 decoding="async"
                 onLoad={() => setImgLoaded(true)}
                 onError={() => setImgError(true)}
@@ -159,18 +161,18 @@ export default function MovieCard({
           {/* Subtle bottom gradient for metadata readability */}
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20 opacity-85" />
 
-          {/* Top-left badge: Coming year OR Rating pill */}
+          {/* Top-left badge: Coming year OR Rating pill (solid translucent avoids 140+ GPU blur passes) */}
           {variant === 'upcoming' ? (
-            <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/65 backdrop-blur-sm text-[11px] font-semibold uppercase tracking-wider text-white">
+            <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/78 text-[11px] font-semibold uppercase tracking-wider text-white">
               COMING {item.year || 'SOON'}
             </span>
           ) : item.voteAverage > 0 ? (
-            <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/65 backdrop-blur-sm text-[11px] font-semibold text-white">
+            <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/78 text-[11px] font-semibold text-white">
               <Star className="w-3 h-3 fill-[#FBBF24] text-[#FBBF24]" />
               {item.voteAverage.toFixed(1)}
             </span>
           ) : (
-            <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/65 backdrop-blur-sm text-[10px] font-semibold uppercase tracking-wider text-white">
+            <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/78 text-[10px] font-semibold uppercase tracking-wider text-white">
               {item.mediaType === 'tv' ? 'TV' : 'Movie'}
             </span>
           )}

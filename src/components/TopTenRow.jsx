@@ -98,7 +98,11 @@ export default function TopTenRow({
   };
 
   return (
-    <section className="relative py-5 sm:py-7 group/top10" aria-label={title}>
+    <section
+      className="relative py-5 sm:py-7 group/top10"
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 300px' }}
+      aria-label={title}
+    >
       <div className="max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-14 mb-4 flex items-baseline justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <h2
@@ -119,7 +123,7 @@ export default function TopTenRow({
             type="button"
             onClick={() => scrollByAmount('left')}
             aria-label="Scroll Top 10 left"
-            className="cinova-press-icon hidden md:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
+            className="cinova-press-icon hidden md:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/95 hover:bg-[#1E1E24] border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -145,7 +149,7 @@ export default function TopTenRow({
             type="button"
             onClick={() => scrollByAmount('right')}
             aria-label="Scroll Top 10 right"
-            className="cinova-press-icon hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
+            className="cinova-press-icon hidden md:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/95 hover:bg-[#1E1E24] border border-white/15 text-white items-center justify-center opacity-0 group-hover/top10:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>

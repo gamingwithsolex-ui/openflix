@@ -70,7 +70,7 @@ export default function RecentlyWatchedRow({
             type="button"
             onClick={() => scrollByAmount('left')}
             aria-label="Scroll Recently Watched left"
-            className="hidden md:flex absolute left-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/rw:opacity-100 transition shadow-2xl cursor-pointer"
+            className="hidden md:flex absolute left-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/95 hover:bg-[#1E1E24] border border-white/15 text-white items-center justify-center opacity-0 group-hover/rw:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -175,7 +175,7 @@ export default function RecentlyWatchedRow({
             type="button"
             onClick={() => scrollByAmount('right')}
             aria-label="Scroll Recently Watched right"
-            className="hidden md:flex absolute right-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/90 hover:bg-[#1E1E24] backdrop-blur-xl border border-white/15 text-white items-center justify-center opacity-0 group-hover/rw:opacity-100 transition shadow-2xl cursor-pointer"
+            className="hidden md:flex absolute right-3 top-[42%] -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#141418]/95 hover:bg-[#1E1E24] border border-white/15 text-white items-center justify-center opacity-0 group-hover/rw:opacity-100 transition shadow-2xl cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>

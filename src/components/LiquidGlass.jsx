@@ -20,6 +20,7 @@ export default function LiquidGlass({
   bezelWidth,
   refractionScale = 22,
   chromaticFringe = 3.5,
+  chromatic = true,
   interactive = true,
   children,
   ...rest
@@ -54,6 +55,7 @@ export default function LiquidGlass({
     const el = hostRef.current;
     if (!el) return undefined;
 
+    let timerId = null;
     let rafId = null;
     const measure = () => {
       const rect = el.getBoundingClientRect();
@@ -68,19 +70,26 @@ export default function LiquidGlass({
       });
     };
 
+    // Instant initial measurement; debounce subsequent resizes (e.g. search pill expand animation)
+    // so displacement PNGs aren't regenerated on every frame mid-transition.
     measure();
     let ro = null;
     if (typeof ResizeObserver === 'function') {
       ro = new ResizeObserver(() => {
-        if (rafId !== null) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          measure();
-        });
+        if (timerId !== null) clearTimeout(timerId);
+        timerId = setTimeout(() => {
+          timerId = null;
+          if (rafId !== null) cancelAnimationFrame(rafId);
+          rafId = requestAnimationFrame(() => {
+            rafId = null;
+            measure();
+          });
+        }, 120);
       });
       ro.observe(el);
     }
     return () => {
+      if (timerId !== null) clearTimeout(timerId);
       if (rafId !== null) cancelAnimationFrame(rafId);
       ro?.disconnect();
     };
@@ -195,53 +204,66 @@ export default function LiquidGlass({
                 preserveAspectRatio="none"
                 result="dispMap"
               />
-              {/* Red channel — slightly stronger displacement for subtle chromatic fringe */}
-              <feDisplacementMap
-                in="SourceGraphic"
-                in2="dispMap"
-                scale={refractionScale + chromaticFringe}
-                xChannelSelector="R"
-                yChannelSelector="G"
-                result="dispR"
-              />
-              <feColorMatrix
-                in="dispR"
-                type="matrix"
-                values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
-                result="chanR"
-              />
-              {/* Green channel — base refraction */}
-              <feDisplacementMap
-                in="SourceGraphic"
-                in2="dispMap"
-                scale={refractionScale}
-                xChannelSelector="R"
-                yChannelSelector="G"
-                result="dispG"
-              />
-              <feColorMatrix
-                in="dispG"
-                type="matrix"
-                values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"
-                result="chanG"
-              />
-              {/* Blue channel — slightly softer displacement for subtle chromatic fringe */}
-              <feDisplacementMap
-                in="SourceGraphic"
-                in2="dispMap"
-                scale={Math.max(1, refractionScale - chromaticFringe)}
-                xChannelSelector="R"
-                yChannelSelector="G"
-                result="dispB"
-              />
-              <feColorMatrix
-                in="dispB"
-                type="matrix"
-                values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
-                result="chanB"
-              />
-              <feBlend in="chanR" in2="chanG" mode="screen" result="rg" />
-              <feBlend in="rg" in2="chanB" mode="screen" result="rgb" />
+              {chromatic && chromaticFringe > 0 ? (
+                <>
+                  {/* Red channel — slightly stronger displacement for subtle chromatic fringe */}
+                  <feDisplacementMap
+                    in="SourceGraphic"
+                    in2="dispMap"
+                    scale={refractionScale + chromaticFringe}
+                    xChannelSelector="R"
+                    yChannelSelector="G"
+                    result="dispR"
+                  />
+                  <feColorMatrix
+                    in="dispR"
+                    type="matrix"
+                    values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
+                    result="chanR"
+                  />
+                  {/* Green channel — base refraction */}
+                  <feDisplacementMap
+                    in="SourceGraphic"
+                    in2="dispMap"
+                    scale={refractionScale}
+                    xChannelSelector="R"
+                    yChannelSelector="G"
+                    result="dispG"
+                  />
+                  <feColorMatrix
+                    in="dispG"
+                    type="matrix"
+                    values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"
+                    result="chanG"
+                  />
+                  {/* Blue channel — slightly softer displacement for subtle chromatic fringe */}
+                  <feDisplacementMap
+                    in="SourceGraphic"
+                    in2="dispMap"
+                    scale={Math.max(1, refractionScale - chromaticFringe)}
+                    xChannelSelector="R"
+                    yChannelSelector="G"
+                    result="dispB"
+                  />
+                  <feColorMatrix
+                    in="dispB"
+                    type="matrix"
+                    values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
+                    result="chanB"
+                  />
+                  <feBlend in="chanR" in2="chanG" mode="screen" result="rg" />
+                  <feBlend in="rg" in2="chanB" mode="screen" result="rgb" />
+                </>
+              ) : (
+                /* Fast single-pass refraction for small icon buttons (3x fewer filter passes) */
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="dispMap"
+                  scale={refractionScale}
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                />
+              )}
             </filter>
           </defs>
         </svg>

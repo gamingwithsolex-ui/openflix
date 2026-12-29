@@ -303,7 +303,7 @@ export default function Navbar({
           <LiquidGlass
             radius={9999}
             refractionScale={16}
-            chromaticFringe={2.5}
+            chromatic={false}
             className={`hidden sm:block transition-all duration-300 ${
               searchOpen || searchQuery ? 'w-44 lg:w-56 xl:w-64' : 'w-10 h-10'
             }`}
@@ -351,7 +351,7 @@ export default function Navbar({
             type="button"
             radius={9999}
             refractionScale={14}
-            chromaticFringe={2}
+            chromatic={false}
             onClick={() => {
               setMobileMenuOpen(false);
               onNavigate('search');
@@ -370,7 +370,7 @@ export default function Navbar({
               type="button"
               radius={9999}
               refractionScale={14}
-              chromaticFringe={2}
+              chromatic={false}
               onClick={handleToggleNotif}
               aria-label="Notifications"
               aria-expanded={notifOpen}
@@ -445,7 +445,7 @@ export default function Navbar({
               type="button"
               radius={16}
               refractionScale={12}
-              chromaticFringe={2}
+              chromatic={false}
               onClick={() => {
                 setProfileOpen((p) => !p);
                 setNotifOpen(false);
@@ -632,7 +632,7 @@ export default function Navbar({
             type="button"
             radius={9999}
             refractionScale={14}
-            chromaticFringe={2}
+            chromatic={false}
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label="Toggle menu"
             aria-expanded={mobileMenuOpen}
