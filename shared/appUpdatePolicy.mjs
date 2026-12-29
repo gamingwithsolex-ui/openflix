@@ -1,13 +1,13 @@
-export const LATEST_ANDROID_APP_VERSION = '1.4.3';
-export const LATEST_ANDROID_VERSION_CODE = 7;
-export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.4.2';
-export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 6;
+export const LATEST_ANDROID_APP_VERSION = '1.5.0';
+export const LATEST_ANDROID_VERSION_CODE = 8;
+export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.5.0';
+export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 8;
 
 export const NEW_YEAR_2027_UPDATE_MESSAGE =
   'Happy New Year 2027! 🎉 CINOVA 1.5.0 is here with a fresh new look. Please update to keep watching. Wishing you a wonderful year full of great movies and shows. From the developer of CINOVA';
 
 export const ANDROID_150_GATE_CONFIG = {
-  enabled: false,
+  enabled: true,
   minVersion: '1.5.0',
   minVersionCode: 8,
   latestVersion: '1.5.0',
@@ -18,24 +18,24 @@ export const ANDROID_150_GATE_CONFIG = {
 
 /**
  * Resolves the active Android update policy from environment flags.
- * Stays on the existing 1.4.2/1.4.3 defaults unless `ANDROID_150_UPDATE_GATE === "true"`.
+ * Blocks all versions below 1.5.0 by default unless `ANDROID_150_UPDATE_GATE === "false"`.
  */
 export function resolveAndroidUpdatePolicy(env = {}) {
   const flag = String(env?.ANDROID_150_UPDATE_GATE || '').trim().toLowerCase();
-  if (flag === 'true') {
+  if (flag === 'false') {
     return {
-      ...ANDROID_150_GATE_CONFIG,
-      enabled: true,
+      enabled: false,
+      minVersion: '1.4.2',
+      minVersionCode: 6,
+      latestVersion: LATEST_ANDROID_APP_VERSION,
+      latestVersionCode: LATEST_ANDROID_VERSION_CODE,
+      message: null,
+      enforceOnVersionEndpoint: false,
     };
   }
   return {
-    enabled: false,
-    minVersion: MIN_SUPPORTED_ANDROID_APP_VERSION,
-    minVersionCode: MIN_SUPPORTED_ANDROID_VERSION_CODE,
-    latestVersion: LATEST_ANDROID_APP_VERSION,
-    latestVersionCode: LATEST_ANDROID_VERSION_CODE,
-    message: null,
-    enforceOnVersionEndpoint: false,
+    ...ANDROID_150_GATE_CONFIG,
+    enabled: true,
   };
 }
 

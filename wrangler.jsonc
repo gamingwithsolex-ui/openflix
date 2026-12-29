@@ -23,6 +23,7 @@
   },
   "vars": {
     "ENVIRONMENT": "production",
+    "ANDROID_150_UPDATE_GATE": "true",
     "FIREBASE_PROJECT_ID": "cinova-stream-auth",
     "FIREBASE_AUTH_DOMAIN": "cinova-stream-auth.firebaseapp.com",
     "FIREBASE_API_KEY": "AIzaSyBrnrTio1mxUuLw-26c5pgRyaPMIHcBuF8",

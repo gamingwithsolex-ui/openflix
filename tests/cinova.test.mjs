@@ -2200,7 +2200,7 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   assert.equal(dlPayload.canonicalUrl, 'https://cinova.coderxx.workers.dev/download');
   const appSchemaNode = dlPayload.jsonLdGraph.find((n) => n['@type'] === 'SoftwareApplication');
   assert.ok(appSchemaNode);
-  assert.equal(appSchemaNode.softwareVersion, '1.4.3');
+  assert.equal(appSchemaNode.softwareVersion, '1.5.0');
 
   const apkStat = fs.statSync(path.resolve(process.cwd(), 'public', 'cinova.apk'));
   assert.ok(apkStat.size > 100_000, 'public/cinova.apk should contain the built release APK');
@@ -2240,7 +2240,7 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
   assert.equal(workerApkRes.headers.get('Content-Type'), 'application/vnd.android.package-archive');
   assert.equal(
     workerApkRes.headers.get('Content-Disposition'),
-    'attachment; filename="CINOVA-v1.4.3.apk"'
+    'attachment; filename="CINOVA-v1.5.0.apk"'
   );
 
   // Legacy APK (v1.0.0 .. v1.4.1) update banner, Android v1.4.2+ detection, & external browser opener
@@ -2250,7 +2250,7 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
     LATEST_ANDROID_APP_VERSION,
     openDownloadPageInBrowser,
   } = await import('../src/utils/appVersion.js');
-  assert.equal(LATEST_ANDROID_APP_VERSION, '1.4.3');
+  assert.equal(LATEST_ANDROID_APP_VERSION, '1.5.0');
   assert.equal(
     detectLegacyCinovaAndroidApp({
       win: { matchMedia: () => ({ matches: false }) },
@@ -2396,6 +2396,32 @@ test('Download App page, Footer DOWNLOAD APP link, /download route SEO, and dire
       nav: {
         userAgent:
           'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.4.2',
+      },
+    }),
+    true
+  );
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: {
+        CinovaApp: { getVersionCode: () => 7, getVersionName: () => '1.4.3' },
+        matchMedia: () => ({ matches: false }),
+      },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.4.3',
+      },
+    }),
+    true
+  );
+  assert.equal(
+    detectLegacyCinovaAndroidApp({
+      win: {
+        CinovaApp: { getVersionCode: () => 8, getVersionName: () => '1.5.0' },
+        matchMedia: () => ({ matches: false }),
+      },
+      nav: {
+        userAgent:
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/1.5.0',
       },
     }),
     false
@@ -3324,7 +3350,7 @@ test('Server 1 media proxy bounds open-ended MP4 ranges and VideoPlayer avoids e
   );
 });
 
-test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQUIRED while allowing v1.4.2, browsers, and /download', async () => {
+test('backend blocks legacy CINOVA Android app versions below 1.5.0 with 426 APP_UPDATE_REQUIRED while allowing v1.5.0, browsers, and /download', async () => {
   const { createApiHandler } = await import('../shared/apiHandlers.mjs');
   const { inspectCinovaAppRequest } = await import('../shared/appUpdatePolicy.mjs');
   const { default: workerModule } = await import('../worker/index.mjs');
@@ -3366,6 +3392,22 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
       'user-agent': 'CinovaApp/1.4.2 (Android; Native Rust)',
       'x-cinova-app-version': '1.4.2',
       'x-cinova-version-code': '6',
+    }).isBlocked,
+    true
+  );
+  assert.equal(
+    inspectCinovaAppRequest({
+      'user-agent': 'CinovaApp/1.4.3 (Android; Native Rust)',
+      'x-cinova-app-version': '1.4.3',
+      'x-cinova-version-code': '7',
+    }).isBlocked,
+    true
+  );
+  assert.equal(
+    inspectCinovaAppRequest({
+      'user-agent': 'CinovaApp/1.5.0 (Android; Native Rust)',
+      'x-cinova-app-version': '1.5.0',
+      'x-cinova-version-code': '8',
     }).isBlocked,
     false
   );
@@ -3423,7 +3465,7 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
     const body = await blockedApi.json();
     assert.equal(body.code, 'APP_UPDATE_REQUIRED');
     assert.equal(body.updateRequired, true);
-    assert.equal(body.minVersion, '1.4.2');
+    assert.equal(body.minVersion, '1.5.0');
   }
 
   // Legacy client JS signal (v1.0.0 unbranded WebView) is also rejected by backend with 426
@@ -3434,7 +3476,7 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   );
   assert.equal(blockedV10Api.status, 426);
 
-  // /api/app/version and /api/health stay reachable for blocked legacy clients
+  // /api/app/version returns 426 with New Year message for blocked clients; /api/health stays 200
   const versionRes = await handler(
     new Request('https://cinova.example/api/app/version', {
       headers: {
@@ -3442,10 +3484,11 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
       },
     })
   );
-  assert.equal(versionRes.status, 200);
+  assert.equal(versionRes.status, 426);
   const versionJson = await versionRes.json();
-  assert.equal(versionJson.minVersion, '1.4.2');
-  assert.equal(versionJson.client.isBlocked, true);
+  assert.equal(versionJson.minVersion, '1.5.0');
+  assert.equal(versionJson.updateRequired, true);
+  assert.match(versionJson.error, /Happy New Year 2027/);
 
   const healthRes = await handler(
     new Request('https://cinova.example/api/health', {
@@ -3477,13 +3520,13 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   );
   assert.equal(subExemptRes.status, 403);
 
-  // Native Rust app receives same-origin /embed/player iframe wrapper URLs while web stays direct
+  // Native Rust app v1.5.0 receives same-origin /embed/player iframe wrapper URLs while web stays direct
   const nativeStreamRes = await handler(
     new Request('https://cinova.coderxx.workers.dev/api/streams/movie/940009', {
       headers: {
-        'User-Agent': 'CinovaApp/1.4.2 (Android; Native Rust)',
-        'X-Cinova-App-Version': '1.4.2',
-        'X-Cinova-Version-Code': '6',
+        'User-Agent': 'CinovaApp/1.5.0 (Android; Native Rust)',
+        'X-Cinova-App-Version': '1.5.0',
+        'X-Cinova-Version-Code': '8',
       },
     })
   );
@@ -3572,9 +3615,9 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   const allowedLatestHome = await workerModule.fetch(
     new Request('https://cinova.coderxx.workers.dev/', {
       headers: {
-        'User-Agent': 'CinovaApp/1.4.2 (Android; Native Rust)',
-        'X-Cinova-App-Version': '1.4.2',
-        'X-Cinova-Version-Code': '6',
+        'User-Agent': 'CinovaApp/1.5.0 (Android; Native Rust)',
+        'X-Cinova-App-Version': '1.5.0',
+        'X-Cinova-Version-Code': '8',
       },
     }),
     env,
@@ -3583,8 +3626,8 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   assert.equal(allowedLatestHome.status, 200);
   assert.match(allowedLatestHome.headers.get('Accept-CH') || '', /Sec-CH-UA/);
 
-  // Versions below 1.4.2 (including 1.3.0 and 1.4.0) are blocked with 426; /download redirects or stays reachable
-  for (const oldVer of ['1.3.0', '1.4.0']) {
+  // Versions below 1.5.0 (including 1.3.0, 1.4.0, 1.4.2, and 1.4.3) are blocked with 426
+  for (const oldVer of ['1.3.0', '1.4.0', '1.4.2', '1.4.3']) {
     const blockedOldHome = await workerModule.fetch(
       new Request('https://cinova.coderxx.workers.dev/', {
         headers: { 'User-Agent': `Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile Safari/537.36 CinovaApp/${oldVer}` },

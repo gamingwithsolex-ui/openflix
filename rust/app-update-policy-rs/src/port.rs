@@ -8,10 +8,10 @@
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 
-const LATEST_ANDROID_APP_VERSION: &str = "1.4.3";
-const LATEST_ANDROID_VERSION_CODE: i64 = 7;
-const MIN_SUPPORTED_ANDROID_APP_VERSION: &str = "1.4.2";
-const MIN_SUPPORTED_ANDROID_VERSION_CODE: f64 = 6.0;
+const LATEST_ANDROID_APP_VERSION: &str = "1.5.0";
+const LATEST_ANDROID_VERSION_CODE: i64 = 8;
+const MIN_SUPPORTED_ANDROID_APP_VERSION: &str = "1.5.0";
+const MIN_SUPPORTED_ANDROID_VERSION_CODE: f64 = 8.0;
 
 const THIRD_PARTY_BROWSERS: &[&str] = &[
     "edga",
