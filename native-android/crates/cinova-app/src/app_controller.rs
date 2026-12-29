@@ -3590,21 +3590,35 @@ async fn handle_ui_command(
                 state.active_details = None;
                 state.post_ui(|ui| ui.set_details_open(false));
             } else {
-                state.post_ui(|ui| {
-                    if ui.get_notifications_open() {
-                        ui.set_notifications_open(false);
-                    } else if ui.get_settings_open() {
-                        ui.set_settings_open(false);
-                    } else if ui.get_auth_open() {
-                        ui.set_auth_open(false);
-                    } else if ui.get_security_open() {
-                        ui.set_security_open(false);
-                    } else if ui.get_about_open() {
-                        ui.set_about_open(false);
-                    } else if ui.get_active_tab() != "home" {
-                        ui.set_active_tab(SharedString::from("home"));
+                let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+                let weak = state.ui_weak.clone();
+                let dispatched = slint::invoke_from_event_loop(move || {
+                    let mut returned_home = false;
+                    if let Some(ui) = weak.upgrade() {
+                        if ui.get_notifications_open() {
+                            ui.set_notifications_open(false);
+                        } else if ui.get_settings_open() {
+                            ui.set_settings_open(false);
+                        } else if ui.get_auth_open() {
+                            ui.set_auth_open(false);
+                        } else if ui.get_security_open() {
+                            ui.set_security_open(false);
+                        } else if ui.get_about_open() {
+                            ui.set_about_open(false);
+                        } else if ui.get_active_tab() != "home" {
+                            ui.set_active_tab(SharedString::from("home"));
+                            returned_home = true;
+                        }
                     }
+                    let _ = tx.send(returned_home);
                 });
+                if dispatched.is_ok()
+                    && let Ok(true) = rx.await
+                {
+                    state.active_tab = "home".to_string();
+                    state.rebuild_hero_slides();
+                    state.refresh_catalog_ui();
+                }
             }
         }
     }
