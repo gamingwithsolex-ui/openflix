@@ -69,6 +69,12 @@ export component MovieDetailsOverlay inherits Rectangle {
     callback open-download-picker(int, int);
 
     background: CinovaTheme.black;
+    property <bool> entered: false;
+    init => { self.entered = true; }
+    x: root.entered ? 0px : 20px;
+    opacity: root.entered ? 1.0 : 0.0;
+    animate x { duration: CinovaTheme.anim-screen-transition; easing: spring(0.0); }
+    animate opacity { duration: CinovaTheme.anim-fast; easing: ease-out; }
 
     Flickable {
         width: 100%;
@@ -281,20 +287,18 @@ export component MovieDetailsOverlay inherits Rectangle {
                             }
                             Rectangle {
                                 height: 22px;
+                                width: status-badge-lbl.preferred-width + 18px;
                                 border-radius: 11px;
                                 background: root.stream-ready ? #46D3691F : #F59E0B1F;
                                 border-width: 1px;
                                 border-color: root.stream-ready ? #46D36966 : #F59E0B66;
-                                HorizontalLayout {
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    Text {
-                                        text: root.stream-ready ? "DIRECT HD" : (root.stream-loading ? "LOADING" : "FALLBACK");
-                                        color: root.stream-ready ? CinovaTheme.green : CinovaTheme.amber;
-                                        font-size: 10px;
-                                        font-weight: 700;
-                                        vertical-alignment: center;
-                                    }
+                                status-badge-lbl := Text {
+                                    text: root.stream-ready ? "DIRECT HD" : (root.stream-loading ? "LOADING" : "FALLBACK");
+                                    color: root.stream-ready ? CinovaTheme.green : CinovaTheme.amber;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
                                 }
                             }
                         }
@@ -719,10 +723,17 @@ export component DownloadPickerOverlay inherits Rectangle {
     callback select-subtitle(int);
     callback confirm-download();
 
-    background: #000000CC;
+    property <bool> entered: false;
+    init => { self.entered = true; }
+    background: root.entered ? #000000CC : #00000000;
+    animate background { duration: CinovaTheme.anim-scrim; easing: ease-out; }
     TouchArea { clicked => { root.close(); } }
 
     VerticalLayout {
+        y: root.entered ? 0px : 84px;
+        opacity: root.entered ? 1.0 : 0.0;
+        animate y { duration: CinovaTheme.anim-sheet; easing: spring(0.0); }
+        animate opacity { duration: CinovaTheme.anim-fast; easing: ease-out; }
         alignment: end;
         Rectangle {
             border-radius: 24px;
@@ -979,6 +990,12 @@ export component PersonDetailsOverlay inherits Rectangle {
     callback open-title(int, string);
 
     background: CinovaTheme.black;
+    property <bool> entered: false;
+    init => { self.entered = true; }
+    x: root.entered ? 0px : 20px;
+    opacity: root.entered ? 1.0 : 0.0;
+    animate x { duration: CinovaTheme.anim-screen-transition; easing: spring(0.0); }
+    animate opacity { duration: CinovaTheme.anim-fast; easing: ease-out; }
 
     Flickable {
         width: 100%;

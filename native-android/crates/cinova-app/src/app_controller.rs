@@ -604,8 +604,18 @@ enum DetailsAsyncEvent {
     Stream {
         token: u64,
         clear_loading_on_err: bool,
-        result: ApiResult<ResolvedStreamData>,
+        result: Box<ApiResult<ResolvedStreamData>>,
     },
+}
+
+struct MediaLaunchRequest {
+    media_type: MediaType,
+    id: i64,
+    season: i32,
+    episode: i32,
+    subject_id: Option<String>,
+    detail_path: Option<String>,
+    required_details_token: Option<u64>,
 }
 
 fn should_apply_details_event(guards: &OverlayGuards, token: u64) -> bool {
@@ -1920,7 +1930,7 @@ impl AppState {
                 let _ = tx.send(DetailsAsyncEvent::Stream {
                     token: details_token,
                     clear_loading_on_err,
-                    result,
+                    result: Box::new(result),
                 });
             }
         });
@@ -2258,16 +2268,16 @@ impl AppState {
         )
     }
 
-    async fn launch_media3_for_title(
-        &mut self,
-        media_type: MediaType,
-        id: i64,
-        season: i32,
-        episode: i32,
-        subject_id: Option<String>,
-        detail_path: Option<String>,
-        required_details_token: Option<u64>,
-    ) {
+    async fn launch_media3_for_title(&mut self, req: MediaLaunchRequest) {
+        let MediaLaunchRequest {
+            media_type,
+            id,
+            season,
+            episode,
+            subject_id,
+            detail_path,
+            required_details_token,
+        } = req;
         if let Some(t) = required_details_token
             && !self.overlay_guards.details.is_current(t)
         {
@@ -2719,7 +2729,7 @@ fn handle_details_async_event(state: &mut AppState, event: DetailsAsyncEvent) {
                 return;
             }
             state.details_tasks.stream = None;
-            match result {
+            match *result {
                 Ok(sd) => {
                     state.active_stream_data = Some(sd.clone());
                     state.push_stream_status_to_ui(&sd, token);
@@ -2784,7 +2794,17 @@ async fn handle_ui_command(
                 platform::open_browser_url(&cta_url);
             } else {
                 let mt = MediaType::from_raw(Some(&mt_raw));
-                state.launch_media3_for_title(mt, tmdb_id, 1, 1, None, None, None).await;
+                state
+                    .launch_media3_for_title(MediaLaunchRequest {
+                        media_type: mt,
+                        id: tmdb_id,
+                        season: 1,
+                        episode: 1,
+                        subject_id: None,
+                        detail_path: None,
+                        required_details_token: None,
+                    })
+                    .await;
             }
         }
         UiCommand::HeroToggleList(tmdb_id, mt_raw) => {
@@ -2903,7 +2923,15 @@ async fn handle_ui_command(
                     .map(|s| s.detail_path.clone())
                     .filter(|s| !s.is_empty());
                 state
-                    .launch_media3_for_title(mt, id, season, ep, sid, dp, Some(details_token))
+                    .launch_media3_for_title(MediaLaunchRequest {
+                        media_type: mt,
+                        id,
+                        season,
+                        episode: ep,
+                        subject_id: sid,
+                        detail_path: dp,
+                        required_details_token: Some(details_token),
+                    })
                     .await;
             }
         }
@@ -2914,15 +2942,15 @@ async fn handle_ui_command(
             if let Some(ref details) = state.active_details {
                 let id = details.item.id;
                 state
-                    .launch_media3_for_title(
-                        MediaType::Tv,
+                    .launch_media3_for_title(MediaLaunchRequest {
+                        media_type: MediaType::Tv,
                         id,
                         season,
                         episode,
-                        None,
-                        None,
-                        Some(details_token),
-                    )
+                        subject_id: None,
+                        detail_path: None,
+                        required_details_token: Some(details_token),
+                    })
                     .await;
             }
         }
@@ -3097,7 +3125,15 @@ async fn handle_ui_command(
             episode,
         } => {
             state
-                .launch_media3_for_title(media_type, tmdb_id, season, episode, None, None, None)
+                .launch_media3_for_title(MediaLaunchRequest {
+                    media_type,
+                    id: tmdb_id,
+                    season,
+                    episode,
+                    subject_id: None,
+                    detail_path: None,
+                    required_details_token: None,
+                })
                 .await;
         }
         UiCommand::DismissContinue(key) => {
@@ -3206,7 +3242,15 @@ async fn handle_ui_command(
             episode,
         } => {
             state
-                .launch_media3_for_title(media_type, tmdb_id, season, episode, None, None, None)
+                .launch_media3_for_title(MediaLaunchRequest {
+                    media_type,
+                    id: tmdb_id,
+                    season,
+                    episode,
+                    subject_id: None,
+                    detail_path: None,
+                    required_details_token: None,
+                })
                 .await;
         }
         UiCommand::RemoveHistory(key) => {

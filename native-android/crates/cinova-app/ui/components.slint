@@ -603,7 +603,7 @@ export component PosterImage inherits Rectangle {
 
         VerticalLayout {
             alignment: center;
-            padding: 10px;
+            padding: 6px;
             spacing: 6px;
 
             HorizontalLayout {
@@ -615,7 +615,7 @@ export component PosterImage inherits Rectangle {
                 }
             }
 
-            Text {
+            if root.width >= 76px: Text {
                 text: root.fallback-title != "" ? root.fallback-title : "No artwork";
                 color: CinovaTheme.muted;
                 font-size: 11px;
@@ -736,9 +736,16 @@ export component CinovaInputField inherits Rectangle {
     in property <string> placeholder;
     in-out property <string> text;
     in property <bool> is-password: false;
+    in property <bool> suppress-focus: false;
     in property <length> field-height: 46px;
     callback accepted();
     callback edited(string);
+
+    changed suppress-focus => {
+        if (root.suppress-focus) {
+            ti.clear-focus();
+        }
+    }
 
     height: root.field-height;
     border-radius: CinovaTheme.radius-sm;

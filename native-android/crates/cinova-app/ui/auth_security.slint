@@ -34,6 +34,12 @@ export component AuthModalOverlay inherits Rectangle {
     callback done-recovery-codes();
 
     background: CinovaTheme.black;
+    property <bool> entered: false;
+    init => { self.entered = true; }
+    x: root.entered ? 0px : 20px;
+    opacity: root.entered ? 1.0 : 0.0;
+    animate x { duration: CinovaTheme.anim-screen-transition; easing: spring(0.0); }
+    animate opacity { duration: CinovaTheme.anim-fast; easing: ease-out; }
 
     Flickable {
         width: 100%;
@@ -346,6 +352,12 @@ export component AccountSecurityOverlay inherits Rectangle {
     callback share-codes();
 
     background: CinovaTheme.black;
+    property <bool> entered: false;
+    init => { self.entered = true; }
+    x: root.entered ? 0px : 20px;
+    opacity: root.entered ? 1.0 : 0.0;
+    animate x { duration: CinovaTheme.anim-screen-transition; easing: spring(0.0); }
+    animate opacity { duration: CinovaTheme.anim-fast; easing: ease-out; }
 
     Flickable {
         width: 100%;

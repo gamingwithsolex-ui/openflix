@@ -163,6 +163,10 @@ export component MainWindow inherits Window {
     in-out property <bool> settings-open: false;
     in-out property <bool> notifications-open: false;
     in-out property <bool> about-open: false;
+    property <bool> opaque-overlay-open: root.details-open || root.person-open || root.auth-open ||
+        root.security-open || root.settings-open || root.notifications-open;
+    property <bool> any-overlay-open: root.opaque-overlay-open || root.download-picker-open ||
+        root.about-open || root.update-required || root.biometric-locked;
     in-out property <string> about-title: "";
     in-out property <string> about-body: "";
     in-out property <bool> update-required: false;
@@ -388,11 +392,13 @@ export component MainWindow inherits Window {
         }
 
         // Edge-to-edge full-screen page body scrolling cleanly behind floating top & bottom glass bars
+        // Hidden while an opaque full-screen overlay covers it so GPU skips redundant behind-overlay draws.
         Rectangle {
             width: 100%;
             height: 100%;
             background: CinovaTheme.bg-canvas;
             clip: true;
+            visible: !root.opaque-overlay-open;
 
             if root.active-tab == "home" || root.active-tab == "movies" || root.active-tab == "tv" ||
                root.active-tab == "kdrama" || root.active-tab == "anime" || root.active-tab == "trending": HomeView {
@@ -450,6 +456,7 @@ export component MainWindow inherits Window {
                 top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
                 safe-bottom: root.safe-bottom;
                 is-online: root.is-online;
+                overlay-open: root.any-overlay-open;
                 query <=> root.search-query;
                 is-searching: root.search-loading;
                 search-error: root.search-error;
@@ -517,6 +524,7 @@ export component MainWindow inherits Window {
 
         // Subtle dark top scrim visible only at scroll 0 so white icons keep >= 4.5:1 over bright art
         Rectangle {
+            visible: !root.opaque-overlay-open;
             x: 0px;
             y: 0px;
             width: parent.width;
@@ -529,6 +537,7 @@ export component MainWindow inherits Window {
         // Persistent black area (+ short feather fade) behind the status bar once scrolled or
         // when the top bar auto-hides, so titles and posters never collide with the clock.
         StatusBarScrim {
+            visible: !root.opaque-overlay-open;
             x: 0px;
             y: 0px;
             width: parent.width;
@@ -540,6 +549,7 @@ export component MainWindow inherits Window {
         // Floating liquid-glass Top Bar: transparent at top, fades to GlassSurface on scroll,
         // auto-hides cleanly on scroll down (slides past safe-top). Zero glass-on-glass buttons!
         GlassSurface {
+            visible: !root.opaque-overlay-open;
             x: 0px;
             y: root.chrome-hidden ? -(root.top-bar-height + 8px) : 0px;
             width: parent.width;
@@ -676,6 +686,7 @@ export component MainWindow inherits Window {
 
         // Floating liquid-glass pill navigation dock (auto-hides on scroll down, returns on scroll up)
         MobileBottomBar {
+            visible: !root.opaque-overlay-open;
             x: 0px;
             y: root.chrome-hidden ? parent.height + 16px : parent.height - self.height;
             width: parent.width;

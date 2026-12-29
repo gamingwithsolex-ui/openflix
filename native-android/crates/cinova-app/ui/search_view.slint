@@ -18,6 +18,7 @@ export component SearchView inherits VerticalLayout {
     in property <length> top-inset: 0px;
     in property <length> safe-bottom: 16px;
     in property <bool> is-online: true;
+    in property <bool> overlay-open: false;
     in property <bool> is-searching: false;
     in property <string> search-error: "";
     in property <string> suggested-title: "";
@@ -63,6 +64,7 @@ export component SearchView inherits VerticalLayout {
                     horizontal-stretch: 1;
                     field-height: CinovaTheme.touch-min;
                     placeholder: "Movies, series, actors, genres...";
+                    suppress-focus: root.overlay-open;
                     text <=> root.query;
                     edited(val) => { root.query-edited(val); }
                     accepted => { root.search-submitted(); }
