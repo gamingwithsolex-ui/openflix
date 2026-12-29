@@ -4092,6 +4092,7 @@ async fn handle_ui_command(
             state.post_ui(|ui| ui.set_biometric_locked(false));
         }
         UiCommand::OpenAboutDoc(kind) => {
+            let about_title = format!("About CINOVA v{APP_VERSION_NAME}");
             let (t, b) = match kind.as_str() {
                 "privacy" => (
                     "Privacy Policy",
@@ -4102,12 +4103,13 @@ async fn handle_ui_command(
                     "CINOVA is a native discovery platform and player. Film/series metadata and artwork are provided via TMDB, and regional streaming links are attributed to JustWatch.",
                 ),
                 _ => (
-                    "About CINOVA v1.4.2",
+                    about_title.as_str(),
                     "Native Rust + Slint + Android Media3 streaming experience built by Amal Joe (amaljoe.dev@gmail.com).",
                 ),
             };
+            let t_owned = t.to_string();
             state.post_ui(move |ui| {
-                ui.set_about_title(SharedString::from(t));
+                ui.set_about_title(SharedString::from(t_owned));
                 ui.set_about_body(SharedString::from(b));
                 ui.set_about_open(true);
             });
