@@ -48,7 +48,7 @@ const BENTO_FEATURES = [
     title: 'Direct Multi-Server Embeds + MovieBox HD',
     badge: 'Zero Click Ads',
     description:
-      'Defaults to MovieBox HTML5 Server 1 alongside VidRift Server 2, Viduki Server 3, VidFast Server 4, and Backup Server 5.',
+      'Defaults to MovieBox HTML5 Server 1 alongside VidPrime (movie-only Server 2), VidRift, Viduki, VidFast, and Backup.',
   },
   {
     icon: Maximize2,
@@ -124,7 +124,7 @@ const APP_HIGHLIGHTS = [
   {
     icon: Maximize2,
     title: 'In-App Servers 1–5',
-    detail: 'Jetpack Media3 landscape player for Server 1 HD plus in-app Servers 2–5 with 3s auto-hiding tap-to-reveal controls.',
+    detail: 'Jetpack Media3 landscape player for Server 1 HD plus in-app Servers 2–6 with 3s auto-hiding tap-to-reveal controls.',
   },
   {
     icon: SlidersHorizontal,
@@ -392,7 +392,7 @@ export default function DownloadAppPage({ onNavigate }) {
             </h1>
 
             <p className="text-sm sm:text-base lg:text-lg text-[#B3B3B3] max-w-2xl leading-relaxed">
-              Every single CINOVA feature built into a fast <strong className="text-white font-semibold">14.6 MB</strong> native Rust &amp; Slint Android app — Media3 landscape player, in-app Servers 2–5 with auto-hiding controls, offline Downloads, Google Sign-In, K-Drama &amp; Anime hubs, and cloud Watchlist sync.
+              Every single CINOVA feature built into a fast <strong className="text-white font-semibold">14.6 MB</strong> native Rust &amp; Slint Android app — Media3 landscape player, in-app Servers 2–6 with auto-hiding controls, offline Downloads, Google Sign-In, K-Drama &amp; Anime hubs, and cloud Watchlist sync.
             </p>
 
             {isLegacyAndroidApp && (
@@ -678,7 +678,7 @@ export default function DownloadAppPage({ onNavigate }) {
                           </p>
                           <p className="text-[8.5px] text-white/75 line-clamp-2 leading-snug">
                             {heroPreview?.overview ||
-                              'Direct Server 1 HD playback, in-app Servers 2–5, offline downloads & cloud sync.'}
+                              'Direct Server 1 HD playback, in-app Servers 2–6, offline downloads & cloud sync.'}
                           </p>
                           <div className="pt-1 flex items-center gap-1.5">
                             <span className="flex-1 inline-flex items-center justify-center gap-1 py-1 rounded-lg bg-[#E50914] text-[9px] font-bold text-white shadow">

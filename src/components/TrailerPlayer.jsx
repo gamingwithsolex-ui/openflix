@@ -628,6 +628,7 @@ export default function TrailerPlayer({
 
     const EMBED_ORIGINS = new Set([
       'https://embed.vidrift.net',
+      'https://vidprime.top',
       'https://www.viduki.net',
       'https://vidfast.pro',
       'https://vidfast.vc',

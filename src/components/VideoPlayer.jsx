@@ -31,8 +31,10 @@ import { MOTION_DELAYS_MS } from '../../shared/motionTokens.mjs';
 import {
   computeSeekTimeFromPointer,
   resolvePlayerOverlayState,
+  resolveVideoFitClass,
   shouldHidePlayerControls,
   supportsProgrammaticVolume,
+  VIDEO_FIT_MODES,
 } from '../utils/playerPresentation';
 
 function isHlsSource(source) {
@@ -132,6 +134,7 @@ export default function VideoPlayer({
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [videoFitMode, setVideoFitMode] = useState('best-fit');
   const [controlsVisible, setControlsVisible] = useState(true);
   const [hasCanPlay, setHasCanPlay] = useState(false);
   const [showBufferingSpinner, setShowBufferingSpinner] = useState(false);
@@ -955,7 +958,7 @@ export default function VideoPlayer({
                 handleSourceFailure('Playback failed while loading this stream source.');
               }
             }}
-            className="w-full h-full bg-black cursor-pointer object-contain"
+            className={`w-full h-full bg-black cursor-pointer ${resolveVideoFitClass(videoFitMode)}`}
           >
             {subtitles
               .filter((sub) => selectedSubtitle !== 'off' && sub.lang === selectedSubtitle)
@@ -1290,6 +1293,23 @@ export default function VideoPlayer({
                 )}
 
                 <select
+                  value={videoFitMode}
+                  onFocus={handleControlFocus}
+                  onBlur={handleControlBlur}
+                  onChange={(e) => setVideoFitMode(e.target.value)}
+                  aria-label="Video fit mode"
+                  className={`${
+                    effectiveFullscreen ? 'block' : 'hidden sm:block'
+                  } rounded-full bg-white/[0.12] border border-white/[0.16] px-2.5 py-1 text-[11px] font-semibold text-white focus:outline-none focus:border-white/50 shrink-0`}
+                >
+                  {VIDEO_FIT_MODES.map((mode) => (
+                    <option key={mode.id} value={mode.id}>
+                      {mode.label}
+                    </option>
+                  ))}
+                </select>
+
+                <select
                   value={playbackRate}
                   onFocus={handleControlFocus}
                   onBlur={handleControlBlur}
@@ -1371,12 +1391,24 @@ export default function VideoPlayer({
       </div>
 
       {/* Player Track Utility Bar: hidden in fullscreen for unobstructed playback */}
-      {!effectiveFullscreen &&
-        (sources.length > 1 ||
-          hlsLevels.length > 0 ||
-          subtitles.length > 0 ||
-          hasAudioSelector) && (
+      {!effectiveFullscreen && (
         <div className="px-3 sm:px-4 py-2.5 bg-[#0d0d0d] border-t border-white/10 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+          <label className="inline-flex items-center gap-1.5 text-[#B3B3B3]">
+            <span>Screen:</span>
+            <select
+              value={videoFitMode}
+              onChange={(e) => setVideoFitMode(e.target.value)}
+              aria-label="Screen fit mode"
+              className="rounded bg-[#181818] border border-white/15 px-2 py-1 text-white focus:outline-none focus:border-[#E50914]"
+            >
+              {VIDEO_FIT_MODES.map((mode) => (
+                <option key={mode.id} value={mode.id}>
+                  {mode.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
           {sources.length > 1 && (
             <label className="inline-flex items-center gap-1.5 text-[#B3B3B3]">
               <span>Source:</span>

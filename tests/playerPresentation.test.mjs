@@ -5,8 +5,10 @@ import path from 'node:path';
 import {
   computeSeekTimeFromPointer,
   resolvePlayerOverlayState,
+  resolveVideoFitClass,
   shouldHidePlayerControls,
   supportsProgrammaticVolume,
+  VIDEO_FIT_MODES,
 } from '../src/utils/playerPresentation.js';
 
 const read = (...parts) => fs.readFileSync(path.resolve(process.cwd(), ...parts), 'utf8');
@@ -82,4 +84,53 @@ test('motion-player.css and VideoPlayer wire Phase 4 tokens, 44px scaleY seek ba
   assert.match(vp, /onFocusCapture=\{handleControlFocus\}/);
   assert.match(vp, /onBlurCapture=\{handleControlBlur\}/);
   assert.match(vp, /Back/);
+});
+
+test('VIDEO_FIT_MODES and resolveVideoFitClass expose Fit Screen, Fill, None, and Best Fit', () => {
+  assert.deepEqual(
+    VIDEO_FIT_MODES.map((m) => m.label),
+    ['Best Fit', 'Fit Screen', 'Fill', 'None']
+  );
+  assert.equal(resolveVideoFitClass('best-fit'), 'object-contain');
+  assert.equal(resolveVideoFitClass('fit-screen'), 'object-cover');
+  assert.equal(resolveVideoFitClass('fill'), 'object-fill');
+  assert.equal(resolveVideoFitClass('none'), 'object-none');
+  assert.equal(resolveVideoFitClass('unknown'), 'object-contain');
+});
+
+test('VideoPlayer and Android PlayerActivity wire all four video fit modes', () => {
+  const vp = read('src', 'components', 'VideoPlayer.jsx');
+  assert.match(vp, /resolveVideoFitClass\(videoFitMode\)/);
+  assert.match(vp, /VIDEO_FIT_MODES\.map/);
+  assert.match(vp, /aria-label="Video fit mode"/);
+  assert.match(vp, /aria-label="Screen fit mode"/);
+
+  const kt = read(
+    'native-android',
+    'android',
+    'app',
+    'src',
+    'main',
+    'kotlin',
+    'com',
+    'cinova',
+    'app',
+    'PlayerActivity.kt'
+  );
+  assert.match(kt, /AspectRatioFrameLayout\.RESIZE_MODE_FIT/);
+  assert.match(kt, /AspectRatioFrameLayout\.RESIZE_MODE_ZOOM/);
+  assert.match(kt, /AspectRatioFrameLayout\.RESIZE_MODE_FILL/);
+  assert.match(kt, /BEST_FIT\("Best Fit"/);
+  assert.match(kt, /FIT_SCREEN\("Fit Screen"/);
+  assert.match(kt, /FILL\("Fill"/);
+  assert.match(kt, /NONE\("None"/);
+  assert.match(kt, /onVideoSizeChanged/);
+  assert.match(kt, /showAspectModePicker/);
+
+  // Guard against unlayered fullscreen CSS overriding Tailwind v4 object-* utilities
+  const indexCss = read('src', 'index.css');
+  assert.doesNotMatch(
+    indexCss,
+    /\.cinova-video-stage(?::fullscreen|:-webkit-full-screen|\.is-fullscreen)\s+video[\s\S]*?object-fit\s*:/
+  );
 });

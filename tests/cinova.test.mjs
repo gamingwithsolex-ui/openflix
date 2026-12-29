@@ -128,6 +128,7 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
       'Server 3',
       'Server 4',
       'Server 5',
+      'Server 6',
     ]);
 
     const badPath = await fetch(`${baseUrl}/api/tmdb/..%2Fetc`);
@@ -141,9 +142,10 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
     assert.equal(movie.embedUrl, 'https://embed.vidrift.net/embed/movie/447365?brandColor=e50914');
     assert.deepEqual(movie.providers, [
       { ...PROVIDER_CAPABILITIES.vidrift, name: 'Server 1', url: 'https://embed.vidrift.net/embed/movie/447365?brandColor=e50914' },
-      { ...PROVIDER_CAPABILITIES.viduki, name: 'Server 2', url: 'https://www.viduki.net/1/movie/447365' },
-      { ...PROVIDER_CAPABILITIES.vidfast, name: 'Server 3', url: 'https://vidfast.vc/movie/447365' },
-      { ...PROVIDER_CAPABILITIES.vidbackup, name: 'Server 4', url: 'https://vidly.pro/movie/447365?color=e50914' },
+      { ...PROVIDER_CAPABILITIES.vidprime, name: 'Server 2', url: 'https://vidprime.top/movie/447365?autoplay=1&theme=e50914' },
+      { ...PROVIDER_CAPABILITIES.viduki, name: 'Server 3', url: 'https://www.viduki.net/1/movie/447365' },
+      { ...PROVIDER_CAPABILITIES.vidfast, name: 'Server 4', url: 'https://vidfast.vc/movie/447365' },
+      { ...PROVIDER_CAPABILITIES.vidbackup, name: 'Server 5', url: 'https://vidly.pro/movie/447365?color=e50914' },
     ]);
 
     const tvRes = await fetch(`${baseUrl}/api/streams/tv/114472?season=1&episode=2`);
@@ -179,6 +181,7 @@ test('proxy server falls back cleanly to Server 2 (VidSrc) and Server 3 (VidLink
 test('buildEmbedProviders builds ad-free embed URLs cleanly for movies and TV', () => {
   assert.deepEqual(buildEmbedProviders({ mediaType: 'movie', id: 447365 }), [
     { ...PROVIDER_CAPABILITIES.vidrift, url: 'https://embed.vidrift.net/embed/movie/447365?brandColor=e50914' },
+    { ...PROVIDER_CAPABILITIES.vidprime, url: 'https://vidprime.top/movie/447365?autoplay=1&theme=e50914' },
     { ...PROVIDER_CAPABILITIES.viduki, url: 'https://www.viduki.net/1/movie/447365' },
     { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.vc/movie/447365' },
     { ...PROVIDER_CAPABILITIES.vidbackup, url: 'https://vidly.pro/movie/447365?color=e50914' },
@@ -191,6 +194,7 @@ test('buildEmbedProviders builds ad-free embed URLs cleanly for movies and TV', 
   ]);
   assert.deepEqual(buildMovieEmbedFallbacks({ mediaType: 'movie', id: 927085 }), [
     { ...PROVIDER_CAPABILITIES.vidrift, url: 'https://embed.vidrift.net/embed/movie/927085?brandColor=e50914' },
+    { ...PROVIDER_CAPABILITIES.vidprime, url: 'https://vidprime.top/movie/927085?autoplay=1&theme=e50914' },
     { ...PROVIDER_CAPABILITIES.viduki, url: 'https://www.viduki.net/1/movie/927085' },
     { ...PROVIDER_CAPABILITIES.vidfast, url: 'https://vidfast.vc/movie/927085' },
     { ...PROVIDER_CAPABILITIES.vidbackup, url: 'https://vidly.pro/movie/927085?color=e50914' },
@@ -569,10 +573,11 @@ test('MovieBox end-to-end integration resolves HTML5 Server 1, proxies Range med
       json.providers.map((p) => `${p.id}:${p.name}`),
       [
         'stream:Server 1',
-        'vidrift:Server 2',
-        'viduki:Server 3',
-        'vidfast:Server 4',
-        'vidbackup:Server 5',
+        'vidprime:Server 2',
+        'vidrift:Server 3',
+        'viduki:Server 4',
+        'vidfast:Server 5',
+        'vidbackup:Server 6',
       ]
     );
 
@@ -606,9 +611,10 @@ test('MovieBox end-to-end integration resolves HTML5 Server 1, proxies Range med
       fbJson.providers.map((p) => `${p.id}:${p.name}`),
       [
         'vidrift:Server 1',
-        'viduki:Server 2',
-        'vidfast:Server 3',
-        'vidbackup:Server 4',
+        'vidprime:Server 2',
+        'viduki:Server 3',
+        'vidfast:Server 4',
+        'vidbackup:Server 5',
       ]
     );
   } finally {
@@ -2861,6 +2867,7 @@ test('Server 1-4 place all ad-free embeds upfront and MovieBox HTML5 last as Ser
     'Server 3',
     'Server 4',
     'Server 5',
+    'Server 6',
   ]);
 
   const fallbackMovie = await (
@@ -2870,10 +2877,20 @@ test('Server 1-4 place all ad-free embeds upfront and MovieBox HTML5 last as Ser
   assert.equal(fallbackMovie.embedUrl, 'https://embed.vidrift.net/embed/movie/27205?brandColor=e50914');
   assert.deepEqual(
     fallbackMovie.providers.map((p) => `${p.id}:${p.name}`),
-    ['vidrift:Server 1', 'viduki:Server 2', 'vidfast:Server 3', 'vidbackup:Server 4']
+    ['vidrift:Server 1', 'vidprime:Server 2', 'viduki:Server 3', 'vidfast:Server 4', 'vidbackup:Server 5']
   );
 
-  // When HTML5 stream sources exist: Server 1 MovieBox HTML5 default, Server 2 VidRift, Server 3 Viduki, Server 4 VidFast, Server 5 Backup
+  // TV shows must NEVER include vidprime at all (and definitely not as Server 1)
+  const fallbackTv = await (
+    await fallbackHandler(new Request('https://cinova.example/api/streams/tv/1396?season=1&episode=1'))
+  ).json();
+  assert.deepEqual(
+    fallbackTv.providers.map((p) => `${p.id}:${p.name}`),
+    ['vidrift:Server 1', 'viduki:Server 2', 'vidfast:Server 3', 'vidbackup:Server 4']
+  );
+  assert.ok(!fallbackTv.providers.some((p) => p.id === 'vidprime'));
+
+  // When HTML5 stream sources exist: Server 1 MovieBox HTML5, Server 2 VidPrime (movie-only), Servers 3-6 existing embeds
   const fullHandler = createApiHandler({
     secrets: { STREAM_PROVIDER_URL: 'https://stream.example/resolve' },
     fetchImpl: async () =>
@@ -2895,15 +2912,33 @@ test('Server 1-4 place all ad-free embeds upfront and MovieBox HTML5 last as Ser
     fullMovie.providers.map((p) => `${p.id}:${p.name}`),
     [
       'stream:Server 1',
+      'vidprime:Server 2',
+      'vidrift:Server 3',
+      'viduki:Server 4',
+      'vidfast:Server 5',
+      'vidbackup:Server 6',
+    ]
+  );
+  assert.equal(
+    fullMovie.providers.find((p) => p.id === 'vidprime')?.sandbox,
+    'allow-scripts allow-same-origin allow-presentation'
+  );
+  for (const embedId of ['vidrift', 'viduki', 'vidfast', 'vidbackup']) {
+    assert.equal(fullMovie.providers.find((p) => p.id === embedId)?.sandbox, undefined);
+  }
+  const fullTv = await (
+    await fullHandler(new Request('https://cinova.example/api/streams/tv/1396?season=1&episode=1'))
+  ).json();
+  assert.deepEqual(
+    fullTv.providers.map((p) => `${p.id}:${p.name}`),
+    [
+      'stream:Server 1',
       'vidrift:Server 2',
       'viduki:Server 3',
       'vidfast:Server 4',
       'vidbackup:Server 5',
     ]
   );
-  for (const embedId of ['vidrift', 'viduki', 'vidfast', 'vidbackup']) {
-    assert.equal(fullMovie.providers.find((p) => p.id === embedId)?.sandbox, undefined);
-  }
 
   // TrailerPlayer forces empty selectedEmbedProvider (always Server 1) and wires VidRift/Viduki/VidFast unavailable & buffering watchdog
   const trailerPlayerContent = fs.readFileSync(
@@ -3458,6 +3493,7 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
     nativeStreamJson.providers.map((p) => p.url),
     [
       'https://cinova.coderxx.workers.dev/embed/player?p=vidrift&t=movie&id=940009',
+      'https://cinova.coderxx.workers.dev/embed/player?p=vidprime&t=movie&id=940009',
       'https://cinova.coderxx.workers.dev/embed/player?p=viduki&t=movie&id=940009',
       'https://cinova.coderxx.workers.dev/embed/player?p=vidfast&t=movie&id=940009',
       'https://cinova.coderxx.workers.dev/embed/player?p=vidbackup&t=movie&id=940009',
@@ -3586,6 +3622,20 @@ test('backend blocks legacy CINOVA Android app versions with 426 APP_UPDATE_REQU
   );
   assert.equal(wrapFast.status, 200);
   assert.match(await wrapFast.text(), /<iframe src="https:\/\/vidfast\.vc\/movie\/940009"/);
+  const wrapPrimeMovie = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/embed/player?p=vidprime&t=movie&id=157336'),
+    env,
+    ctx
+  );
+  assert.equal(wrapPrimeMovie.status, 200);
+  const wrapPrimeHtml = await wrapPrimeMovie.text();
+  assert.match(wrapPrimeHtml, /<iframe src="https:\/\/vidprime\.top\/movie\/157336\?autoplay=1&amp;theme=e50914" sandbox="allow-scripts allow-same-origin allow-presentation"/);
+  const wrapPrimeTv = await workerModule.fetch(
+    new Request('https://cinova.coderxx.workers.dev/embed/player?p=vidprime&t=tv&id=1396&se=1&ep=1'),
+    env,
+    ctx
+  );
+  assert.equal(wrapPrimeTv.status, 400);
   const wrapBad = await workerModule.fetch(
     new Request('https://cinova.coderxx.workers.dev/embed/player?p=evil&t=movie&id=940009'),
     env,

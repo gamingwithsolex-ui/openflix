@@ -61,3 +61,22 @@ export function computeSeekTimeFromPointer({ clientX, rectLeft, rectWidth, durat
   const ratio = Math.max(0, Math.min(1, (clientX - rectLeft) / rectWidth));
   return ratio * duration;
 }
+
+/**
+ * Video aspect / fit modes matching native Android PlayerActivity options.
+ * Default is `best-fit` (preserves full frame without cropping).
+ */
+export const VIDEO_FIT_MODES = Object.freeze([
+  Object.freeze({ id: 'best-fit', label: 'Best Fit', objectFitClass: 'object-contain' }),
+  Object.freeze({ id: 'fit-screen', label: 'Fit Screen', objectFitClass: 'object-cover' }),
+  Object.freeze({ id: 'fill', label: 'Fill', objectFitClass: 'object-fill' }),
+  Object.freeze({ id: 'none', label: 'None', objectFitClass: 'object-none' }),
+]);
+
+/**
+ * Resolves the Tailwind object-fit class for a given video fit mode ID.
+ */
+export function resolveVideoFitClass(mode) {
+  const match = VIDEO_FIT_MODES.find((item) => item.id === mode);
+  return match ? match.objectFitClass : 'object-contain';
+}

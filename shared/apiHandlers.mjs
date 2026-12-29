@@ -87,6 +87,17 @@ export const PROVIDER_CAPABILITIES = {
     supportsAutoErrorDetection: true,
     supportsSubtitles: true,
   },
+  vidprime: {
+    id: 'vidprime',
+    name: 'Server 2',
+    mode: 'iframe',
+    sandbox: 'allow-scripts allow-same-origin allow-presentation',
+    supportsSeek: false,
+    supportsStartTimeParam: false,
+    supportsPlaybackEvents: false,
+    supportsAutoErrorDetection: true,
+    supportsSubtitles: false,
+  },
   vidrift: {
     id: 'vidrift',
     name: 'Server 2',
@@ -136,6 +147,11 @@ const DIRECT_NETMIRROR_EMBEDS = [
     tvUrl: (id, se, ep) => `https://embed.vidrift.net/embed/tv/${id}/${se}/${ep}?brandColor=e50914`,
   },
   {
+    cap: PROVIDER_CAPABILITIES.vidprime,
+    movieUrl: (id) => `https://vidprime.top/movie/${id}?autoplay=1&theme=e50914`,
+    tvUrl: null, // Verified movie-only (TV hits upstream CORS block on cd.lostareyou.lol/proxy)
+  },
+  {
     cap: PROVIDER_CAPABILITIES.viduki,
     movieUrl: (id) => `https://www.viduki.net/1/movie/${id}`,
     tvUrl: (id, se, ep) => `https://www.viduki.net/1/tv/${id}/${se}/${ep}`,
@@ -162,15 +178,15 @@ export function resolveNetMirrorProxyBase(secrets = {}) {
 }
 
 /**
- * Builds the verified ad-free / sandboxed embed provider list (`vidrift`, `viduki`, `vidfast`, `vidbackup`)
- * for movies and TV episodes.
+ * Builds the verified ad-free / sandboxed embed provider list.
+ * `vidprime` is movie-only (`Server 2`); all existing providers (`vidrift`, `viduki`, `vidfast`, `vidbackup`) are kept.
  */
 export function buildEmbedProviders({ mediaType, id, season, episode }) {
   if (!/^\d+$/.test(String(id))) return [];
   const safeId = encodeURIComponent(String(id));
 
   if (mediaType === 'movie') {
-    return DIRECT_NETMIRROR_EMBEDS.map((entry) => ({
+    return DIRECT_NETMIRROR_EMBEDS.filter((entry) => typeof entry.movieUrl === 'function').map((entry) => ({
       ...entry.cap,
       url: entry.movieUrl(safeId),
     }));
@@ -182,7 +198,7 @@ export function buildEmbedProviders({ mediaType, id, season, episode }) {
     if (!/^\d+$/.test(resolvedSeason) || !/^\d+$/.test(resolvedEpisode)) return [];
     const safeSeason = encodeURIComponent(resolvedSeason);
     const safeEpisode = encodeURIComponent(resolvedEpisode);
-    return DIRECT_NETMIRROR_EMBEDS.map((entry) => ({
+    return DIRECT_NETMIRROR_EMBEDS.filter((entry) => typeof entry.tvUrl === 'function').map((entry) => ({
       ...entry.cap,
       url: entry.tvUrl(safeId, safeSeason, safeEpisode),
     }));
@@ -228,7 +244,10 @@ export function buildEmbedWrapperHtmlResponse(url, method = 'GET') {
   }
 
   const safeSrc = escapeEmbedHtmlAttr(candidate.url);
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>CINOVA Player</title><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;background:#000;overflow:hidden}iframe{display:block}</style></head><body><iframe src="${safeSrc}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>`;
+  const sandboxAttr = candidate.sandbox
+    ? ` sandbox="${escapeEmbedHtmlAttr(candidate.sandbox)}"`
+    : '';
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><title>CINOVA Player</title><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;background:#000;overflow:hidden}iframe{display:block}</style></head><body><iframe src="${safeSrc}"${sandboxAttr} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></body></html>`;
 
   return new Response(method === 'HEAD' ? null : html, {
     status: 200,
@@ -261,12 +280,23 @@ function wrapEmbedProvidersForNativeApp(embedProviders, { request, url, mediaTyp
 
 /**
  * Assemble numbered Server 1..N providers keeping MovieBox HTML5 first as Server 1 (when available),
- * followed by VidRift (Server 2), sandboxed Viduki (Server 3), sandboxed VidFast (Server 4), and sandboxed backup (Server 5).
+ * placing movie-only `vidprime` strictly at Server 2 (both when HTML5 is up and in fallback mode),
+ * and keeping all existing servers (`vidrift`, `viduki`, `vidfast`, `vidbackup`) intact.
  */
 function assembleOrderedProviders({ embedProviders = [], hasStreamSources = false } = {}) {
-  const ordered = hasStreamSources
-    ? [PROVIDER_CAPABILITIES.stream, ...embedProviders]
-    : [...embedProviders];
+  const vidprime = embedProviders.find((p) => p.id === 'vidprime') || null;
+  const others = embedProviders.filter((p) => p.id !== 'vidprime');
+
+  let ordered;
+  if (hasStreamSources) {
+    ordered = vidprime
+      ? [PROVIDER_CAPABILITIES.stream, vidprime, ...others]
+      : [PROVIDER_CAPABILITIES.stream, ...others];
+  } else {
+    ordered = vidprime && others.length > 0
+      ? [others[0], vidprime, ...others.slice(1)]
+      : [...embedProviders];
+  }
 
   return ordered.map((provider, idx) => ({
     ...provider,
@@ -2129,7 +2159,7 @@ export function createApiHandler({
               embedUrl: embedProviders[0]?.url || '',
               providers: orderedProviders,
               reason:
-                'MovieBox HTML5 is active as Server 1 with automatic failover to Servers 2-5.',
+                'MovieBox HTML5 is active as Server 1 with automatic failover to Servers 2-6.',
             },
             200,
             {},
@@ -2315,7 +2345,7 @@ export function createApiHandler({
             directNetMirrorEmbeds: true,
             movieFallbacksAvailable: true,
             playbackAuthorized: true,
-            providers: ['Server 1', 'Server 2', 'Server 3', 'Server 4', 'Server 5'],
+            providers: ['Server 1', 'Server 2', 'Server 3', 'Server 4', 'Server 5', 'Server 6'],
             capabilities: PROVIDER_CAPABILITIES,
             documentedRoutes: [
               '/embed/movie/{tmdbId}',
@@ -2323,13 +2353,14 @@ export function createApiHandler({
             ],
             movieFallbacks: [
               'https://embed.vidrift.net/embed/movie/{tmdbId}?brandColor=e50914',
+              'https://vidprime.top/movie/{tmdbId}?autoplay=1&theme=e50914',
               'https://www.viduki.net/1/movie/{tmdbId}',
               'https://vidfast.vc/movie/{tmdbId}',
               'https://vidly.pro/movie/{tmdbId}?color=e50914',
             ],
             reason: streamProviderConfigured
-              ? 'The configured stream provider is ready alongside ad-free Server 1-5 playback.'
-              : 'MovieBox HTML5 is active as default Server 1, with VidRift (Server 2), Viduki (Server 3), VidFast (Server 4), and Backup (Server 5).',
+              ? 'The configured stream provider is ready alongside ad-free Server 1-6 playback.'
+              : 'MovieBox HTML5 is active as default Server 1, with VidPrime (movie-only Server 2), VidRift, Viduki, VidFast, and Backup.',
           },
           200,
           {},
