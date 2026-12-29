@@ -232,6 +232,7 @@ export component HomeView inherits Flickable {
     in property <string> active-tab: "home";
     in property <length> top-inset: 0px;
     in property <length> safe-bottom: 16px;
+    in property <bool> is-online: true;
     in property <string> app-version-name: "";
     in property <bool> is-loading: true;
     in property <string> error-message: "";
@@ -328,44 +329,80 @@ export component HomeView inherits Flickable {
             padding-left: 16px;
             padding-right: 16px;
             Rectangle {
-                height: 82px;
-                border-radius: 14px;
-                background: #E509142A;
+                border-radius: CinovaTheme.radius-md;
+                background: CinovaTheme.accent-soft;
                 border-width: 1px;
-                border-color: CinovaTheme.accent;
+                border-color: CinovaTheme.cinova-red;
 
                 HorizontalLayout {
                     padding: 14px;
                     spacing: 12px;
                     alignment: space-between;
-                    Text {
-                        text: root.error-message;
-                        color: CinovaTheme.text-primary;
-                        font-size: 12px;
-                        wrap: word-wrap;
-                        vertical-alignment: center;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: root.is-online ? "Couldn't load catalog" : "Offline — no cached catalog";
+                            color: CinovaTheme.text;
+                            font-size: 13px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.error-message;
+                            color: CinovaTheme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
                     }
-                    CinovaPrimaryButton {
-                        width: 82px;
-                        btn-height: 36px;
-                        label: "Retry";
-                        clicked => { root.retry-catalog(); }
+                    VerticalLayout {
+                        alignment: center;
+                        CinovaPrimaryButton {
+                            width: 84px;
+                            btn-height: 44px;
+                            label: "Retry";
+                            clicked => { root.retry-catalog(); }
+                        }
                     }
                 }
             }
         }
 
-        if root.is-loading && root.popular-items.length == 0: Rectangle {
-            height: 220px;
-            background: transparent;
-            VerticalLayout {
-                alignment: center;
-                Text {
-                    text: "Loading CINOVA catalog...";
-                    color: CinovaTheme.text-secondary;
-                    font-size: 14px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
+        if root.is-loading && root.popular-items.length == 0: VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 12px;
+
+            Text {
+                text: "Loading catalog...";
+                color: CinovaTheme.muted;
+                font-size: 13px;
+                font-weight: 600;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                for _i in 3: VerticalLayout {
+                    width: 126px;
+                    spacing: 6px;
+                    Rectangle {
+                        width: 126px;
+                        height: 186px;
+                        border-radius: CinovaTheme.radius-md;
+                        background: @linear-gradient(180deg, #1C1517 0%, #140E10 60%, #0F0B0C 100%);
+                        border-width: 1px;
+                        border-color: CinovaTheme.border-subtle;
+                        CinovaIconMovies {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 24px;
+                            height: 24px;
+                            icon-color: #FFFFFF28;
+                        }
+                    }
+                    Rectangle { height: 10px; width: 96px; border-radius: 5px; background: #FFFFFF12; }
+                    Rectangle { height: 8px; width: 48px; border-radius: 4px; background: #FFFFFF0A; }
                 }
             }
         }
@@ -754,7 +791,7 @@ export component HomeView inherits Flickable {
 
         // DEDICATED CATEGORY TABS (Movies, TV, K-Drama, Anime, Trending)
         if root.active-tab != "home": VerticalLayout {
-            spacing: 18px;
+            spacing: 20px;
             if root.tab-primary-items.length > 0: HorizontalPosterRow {
                 title: root.tab-heading;
                 items: root.tab-primary-items;
@@ -764,6 +801,59 @@ export component HomeView inherits Flickable {
                 title: "Top Picks";
                 items: root.tab-secondary-items;
                 item-clicked(id, mt) => { root.open-details(id, mt); }
+            }
+            if !root.is-loading && root.error-message == "" && root.tab-primary-items.length == 0 && root.tab-secondary-items.length == 0: VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Rectangle {
+                    border-radius: CinovaTheme.radius-md;
+                    background: CinovaTheme.surface;
+                    border-width: 1px;
+                    border-color: CinovaTheme.border-subtle;
+                    VerticalLayout {
+                        padding: 24px;
+                        alignment: center;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 52px;
+                                height: 52px;
+                                border-radius: 26px;
+                                background: CinovaTheme.raised;
+                                CinovaIconMovies {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 24px;
+                                    height: 24px;
+                                    icon-color: CinovaTheme.muted;
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.is-online ? "No titles available yet" : "You're offline";
+                            color: CinovaTheme.text;
+                            font-family: CinovaTheme.font-display;
+                            font-size: 16px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: root.is-online
+                                ? "Check back in a moment or retry loading this category."
+                                : "Reconnect to refresh this category, or open Downloads for offline playback.";
+                            color: CinovaTheme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        CinovaPrimaryButton {
+                            btn-height: 44px;
+                            label: "Retry";
+                            clicked => { root.retry-catalog(); }
+                        }
+                    }
+                }
             }
         }
 

@@ -1,10 +1,14 @@
 import { CinovaTheme } from "theme.slint";
 import { GenreTag, MediaCardItem, PersonCard } from "types.slint";
 import {
+    CinovaGlassButton,
     CinovaIconClose,
     CinovaIconSearch,
+    CinovaIconUser,
     CinovaInputField,
     CinovaPrimaryButton,
+    GlassPill,
+    PosterImage,
     PosterTile,
     SectionHeaderBar,
 } from "components.slint";
@@ -12,6 +16,8 @@ import {
 export component SearchView inherits VerticalLayout {
     in-out property <string> query: "";
     in property <length> top-inset: 0px;
+    in property <length> safe-bottom: 16px;
+    in property <bool> is-online: true;
     in property <bool> is-searching: false;
     in property <string> search-error: "";
     in property <string> suggested-title: "";
@@ -33,9 +39,9 @@ export component SearchView inherits VerticalLayout {
     callback open-details(int, string);
     callback scroll-changed(length);
 
-    // Pinned search bar fixed at the top (never scrolls off-screen)
+    // Pinned true-black search header (never scrolls off-screen)
     Rectangle {
-        background: #0B0B0DF2;
+        background: CinovaTheme.black;
         VerticalLayout {
             padding-left: 16px;
             padding-right: 16px;
@@ -44,10 +50,10 @@ export component SearchView inherits VerticalLayout {
             spacing: 10px;
 
             Text {
-                text: "Search CINOVA";
-                color: CinovaTheme.text-primary;
-                font-family: "Space Grotesk";
-                font-size: 20px;
+                text: "Search";
+                color: CinovaTheme.text;
+                font-family: CinovaTheme.font-display;
+                font-size: 24px;
                 font-weight: 700;
             }
 
@@ -55,39 +61,70 @@ export component SearchView inherits VerticalLayout {
                 spacing: 8px;
                 CinovaInputField {
                     horizontal-stretch: 1;
+                    field-height: CinovaTheme.touch-min;
                     placeholder: "Movies, series, actors, genres...";
                     text <=> root.query;
                     edited(val) => { root.query-edited(val); }
                     accepted => { root.search-submitted(); }
                 }
+
                 if root.query != "": Rectangle {
-                    width: 44px;
-                    height: 46px;
-                    border-radius: 12px;
-                    background: CinovaTheme.surface;
-                    border-width: 1px;
-                    border-color: CinovaTheme.border-subtle;
-                    TouchArea { clicked => { root.query = ""; root.query-edited(""); } }
-                    CinovaIconClose {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 14px;
-                        height: 14px;
-                        icon-color: CinovaTheme.text-secondary;
+                    width: CinovaTheme.touch-min;
+                    height: CinovaTheme.touch-min;
+                    background: transparent;
+
+                    Rectangle {
+                        x: clr-ta.pressed ? parent.width * 0.02 : 0px;
+                        y: clr-ta.pressed ? parent.height * 0.02 : 0px;
+                        width: clr-ta.pressed ? parent.width * 0.96 : parent.width;
+                        height: clr-ta.pressed ? parent.height * 0.96 : parent.height;
+                        border-radius: CinovaTheme.radius-sm;
+                        background: clr-ta.pressed ? #FFFFFF26 : (CinovaTheme.glass-is-solid ? CinovaTheme.glass-raised-solid-fill : CinovaTheme.surface);
+                        border-width: 1px;
+                        border-color: CinovaTheme.border-subtle;
+                        animate x, y, width, height { duration: CinovaTheme.anim-press; easing: spring(0.0); }
+                        animate background { duration: CinovaTheme.anim-press; }
+
+                        CinovaIconClose {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 14px;
+                            height: 14px;
+                            icon-color: CinovaTheme.muted;
+                        }
+                    }
+
+                    clr-ta := TouchArea {
+                        clicked => { root.query = ""; root.query-edited(""); }
                     }
                 }
+
                 Rectangle {
-                    width: 46px;
-                    height: 46px;
-                    border-radius: 12px;
-                    background: CinovaTheme.accent;
-                    TouchArea { clicked => { root.search-submitted(); } }
-                    CinovaIconSearch {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 18px;
-                        height: 18px;
-                        icon-color: #FFFFFF;
+                    width: CinovaTheme.touch-min;
+                    height: CinovaTheme.touch-min;
+                    background: transparent;
+
+                    Rectangle {
+                        x: go-ta.pressed ? parent.width * 0.02 : 0px;
+                        y: go-ta.pressed ? parent.height * 0.02 : 0px;
+                        width: go-ta.pressed ? parent.width * 0.96 : parent.width;
+                        height: go-ta.pressed ? parent.height * 0.96 : parent.height;
+                        border-radius: CinovaTheme.radius-sm;
+                        background: go-ta.pressed ? CinovaTheme.cinova-red-pressed : CinovaTheme.cinova-red;
+                        animate x, y, width, height { duration: CinovaTheme.anim-press; easing: spring(0.0); }
+                        animate background { duration: CinovaTheme.anim-press; }
+
+                        CinovaIconSearch {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 18px;
+                            height: 18px;
+                            icon-color: CinovaTheme.text-on-red;
+                        }
+                    }
+
+                    go-ta := TouchArea {
+                        clicked => { root.search-submitted(); }
                     }
                 }
             }
@@ -109,29 +146,67 @@ export component SearchView inherits VerticalLayout {
 
         VerticalLayout {
             alignment: start;
-            padding: 16px;
-            padding-bottom: 108px;
-            spacing: 16px;
+            padding-top: 16px;
+            padding-bottom: root.safe-bottom + 96px;
+            spacing: 20px;
+
+            if !root.is-online && root.query != "" && root.results.length == 0: VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Rectangle {
+                    border-radius: CinovaTheme.radius-md;
+                    background: CinovaTheme.surface;
+                    border-width: 1px;
+                    border-color: #F59E0B66;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        Text {
+                            text: "You're offline";
+                            color: CinovaTheme.text;
+                            font-family: CinovaTheme.font-display;
+                            font-size: 15px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "Reconnect to search the live TMDB catalog. Saved downloads are still available offline.";
+                            color: CinovaTheme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        CinovaPrimaryButton {
+                            btn-height: 44px;
+                            label: "Retry Search";
+                            clicked => { root.search-submitted(); }
+                        }
+                    }
+                }
+            }
 
             if root.recent-searches.length > 0 && root.query == "": VerticalLayout {
                 spacing: 8px;
                 HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
                     alignment: space-between;
                     Text {
                         text: "Recent Searches";
-                        color: CinovaTheme.text-secondary;
+                        color: CinovaTheme.muted;
                         font-size: 12px;
                         font-weight: 600;
+                        vertical-alignment: center;
                     }
                     TouchArea {
-                        width: 60px;
-                        height: 22px;
+                        width: 68px;
+                        height: 28px;
                         clicked => { root.clear-recent(); }
                         Text {
                             text: "Clear All";
-                            color: CinovaTheme.accent;
-                            font-size: 11px;
+                            color: #FF6B7B;
+                            font-size: 12px;
+                            font-weight: 600;
                             horizontal-alignment: right;
+                            vertical-alignment: center;
                         }
                     }
                 }
@@ -143,36 +218,40 @@ export component SearchView inherits VerticalLayout {
                     recent-row := HorizontalLayout {
                         height: parent.height;
                         alignment: start;
+                        padding-left: 16px;
+                        padding-right: 16px;
                         spacing: 8px;
                         for rs in root.recent-searches: Rectangle {
-                            height: 32px;
+                            height: 36px;
                             width: self.preferred-width;
-                            border-radius: 16px;
-                            background: CinovaTheme.surface;
+                            border-radius: 18px;
+                            background: CinovaTheme.glass-is-solid ? CinovaTheme.glass-raised-solid-fill : #1C1517CC;
                             border-width: 1px;
-                            border-color: CinovaTheme.border-subtle;
+                            border-color: CinovaTheme.glass-is-solid ? CinovaTheme.border-subtle : #FFFFFF26;
                             HorizontalLayout {
                                 padding-left: 12px;
-                                padding-right: 8px;
-                                spacing: 6px;
+                                padding-right: 4px;
+                                spacing: 2px;
                                 TouchArea {
                                     clicked => { root.apply-recent(rs); }
                                     Text {
                                         text: rs;
-                                        color: CinovaTheme.text-primary;
+                                        color: CinovaTheme.text;
                                         font-size: 12px;
+                                        font-weight: 500;
                                         vertical-alignment: center;
                                     }
                                 }
                                 TouchArea {
-                                    width: 18px;
+                                    width: 28px;
+                                    height: 34px;
                                     clicked => { root.remove-recent(rs); }
                                     CinovaIconClose {
                                         x: (parent.width - self.width) / 2;
                                         y: (parent.height - self.height) / 2;
-                                        width: 10px;
-                                        height: 10px;
-                                        icon-color: CinovaTheme.text-muted;
+                                        width: 11px;
+                                        height: 11px;
+                                        icon-color: CinovaTheme.muted;
                                     }
                                 }
                             }
@@ -183,11 +262,15 @@ export component SearchView inherits VerticalLayout {
 
             if root.matched-genres.length > 0: VerticalLayout {
                 spacing: 8px;
-                Text {
-                    text: "Matching Genres";
-                    color: CinovaTheme.text-secondary;
-                    font-size: 12px;
-                    font-weight: 600;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text {
+                        text: "Matching Genres";
+                        color: CinovaTheme.muted;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
                 }
                 Flickable {
                     height: 36px;
@@ -197,127 +280,178 @@ export component SearchView inherits VerticalLayout {
                     mgenre-row := HorizontalLayout {
                         height: parent.height;
                         alignment: start;
+                        padding-left: 16px;
+                        padding-right: 16px;
                         spacing: 8px;
-                        for g in root.matched-genres: Rectangle {
-                            height: 32px;
-                            width: self.preferred-width;
-                            border-radius: 16px;
-                            background: root.selected-genre-id == g.id ? CinovaTheme.accent : CinovaTheme.surface;
-                            border-width: 1px;
-                            border-color: CinovaTheme.border-subtle;
-                            TouchArea { clicked => { root.select-genre(g.id, g.name); } }
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                Text {
-                                    text: g.name;
-                                    color: #FFFFFF;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
+                        for g in root.matched-genres: GlassPill {
+                            pill-height: 36px;
+                            label: g.name;
+                            selected: root.selected-genre-id == g.id;
+                            clicked => { root.select-genre(g.id, g.name); }
                         }
                     }
                 }
             }
 
-            if root.search-error != "": Rectangle {
-                border-radius: 12px;
-                background: CinovaTheme.accent-soft;
-                border-width: 1px;
-                border-color: CinovaTheme.accent;
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 8px;
-                    Text {
-                        text: root.search-error;
-                        color: #FFFFFF;
-                        font-size: 12px;
-                        wrap: word-wrap;
-                    }
-                    CinovaPrimaryButton {
-                        btn-height: 34px;
-                        label: "Retry Search";
-                        clicked => { root.search-submitted(); }
-                    }
-                }
-            }
-
-            if root.used-fuzzy-fallback && root.suggested-title != "": Rectangle {
-                height: 40px;
-                border-radius: 10px;
-                background: CinovaTheme.accent-soft;
-                border-width: 1px;
-                border-color: CinovaTheme.accent;
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    Text {
-                        text: "Showing closest matches for \"" + root.suggested-title + "\"";
-                        color: CinovaTheme.text-primary;
-                        font-size: 12px;
-                        font-weight: 600;
-                        vertical-alignment: center;
+            if root.search-error != "": VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Rectangle {
+                    border-radius: CinovaTheme.radius-md;
+                    background: CinovaTheme.accent-soft;
+                    border-width: 1px;
+                    border-color: CinovaTheme.cinova-red;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+                        Text {
+                            text: root.search-error;
+                            color: CinovaTheme.text;
+                            font-size: 12.5px;
+                            wrap: word-wrap;
+                        }
+                        CinovaPrimaryButton {
+                            btn-height: 44px;
+                            label: "Retry Search";
+                            clicked => { root.search-submitted(); }
+                        }
                     }
                 }
             }
 
-            if root.is-searching: Rectangle {
-                height: 80px;
-                background: transparent;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    Text {
-                        text: "Searching TMDB catalog...";
-                        color: CinovaTheme.text-primary;
-                        font-size: 14px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
+            if root.used-fuzzy-fallback && root.suggested-title != "": VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Rectangle {
+                    height: 40px;
+                    border-radius: CinovaTheme.radius-sm;
+                    background: CinovaTheme.accent-soft;
+                    border-width: 1px;
+                    border-color: #E0102A80;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text {
+                            text: "Showing closest matches for \"" + root.suggested-title + "\"";
+                            color: CinovaTheme.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Static skeleton result rows during active search (zero idle GPU churn)
+            if root.is-searching: VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+
+                Text {
+                    text: "Searching catalog...";
+                    color: CinovaTheme.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+
+                for _i in 3: Rectangle {
+                    height: 110px;
+                    border-radius: CinovaTheme.radius-md;
+                    background: CinovaTheme.surface;
+                    border-width: 1px;
+                    border-color: CinovaTheme.border-subtle;
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 12px;
+                        Rectangle {
+                            width: 62px;
+                            height: 90px;
+                            border-radius: CinovaTheme.radius-sm;
+                            background: CinovaTheme.raised;
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 8px;
+                            Rectangle { height: 12px; width: 65%; border-radius: 6px; background: #FFFFFF14; }
+                            Rectangle { height: 9px; width: 42%; border-radius: 4.5px; background: #FFFFFF0D; }
+                            Rectangle { height: 8px; width: 88%; border-radius: 4px; background: #FFFFFF0A; }
+                        }
                     }
                 }
             }
 
             if root.people.length > 0: VerticalLayout {
-                spacing: 8px;
-                Text {
-                    text: "Cast & Creators";
-                    color: CinovaTheme.text-primary;
-                    font-family: "Space Grotesk";
-                    font-size: 16px;
-                    font-weight: 700;
+                spacing: 10px;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text {
+                        text: "Cast & Creators";
+                        color: CinovaTheme.text;
+                        font-family: CinovaTheme.font-display;
+                        font-size: 18px;
+                        font-weight: 700;
+                    }
                 }
                 Flickable {
-                    height: 112px;
+                    height: 114px;
                     interactive: true;
                     content-width: max(self.width, ppl-row.preferred-width);
                     content-height: self.height;
                     ppl-row := HorizontalLayout {
                         height: parent.height;
                         alignment: start;
+                        padding-left: 16px;
+                        padding-right: 16px;
                         spacing: 12px;
                         for p in root.people: VerticalLayout {
-                            width: 78px;
+                            width: 76px;
                             spacing: 4px;
                             Rectangle {
                                 width: 68px;
                                 height: 68px;
                                 border-radius: 34px;
                                 clip: true;
-                                background: CinovaTheme.surface-alt;
+                                background: CinovaTheme.raised;
                                 border-width: 1px;
-                                border-color: CinovaTheme.border-subtle;
-                                TouchArea { clicked => { root.open-person(p.person-id); } }
-                                if p.has-profile: Image {
+                                border-color: p-ta.pressed ? CinovaTheme.cinova-red : CinovaTheme.border-subtle;
+                                animate border-color { duration: CinovaTheme.anim-press; }
+
+                                if !p.has-profile: CinovaIconUser {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 28px;
+                                    height: 28px;
+                                    icon-color: #FFFFFF40;
+                                }
+                                Image {
                                     width: 100%;
                                     height: 100%;
                                     source: p.profile-img;
                                     image-fit: cover;
+                                    opacity: p.has-profile ? 1.0 : 0.0;
+                                    animate opacity { duration: CinovaTheme.anim-poster-fade; easing: ease-out; }
                                 }
+                                p-ta := TouchArea { clicked => { root.open-person(p.person-id); } }
                             }
-                            Text { text: p.name; color: CinovaTheme.text-primary; font-size: 11px; font-weight: 600; overflow: elide; }
-                            Text { text: p.department; color: CinovaTheme.text-muted; font-size: 10px; overflow: elide; }
+                            Text {
+                                text: p.name;
+                                color: CinovaTheme.text;
+                                font-size: 11px;
+                                font-weight: 600;
+                                overflow: elide;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: p.department;
+                                color: CinovaTheme.text-muted;
+                                font-size: 10px;
+                                overflow: elide;
+                                horizontal-alignment: center;
+                            }
                         }
                     }
                 }
@@ -326,81 +460,113 @@ export component SearchView inherits VerticalLayout {
             if root.results.length > 0: VerticalLayout {
                 spacing: 10px;
                 SectionHeaderBar { title: "Results"; subtitle: root.results.length + " matching titles"; }
-                for item in root.results: Rectangle {
-                    height: 102px;
-                    border-radius: 14px;
-                    background: CinovaTheme.surface;
-                    border-width: 1px;
-                    border-color: CinovaTheme.border-subtle;
-                    TouchArea { clicked => { root.open-details(item.tmdb-id, item.media-type); } }
-                    HorizontalLayout {
-                        padding: 8px;
-                        spacing: 12px;
-                        Rectangle {
-                            width: 60px;
-                            height: 86px;
-                            border-radius: 9px;
-                            clip: true;
-                            background: CinovaTheme.surface-alt;
-                            if item.has-poster: Image {
-                                width: 100%;
-                                height: 100%;
-                                source: item.poster-img;
-                                image-fit: cover;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+
+                    for item in root.results: Rectangle {
+                        height: 110px;
+                        border-radius: CinovaTheme.radius-md;
+                        background: res-ta.pressed ? CinovaTheme.raised : CinovaTheme.surface;
+                        border-width: 1px;
+                        border-color: res-ta.pressed ? CinovaTheme.cinova-red : CinovaTheme.border-subtle;
+                        animate background, border-color { duration: CinovaTheme.anim-press; }
+
+                        res-ta := TouchArea { clicked => { root.open-details(item.tmdb-id, item.media-type); } }
+
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 12px;
+                            PosterImage {
+                                width: 62px;
+                                height: 90px;
+                                corner-radius: CinovaTheme.radius-sm;
+                                img: item.poster-img;
+                                has-image: item.has-poster;
+                                failed: item.poster-failed;
+                                fallback-title: item.title;
                             }
-                        }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 4px;
-                            Text {
-                                text: item.title;
-                                color: CinovaTheme.text-primary;
-                                font-size: 14px;
-                                font-weight: 700;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: (item.media-type == "tv" ? "Series" : "Movie")
-                                    + (item.year != "" ? " - " + item.year : "")
-                                    + (item.rating != "" ? " - " + item.rating + "/10" : "");
-                                color: CinovaTheme.text-secondary;
-                                font-size: 11px;
-                            }
-                            if item.overview != "": Text {
-                                text: item.overview;
-                                color: CinovaTheme.text-muted;
-                                font-size: 11px;
-                                overflow: elide;
-                                wrap: word-wrap;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 4px;
+                                Text {
+                                    text: item.title;
+                                    color: CinovaTheme.text;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: (item.media-type == "tv" ? "Series" : "Movie")
+                                        + (item.year != "" ? " · " + item.year : "")
+                                        + (item.rating != "" ? " · " + item.rating + "/10" : "");
+                                    color: CinovaTheme.muted;
+                                    font-size: 11.5px;
+                                    overflow: elide;
+                                }
+                                if item.overview != "": Text {
+                                    text: item.overview;
+                                    color: CinovaTheme.text-muted;
+                                    font-size: 11px;
+                                    height: 30px;
+                                    wrap: word-wrap;
+                                    overflow: elide;
+                                }
                             }
                         }
                     }
                 }
             }
 
-            if !root.is-searching && root.query != "" && root.results.length == 0 && root.search-error == "": Rectangle {
-                height: 120px;
-                border-radius: 14px;
-                background: CinovaTheme.surface;
-                border-width: 1px;
-                border-color: CinovaTheme.border-subtle;
-                VerticalLayout {
-                    alignment: center;
-                    padding: 16px;
-                    spacing: 6px;
-                    Text {
-                        text: "No matching titles found";
-                        color: CinovaTheme.text-primary;
-                        font-size: 14px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: "Try another title, actor name, or genre.";
-                        color: CinovaTheme.text-secondary;
-                        font-size: 12px;
-                        horizontal-alignment: center;
+            if !root.is-searching && root.is-online && root.query != "" && root.results.length == 0 && root.search-error == "": VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Rectangle {
+                    border-radius: CinovaTheme.radius-md;
+                    background: CinovaTheme.surface;
+                    border-width: 1px;
+                    border-color: CinovaTheme.border-subtle;
+                    VerticalLayout {
+                        alignment: center;
+                        padding: 24px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 48px;
+                                height: 48px;
+                                border-radius: 24px;
+                                background: CinovaTheme.raised;
+                                CinovaIconSearch {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 22px;
+                                    height: 22px;
+                                    icon-color: CinovaTheme.muted;
+                                }
+                            }
+                        }
+                        Text {
+                            text: "No matching titles found";
+                            color: CinovaTheme.text;
+                            font-family: CinovaTheme.font-display;
+                            font-size: 16px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Try another title, actor name, or genre.";
+                            color: CinovaTheme.muted;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                        }
+                        CinovaGlassButton {
+                            btn-height: 44px;
+                            label: "Clear Search";
+                            clicked => { root.query = ""; root.query-edited(""); }
+                        }
                     }
                 }
             }
@@ -411,13 +577,15 @@ export component SearchView inherits VerticalLayout {
                 spacing: 10px;
                 SectionHeaderBar { title: "Trending Searches"; subtitle: "Popular movies & series right now"; }
                 Flickable {
-                    height: 236px;
+                    height: 232px;
                     interactive: true;
                     content-width: max(self.width, tsug-row.preferred-width);
                     content-height: self.height;
                     tsug-row := HorizontalLayout {
                         height: parent.height;
                         alignment: start;
+                        padding-left: 16px;
+                        padding-right: 16px;
                         spacing: 12px;
                         for item in root.trending-suggestions: PosterTile {
                             item: item;

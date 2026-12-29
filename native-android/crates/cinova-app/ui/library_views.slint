@@ -6,12 +6,15 @@ import {
     CinovaIconDownload,
     CinovaIconTrash,
     CinovaPrimaryButton,
+    PosterImage,
     PosterTile,
 } from "components.slint";
 
 export component DownloadsView inherits Flickable {
     in property <[DownloadItem]> items;
     in property <length> top-inset: 0px;
+    in property <length> safe-bottom: 16px;
+    in property <bool> is-online: true;
     in property <string> total-storage-label: "0 MB";
     in property <int> watched-count: 0;
     callback play-download(string);
@@ -27,9 +30,10 @@ export component DownloadsView inherits Flickable {
 
     VerticalLayout {
         alignment: start;
-        padding: 16px;
+        padding-left: 16px;
+        padding-right: 16px;
         padding-top: root.top-inset + 12px;
-        padding-bottom: 108px;
+        padding-bottom: root.safe-bottom + 96px;
         spacing: 14px;
 
         HorizontalLayout {
@@ -43,36 +47,38 @@ export component DownloadsView inherits Flickable {
                 spacing: 2px;
                 Text {
                     text: "Downloads";
-                    color: CinovaTheme.text-primary;
-                    font-family: "Space Grotesk";
-                    font-size: 22px;
+                    color: CinovaTheme.text;
+                    font-family: CinovaTheme.font-display;
+                    font-size: 24px;
                     font-weight: 700;
                 }
                 Text {
-                    text: root.items.length + " offline item(s) - " + root.total-storage-label + " used";
-                    color: CinovaTheme.text-secondary;
+                    text: root.items.length + " offline item(s) · " + root.total-storage-label + " used"
+                        + (root.is-online ? "" : " · Offline");
+                    color: CinovaTheme.muted;
                     font-size: 12px;
                 }
             }
 
             if root.watched-count > 0: Rectangle {
                 height: 36px;
-                width: 126px;
+                width: 132px;
                 border-radius: 18px;
-                background: #E5091426;
+                background: dw-ta.pressed ? #E0102A3D : (CinovaTheme.glass-is-solid ? #240D11FF : #E0102A24);
                 border-width: 1px;
-                border-color: #E5091466;
-                TouchArea { clicked => { root.delete-watched(); } }
+                border-color: #E0102A80;
+                animate background { duration: CinovaTheme.anim-press; }
+                dw-ta := TouchArea { clicked => { root.delete-watched(); } }
                 HorizontalLayout {
                     alignment: center;
                     spacing: 5px;
                     VerticalLayout {
                         alignment: center;
-                        CinovaIconTrash { width: 13px; height: 13px; icon-color: #FF6B73; }
+                        CinovaIconTrash { width: 13px; height: 13px; icon-color: #FF6B7B; }
                     }
                     Text {
                         text: "Delete Watched";
-                        color: #FF6B73;
+                        color: #FF6B7B;
                         font-size: 11px;
                         font-weight: 700;
                         vertical-alignment: center;
@@ -82,8 +88,7 @@ export component DownloadsView inherits Flickable {
         }
 
         if root.items.length == 0: Rectangle {
-            height: 220px;
-            border-radius: 16px;
+            border-radius: CinovaTheme.radius-md;
             background: CinovaTheme.surface;
             border-width: 1px;
             border-color: CinovaTheme.border-subtle;
@@ -93,23 +98,39 @@ export component DownloadsView inherits Flickable {
                 spacing: 12px;
                 HorizontalLayout {
                     alignment: center;
-                    CinovaIconDownload { width: 28px; height: 28px; icon-color: CinovaTheme.text-muted; }
+                    Rectangle {
+                        width: 52px;
+                        height: 52px;
+                        border-radius: 26px;
+                        background: CinovaTheme.raised;
+                        CinovaIconDownload {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 24px;
+                            height: 24px;
+                            icon-color: CinovaTheme.muted;
+                        }
+                    }
                 }
                 Text {
-                    text: "No downloads yet";
-                    color: CinovaTheme.text-primary;
+                    text: root.is-online ? "No downloads yet" : "No offline downloads saved";
+                    color: CinovaTheme.text;
+                    font-family: CinovaTheme.font-display;
                     font-size: 16px;
                     font-weight: 700;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "Open any movie or episode and tap Download to pick quality, audio language, and optional subtitles for offline viewing.";
-                    color: CinovaTheme.text-secondary;
+                    text: root.is-online
+                        ? "Open any movie or episode and tap Download to pick quality, audio language, and optional subtitles for offline viewing."
+                        : "Reconnect and download movies or episodes for offline viewing without internet.";
+                    color: CinovaTheme.muted;
                     font-size: 12px;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                 }
                 CinovaPrimaryButton {
+                    btn-height: 44px;
                     label: "Explore Titles";
                     clicked => { root.browse-home(); }
                 }
@@ -117,29 +138,32 @@ export component DownloadsView inherits Flickable {
         }
 
         for dl in root.items: Rectangle {
-            height: 126px;
-            border-radius: 14px;
+            height: 134px;
+            border-radius: CinovaTheme.radius-md;
             background: CinovaTheme.surface;
             border-width: 1px;
             border-color: dl.watched ? #46D36944 : CinovaTheme.border-subtle;
 
             HorizontalLayout {
-                padding: 10px;
+                padding: 12px;
                 spacing: 12px;
 
                 Rectangle {
-                    width: 68px;
-                    height: 106px;
-                    border-radius: 10px;
+                    width: 72px;
+                    height: 110px;
+                    border-radius: CinovaTheme.radius-sm;
                     clip: true;
-                    background: CinovaTheme.surface-alt;
-                    TouchArea { clicked => { root.open-details(dl.tmdb-id, dl.media-type); } }
-                    if dl.has-poster: Image {
+                    background: CinovaTheme.raised;
+                    PosterImage {
                         width: 100%;
                         height: 100%;
-                        source: dl.poster-img;
-                        image-fit: cover;
+                        corner-radius: CinovaTheme.radius-sm;
+                        img: dl.poster-img;
+                        has-image: dl.has-poster;
+                        failed: false;
+                        fallback-title: dl.title;
                     }
+                    TouchArea { clicked => { root.open-details(dl.tmdb-id, dl.media-type); } }
                     if dl.watched: Rectangle {
                         x: 4px;
                         y: 4px;
@@ -170,14 +194,14 @@ export component DownloadsView inherits Flickable {
                         spacing: 2px;
                         Text {
                             text: dl.title;
-                            color: CinovaTheme.text-primary;
+                            color: CinovaTheme.text;
                             font-size: 14px;
                             font-weight: 700;
                             overflow: elide;
                         }
                         if dl.subtitle != "": Text {
                             text: dl.subtitle;
-                            color: CinovaTheme.text-secondary;
+                            color: CinovaTheme.muted;
                             font-size: 11px;
                             overflow: elide;
                         }
@@ -197,11 +221,11 @@ export component DownloadsView inherits Flickable {
                                 Rectangle {
                                     x: 0; y: 0; height: 4px; border-radius: 2px;
                                     width: parent.width * dl.progress-pct;
-                                    background: CinovaTheme.accent;
+                                    background: CinovaTheme.cinova-red;
                                 }
                             }
                             Text {
-                                text: "Downloading - " + dl.size-label;
+                                text: "Downloading · " + dl.size-label;
                                 color: CinovaTheme.amber;
                                 font-size: 10px;
                                 font-weight: 600;
@@ -209,12 +233,12 @@ export component DownloadsView inherits Flickable {
                         }
                         if dl.status == "failed": Text {
                             text: dl.error-message != "" ? dl.error-message : "Download failed";
-                            color: #FF6B73;
+                            color: #FF6B7B;
                             font-size: 10px;
                             overflow: elide;
                         }
                         if dl.status == "completed": Text {
-                            text: "Ready offline - " + dl.size-label;
+                            text: "Ready offline · " + dl.size-label;
                             color: CinovaTheme.green;
                             font-size: 10.5px;
                             font-weight: 600;
@@ -225,14 +249,14 @@ export component DownloadsView inherits Flickable {
                         spacing: 8px;
                         if dl.status == "completed": CinovaPrimaryButton {
                             horizontal-stretch: 1;
-                            btn-height: 32px;
+                            btn-height: 34px;
                             show-play-icon: true;
                             label: "Play Offline";
                             clicked => { root.play-download(dl.download-key); }
                         }
                         CinovaGlassButton {
-                            width: dl.status == "completed" ? 72px : 104px;
-                            btn-height: 32px;
+                            width: dl.status == "completed" ? 76px : 108px;
+                            btn-height: 34px;
                             label: dl.status == "downloading" ? "Cancel" : "Delete";
                             clicked => { root.delete-download(dl.download-key); }
                         }

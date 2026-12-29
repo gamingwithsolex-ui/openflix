@@ -375,6 +375,7 @@ export component MainWindow inherits Window {
                 height: 100%;
                 top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
                 safe-bottom: root.safe-bottom;
+                is-online: root.is-online;
                 active-tab: root.active-tab;
                 app-version-name: root.app-version-name;
                 is-loading: root.catalog-loading;
@@ -422,6 +423,8 @@ export component MainWindow inherits Window {
                 width: 100%;
                 height: 100%;
                 top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
+                safe-bottom: root.safe-bottom;
+                is-online: root.is-online;
                 query <=> root.search-query;
                 is-searching: root.search-loading;
                 search-error: root.search-error;
@@ -449,6 +452,8 @@ export component MainWindow inherits Window {
                 width: 100%;
                 height: 100%;
                 top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
+                safe-bottom: root.safe-bottom;
+                is-online: root.is-online;
                 items: root.downloads-items;
                 total-storage-label: root.downloads-storage-label;
                 watched-count: root.downloads-watched-count;

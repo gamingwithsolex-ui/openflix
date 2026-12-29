@@ -778,7 +778,7 @@ mod tests {
         );
         let trending_rail = search_flicks
             .iter()
-            .find(|(rc, _)| (rc.geometry().height() - 236.0).abs() < 1.0)
+            .find(|(rc, _)| (rc.geometry().height() - 232.0).abs() < 1.0)
             .expect("SearchView trending-suggestions Flickable");
         let trending_f = trending_rail.0.downcast::<Flickable>().unwrap();
         assert!(
