@@ -5,7 +5,7 @@ use crate::{
     EpisodeCard, GenreTag, HeroSlideItem, HistoryCard, MainWindow, MediaCardItem,
     NotificationEntry, PersonCard, SeasonTab, StreamDubBadge, TopTenItem, WatchProviderBadge,
 };
-use cinova_api::{CinovaClient, app_update, auth, library_sync, streams, tmdb};
+use cinova_api::{ApiResult, CinovaClient, app_update, auth, library_sync, streams, tmdb};
 use cinova_core::{
     APP_VERSION_CODE, APP_VERSION_NAME, EpisodeInfo, Genre, IMAGE_SIZE_BACKDROP_LG,
     IMAGE_SIZE_BACKDROP_MD, IMAGE_SIZE_POSTER_MD, IMAGE_SIZE_POSTER_SM, IMAGE_SIZE_PROFILE,
@@ -550,6 +550,67 @@ impl OverlayGuard {
     }
 }
 
+#[derive(Default)]
+struct DetailsTaskSlots {
+    metadata: Option<tokio::task::AbortHandle>,
+    episodes: Option<tokio::task::AbortHandle>,
+    stream: Option<tokio::task::AbortHandle>,
+}
+
+impl DetailsTaskSlots {
+    fn replace_metadata(&mut self, handle: tokio::task::AbortHandle) {
+        self.cancel_all();
+        self.metadata = Some(handle);
+    }
+
+    fn replace_episodes(&mut self, handle: tokio::task::AbortHandle) {
+        if let Some(prev) = self.episodes.replace(handle) {
+            prev.abort();
+        }
+    }
+
+    fn replace_stream(&mut self, handle: tokio::task::AbortHandle) {
+        if let Some(prev) = self.stream.replace(handle) {
+            prev.abort();
+        }
+    }
+
+    fn cancel_all(&mut self) {
+        if let Some(h) = self.metadata.take() {
+            h.abort();
+        }
+        if let Some(h) = self.episodes.take() {
+            h.abort();
+        }
+        if let Some(h) = self.stream.take() {
+            h.abort();
+        }
+    }
+}
+
+enum DetailsAsyncEvent {
+    Metadata {
+        token: u64,
+        owner: String,
+        media_type: MediaType,
+        id: i64,
+        result: Box<ApiResult<Option<TitleDetails>>>,
+    },
+    Episodes {
+        token: u64,
+        episodes: Vec<EpisodeInfo>,
+    },
+    Stream {
+        token: u64,
+        clear_loading_on_err: bool,
+        result: ApiResult<ResolvedStreamData>,
+    },
+}
+
+fn should_apply_details_event(guards: &OverlayGuards, token: u64) -> bool {
+    guards.details.is_current(token)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct OverlayGuards {
     pub details: Arc<OverlayGuard>,
@@ -700,6 +761,8 @@ struct AppState {
     last_notifications: Vec<NotificationItem>,
     last_progress_remote_sync: HashMap<String, Instant>,
     overlay_guards: OverlayGuards,
+    details_tasks: DetailsTaskSlots,
+    details_tx: UnboundedSender<DetailsAsyncEvent>,
     downloads_dir: PathBuf,
     dl_picker: DownloadPickerState,
     active_downloads_cancel: HashMap<String, Arc<AtomicBool>>,
@@ -1730,10 +1793,13 @@ impl AppState {
         }
     }
 
-    async fn open_details_flow(&mut self, media_type: MediaType, id: i64, details_token: u64) {
+    fn open_details_flow(&mut self, media_type: MediaType, id: i64, details_token: u64) {
         if !self.overlay_guards.details.is_current(details_token) {
             return;
         }
+        // Cancel any in-flight TMDB/season/stream lookups immediately so B never waits for A.
+        self.details_tasks.cancel_all();
+
         let owner = self.owner_key();
         let wl = self.watchlist_key_set();
         let key_str = format!("{}-{id}", media_type.as_str());
@@ -1745,8 +1811,10 @@ impl AppState {
         self.active_stream_data = None;
         self.active_season = 1;
         self.active_episodes.clear();
-        self.dl_picker.open = false;
-        self.dl_picker.stream_data = None;
+        if self.overlay_guards.dl_picker.current_if_open().is_none() {
+            self.dl_picker.open = false;
+            self.dl_picker.stream_data = None;
+        }
 
         let in_list_init = wl.contains(&key_str);
         let guards_open = self.overlay_guards.clone();
@@ -1775,89 +1843,64 @@ impl AppState {
             ui.set_details_similar(ModelRc::from(Rc::new(VecModel::<MediaCardItem>::default())));
         });
 
-        let details_res = tmdb::get_title_details(&self.client, Some(&self.storage), media_type, id).await;
-        if !self.overlay_guards.details.is_current(details_token) {
-            return;
-        }
-        if let Ok(Some(details)) = details_res {
-            self.active_details = Some(details.clone());
-            let initial_season = if media_type == MediaType::Tv {
-                self.storage
-                    .get_continue_watching(&owner, 24)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|cw| cw.id == id && cw.media_type == MediaType::Tv)
-                    .and_then(|cw| cw.season)
-                    .unwrap_or_else(|| {
-                        details
-                            .seasons
-                            .iter()
-                            .find(|s| s.season_number > 0)
-                            .map(|s| s.season_number)
-                            .unwrap_or(1)
-                    })
-            } else {
-                1
-            };
-            self.active_season = initial_season;
-            self.push_details_to_ui(&details, details_token);
+        let client = self.client.clone();
+        let storage = self.storage.clone();
+        let guards = self.overlay_guards.clone();
+        let tx = self.details_tx.clone();
+        let handle = tokio::spawn(async move {
+            let result = tmdb::get_title_details(&client, Some(&storage), media_type, id).await;
+            if guards.details.is_current(details_token) {
+                let _ = tx.send(DetailsAsyncEvent::Metadata {
+                    token: details_token,
+                    owner,
+                    media_type,
+                    id,
+                    result: Box::new(result),
+                });
+            }
+        });
+        self.details_tasks.replace_metadata(handle.abort_handle());
+    }
 
-            if media_type == MediaType::Tv
-                && let Ok(eps) =
-                    tmdb::get_season_details(&self.client, Some(&self.storage), id, initial_season)
-                        .await
+    fn spawn_details_episodes_load(&mut self, details_token: u64, tv_id: i64, season_number: i32) {
+        let client = self.client.clone();
+        let storage = self.storage.clone();
+        let guards = self.overlay_guards.clone();
+        let tx = self.details_tx.clone();
+        let handle = tokio::spawn(async move {
+            if let Ok(episodes) =
+                tmdb::get_season_details(&client, Some(&storage), tv_id, season_number).await
+                && guards.details.is_current(details_token)
             {
-                if !self.overlay_guards.details.is_current(details_token) {
-                    return;
-                }
-                self.active_episodes = eps;
-                self.push_episodes_to_ui(details_token);
+                let _ = tx.send(DetailsAsyncEvent::Episodes {
+                    token: details_token,
+                    episodes,
+                });
             }
+        });
+        self.details_tasks.replace_episodes(handle.abort_handle());
+    }
 
-            let stream_q = streams::StreamResolveQuery {
-                media_type,
-                id,
-                season: if media_type == MediaType::Tv {
-                    Some(initial_season)
-                } else {
-                    None
-                },
-                episode: if media_type == MediaType::Tv {
-                    Some(1)
-                } else {
-                    None
-                },
-                subject_id: None,
-                detail_path: None,
-                start_at: None,
-                force_refresh: false,
-            };
-            match streams::resolve_streaming_sources(&self.client, &stream_q).await {
-                Ok(sd) => {
-                    if !self.overlay_guards.details.is_current(details_token) {
-                        return;
-                    }
-                    self.active_stream_data = Some(sd.clone());
-                    self.push_stream_status_to_ui(&sd, details_token);
-                }
-                Err(e) => {
-                    if !self.overlay_guards.details.is_current(details_token) {
-                        return;
-                    }
-                    self.handle_if_update_required(&e);
-                }
+    fn spawn_details_stream_load(
+        &mut self,
+        details_token: u64,
+        query: streams::StreamResolveQuery,
+        clear_loading_on_err: bool,
+    ) {
+        let client = self.client.clone();
+        let guards = self.overlay_guards.clone();
+        let tx = self.details_tx.clone();
+        let handle = tokio::spawn(async move {
+            let result = streams::resolve_streaming_sources(&client, &query).await;
+            if guards.details.is_current(details_token) {
+                let _ = tx.send(DetailsAsyncEvent::Stream {
+                    token: details_token,
+                    clear_loading_on_err,
+                    result,
+                });
             }
-        } else {
-            let guards_err = self.overlay_guards.clone();
-            self.post_ui(move |ui| {
-                if !guards_err.details.is_current(details_token) {
-                    return;
-                }
-                ui.set_details_loading(false);
-                ui.set_details_stream_loading(false);
-                ui.set_details_stream_status(SharedString::from("Failed to load title metadata from TMDB."));
-            });
-        }
+        });
+        self.details_tasks.replace_stream(handle.abort_handle());
     }
 
     fn push_details_to_ui(&self, details: &TitleDetails, details_token: u64) {
@@ -2424,6 +2467,7 @@ async fn controller_loop(
 
     let image_loader = ImageLoader::new(client.clone(), Some(img_dir));
     let (img_tx, mut img_rx) = unbounded_channel::<(ImageSlotTarget, String, String, u32)>();
+    let (details_tx, mut details_rx) = unbounded_channel::<DetailsAsyncEvent>();
 
     let img_loader_bg = image_loader.clone();
     let ui_weak_img = ui_weak.clone();
@@ -2503,6 +2547,8 @@ async fn controller_loop(
         last_notifications: Vec::new(),
         last_progress_remote_sync: HashMap::new(),
         overlay_guards,
+        details_tasks: DetailsTaskSlots::default(),
+        details_tx,
         downloads_dir,
         dl_picker: DownloadPickerState::default(),
         active_downloads_cancel: HashMap::new(),
@@ -2534,6 +2580,9 @@ async fn controller_loop(
             Some(cmd) = cmd_rx.recv() => {
                 handle_ui_command(&mut state, cmd, &mut search_debounce_deadline).await;
             }
+            Some(dev) = details_rx.recv() => {
+                handle_details_async_event(&mut state, dev);
+            }
             Some(pev) = platform_rx.recv() => {
                 handle_platform_event(&mut state, pev).await;
             }
@@ -2546,6 +2595,120 @@ async fn controller_loop(
             } => {
                 search_debounce_deadline = None;
                 execute_search(&mut state, false).await;
+            }
+        }
+    }
+}
+
+fn handle_details_async_event(state: &mut AppState, event: DetailsAsyncEvent) {
+    match event {
+        DetailsAsyncEvent::Metadata {
+            token,
+            owner,
+            media_type,
+            id,
+            result,
+        } => {
+            if !should_apply_details_event(&state.overlay_guards, token) {
+                return;
+            }
+            state.details_tasks.metadata = None;
+            match *result {
+                Ok(Some(details)) => {
+                    let initial_season = if media_type == MediaType::Tv {
+                        state
+                            .storage
+                            .get_continue_watching(&owner, 24)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .find(|cw| cw.id == id && cw.media_type == MediaType::Tv)
+                            .and_then(|cw| cw.season)
+                            .unwrap_or_else(|| {
+                                details
+                                    .seasons
+                                    .iter()
+                                    .find(|s| s.season_number > 0)
+                                    .map(|s| s.season_number)
+                                    .unwrap_or(1)
+                            })
+                    } else {
+                        1
+                    };
+                    state.active_details = Some(details.clone());
+                    state.active_season = initial_season;
+                    state.push_details_to_ui(&details, token);
+
+                    if media_type == MediaType::Tv {
+                        state.spawn_details_episodes_load(token, id, initial_season);
+                    }
+                    let stream_q = streams::StreamResolveQuery {
+                        media_type,
+                        id,
+                        season: if media_type == MediaType::Tv {
+                            Some(initial_season)
+                        } else {
+                            None
+                        },
+                        episode: if media_type == MediaType::Tv {
+                            Some(1)
+                        } else {
+                            None
+                        },
+                        subject_id: None,
+                        detail_path: None,
+                        start_at: None,
+                        force_refresh: false,
+                    };
+                    state.spawn_details_stream_load(token, stream_q, false);
+                }
+                _ => {
+                    let guards_err = state.overlay_guards.clone();
+                    state.post_ui(move |ui| {
+                        if !guards_err.details.is_current(token) {
+                            return;
+                        }
+                        ui.set_details_loading(false);
+                        ui.set_details_stream_loading(false);
+                        ui.set_details_stream_status(SharedString::from(
+                            "Failed to load title metadata from TMDB.",
+                        ));
+                    });
+                }
+            }
+        }
+        DetailsAsyncEvent::Episodes { token, episodes } => {
+            if !should_apply_details_event(&state.overlay_guards, token) {
+                return;
+            }
+            state.details_tasks.episodes = None;
+            state.active_episodes = episodes;
+            state.push_episodes_to_ui(token);
+        }
+        DetailsAsyncEvent::Stream {
+            token,
+            clear_loading_on_err,
+            result,
+        } => {
+            if !should_apply_details_event(&state.overlay_guards, token) {
+                return;
+            }
+            state.details_tasks.stream = None;
+            match result {
+                Ok(sd) => {
+                    state.active_stream_data = Some(sd.clone());
+                    state.push_stream_status_to_ui(&sd, token);
+                }
+                Err(e) => {
+                    state.handle_if_update_required(&e);
+                    if clear_loading_on_err {
+                        let guards = state.overlay_guards.clone();
+                        state.post_ui(move |ui| {
+                            if guards.details.is_current(token) {
+                                ui.set_details_stream_loading(false);
+                            }
+                        });
+                    }
+                }
             }
         }
     }
@@ -2658,10 +2821,11 @@ async fn handle_ui_command(
             state.refresh_catalog_ui();
         }
         UiCommand::OpenDetails { media_type, id, token } => {
-            state.open_details_flow(media_type, id, token).await;
+            state.open_details_flow(media_type, id, token);
         }
         UiCommand::CloseDetails => {
             if state.overlay_guards.details.current_if_open().is_none() {
+                state.details_tasks.cancel_all();
                 state.active_details = None;
                 state.active_stream_data = None;
                 state.active_episodes.clear();
@@ -2764,45 +2928,32 @@ async fn handle_ui_command(
             let Some(details_token) = state.overlay_guards.details.current_if_open() else {
                 return;
             };
-            if let Some(ref details) = state.active_details {
+            let q = state.active_details.as_ref().map(|details| streams::StreamResolveQuery {
+                media_type: details.item.media_type,
+                id: details.item.id,
+                season: if details.item.media_type == MediaType::Tv {
+                    Some(state.active_season)
+                } else {
+                    None
+                },
+                episode: if details.item.media_type == MediaType::Tv {
+                    Some(1)
+                } else {
+                    None
+                },
+                subject_id: Some(subject_id),
+                detail_path: Some(detail_path),
+                start_at: None,
+                force_refresh: false,
+            });
+            if let Some(q) = q {
                 let guards = state.overlay_guards.clone();
                 state.post_ui(move |ui| {
                     if guards.details.is_current(details_token) {
                         ui.set_details_stream_loading(true);
                     }
                 });
-                let q = streams::StreamResolveQuery {
-                    media_type: details.item.media_type,
-                    id: details.item.id,
-                    season: if details.item.media_type == MediaType::Tv {
-                        Some(state.active_season)
-                    } else {
-                        None
-                    },
-                    episode: if details.item.media_type == MediaType::Tv {
-                        Some(1)
-                    } else {
-                        None
-                    },
-                    subject_id: Some(subject_id),
-                    detail_path: Some(detail_path),
-                    start_at: None,
-                    force_refresh: false,
-                };
-                if let Ok(sd) = streams::resolve_streaming_sources(&state.client, &q).await {
-                    if !state.overlay_guards.details.is_current(details_token) {
-                        return;
-                    }
-                    state.active_stream_data = Some(sd.clone());
-                    state.push_stream_status_to_ui(&sd, details_token);
-                } else {
-                    let guards = state.overlay_guards.clone();
-                    state.post_ui(move |ui| {
-                        if guards.details.is_current(details_token) {
-                            ui.set_details_stream_loading(false);
-                        }
-                    });
-                }
+                state.spawn_details_stream_load(details_token, q, true);
             }
         }
         UiCommand::SelectDetailsSeason(season_num) => {
@@ -2810,20 +2961,8 @@ async fn handle_ui_command(
                 return;
             };
             state.active_season = season_num;
-            if let Some(ref details) = state.active_details
-                && let Ok(eps) = tmdb::get_season_details(
-                    &state.client,
-                    Some(&state.storage),
-                    details.item.id,
-                    season_num,
-                )
-                .await
-            {
-                if !state.overlay_guards.details.is_current(details_token) {
-                    return;
-                }
-                state.active_episodes = eps;
-                state.push_episodes_to_ui(details_token);
+            if let Some(tv_id) = state.active_details.as_ref().map(|d| d.item.id) {
+                state.spawn_details_episodes_load(details_token, tv_id, season_num);
             }
         }
         UiCommand::OpenExternalStreamFallback => {
@@ -2852,6 +2991,7 @@ async fn handle_ui_command(
             }
             state.overlay_guards.details.close();
             state.overlay_guards.dl_picker.close();
+            state.details_tasks.cancel_all();
             state.active_details = None;
             state.active_stream_data = None;
             state.dl_picker.open = false;
@@ -3324,6 +3464,7 @@ async fn handle_ui_command(
             let _ = state.storage.upsert_download(&owner, &entry);
             state.overlay_guards.dl_picker.close();
             state.overlay_guards.details.close();
+            state.details_tasks.cancel_all();
             state.dl_picker.open = false;
             state.dl_picker.stream_data = None;
             state.post_ui(|ui| {
@@ -4069,6 +4210,7 @@ async fn handle_back_action(state: &mut AppState, allow_exit_app: bool) {
             }
             BackAction::CloseDetails => {
                 if state.overlay_guards.details.current_if_open().is_none() {
+                    state.details_tasks.cancel_all();
                     state.active_details = None;
                     state.active_stream_data = None;
                     state.active_episodes.clear();
@@ -5060,5 +5202,81 @@ mod tab_refresh_tests {
         assert!(!guards.try_claim_back(150));
         std::thread::sleep(std::time::Duration::from_millis(165));
         assert!(guards.try_claim_back(150));
+    }
+
+    #[test]
+    fn details_tasks_cancel_previous_lookup_on_replace_and_close() {
+        use super::DetailsTaskSlots;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("runtime");
+
+        rt.block_on(async {
+            let mut slots = DetailsTaskSlots::default();
+            let a_done = Arc::new(AtomicBool::new(false));
+            let a_flag = a_done.clone();
+            let a_task = tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                a_flag.store(true, Ordering::SeqCst);
+            });
+            let a_abort = a_task.abort_handle();
+            slots.replace_metadata(a_abort.clone());
+
+            let b_done = Arc::new(AtomicBool::new(false));
+            let b_flag = b_done.clone();
+            let b_task = tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                b_flag.store(true, Ordering::SeqCst);
+            });
+            let b_abort = b_task.abort_handle();
+            slots.replace_metadata(b_abort.clone());
+            tokio::task::yield_now().await;
+
+            assert!(a_abort.is_finished(), "title A task must be aborted when title B replaces it");
+            assert!(!b_abort.is_finished(), "title B task must remain active");
+
+            // Closing Details cancels remaining metadata, episodes, and stream lookups.
+            let ep_task = tokio::spawn(std::future::pending::<()>());
+            let ep_abort = ep_task.abort_handle();
+            slots.replace_episodes(ep_abort.clone());
+
+            let st_task = tokio::spawn(std::future::pending::<()>());
+            let st_abort = st_task.abort_handle();
+            slots.replace_stream(st_abort.clone());
+
+            slots.cancel_all();
+            tokio::task::yield_now().await;
+
+            assert!(b_abort.is_finished());
+            assert!(ep_abort.is_finished());
+            assert!(st_abort.is_finished());
+            assert!(!a_done.load(Ordering::SeqCst));
+            assert!(!b_done.load(Ordering::SeqCst));
+        });
+    }
+
+    #[test]
+    fn stale_details_result_gate_rejects_after_close_or_switch() {
+        use super::{OverlayGuards, should_apply_details_event};
+
+        let guards = OverlayGuards::default();
+        let token_a = guards.details.begin_open();
+        assert!(should_apply_details_event(&guards, token_a));
+
+        // Open A -> Back -> Open B: A must never apply or trigger actions.
+        guards.details.close();
+        assert!(!should_apply_details_event(&guards, token_a));
+        let token_b = guards.details.begin_open();
+        assert!(!should_apply_details_event(&guards, token_a));
+        assert!(should_apply_details_event(&guards, token_b));
+
+        // Closing B rejects B as well, and dl_picker guard stays closed.
+        guards.details.close();
+        assert!(!should_apply_details_event(&guards, token_b));
+        assert!(guards.dl_picker.current_if_open().is_none());
     }
 }
