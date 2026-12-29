@@ -2335,8 +2335,7 @@ async fn handle_ui_command(
             state.load_initial_data().await;
         }
         UiCommand::Navigate(tab) => {
-            state.active_tab = tab.clone();
-            state.post_ui(move |ui| ui.set_active_tab(SharedString::from(tab)));
+            state.active_tab = tab;
             state.load_tab_if_needed(&state.active_tab.clone()).await;
         }
         UiCommand::RetryCatalog => state.load_initial_data().await,

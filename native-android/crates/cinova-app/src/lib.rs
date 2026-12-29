@@ -11,6 +11,23 @@ use cinova_core::MediaType;
 use slint::ComponentHandle;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+pub fn dispatch_immediate_navigate_with(
+    set_ui_tab: impl FnOnce(&str),
+    tx: &UnboundedSender<UiCommand>,
+    tab: &str,
+) {
+    set_ui_tab(tab);
+    let _ = tx.send(UiCommand::Navigate(tab.to_string()));
+}
+
+pub fn dispatch_immediate_navigate(
+    ui: &MainWindow,
+    tx: &UnboundedSender<UiCommand>,
+    tab: &str,
+) {
+    dispatch_immediate_navigate_with(|t| ui.set_active_tab(slint::SharedString::from(t)), tx, tab);
+}
+
 pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
     let (platform_tx, platform_rx) = unbounded_channel();
     platform::register_event_sender(platform_tx);
@@ -24,9 +41,17 @@ pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
         }};
     }
 
-    bind!(on_navigate, tx => move |tab: slint::SharedString| {
-        let _ = tx.send(UiCommand::Navigate(tab.to_string()));
-    });
+    {
+        let weak = ui.as_weak();
+        let tx = cmd_tx.clone();
+        ui.on_navigate(move |tab: slint::SharedString| {
+            if let Some(u) = weak.upgrade() {
+                dispatch_immediate_navigate(&u, &tx, tab.as_str());
+            } else {
+                let _ = tx.send(UiCommand::Navigate(tab.to_string()));
+            }
+        });
+    }
     bind!(on_retry_catalog, tx => move || {
         let _ = tx.send(UiCommand::RetryCatalog);
     });
@@ -654,5 +679,33 @@ mod tests {
             trending_f.as_pin_ref().content_width().get(),
             trending_rail.0.geometry().width()
         );
+    }
+
+    #[test]
+    fn on_navigate_updates_active_tab_immediately_before_async_worker() {
+        use super::{app_controller::UiCommand, dispatch_immediate_navigate_with};
+        use std::cell::RefCell;
+        use tokio::sync::mpsc::unbounded_channel;
+
+        let active_tab = RefCell::new("home".to_string());
+        let (tx, mut rx) = unbounded_channel::<UiCommand>();
+
+        dispatch_immediate_navigate_with(|t| *active_tab.borrow_mut() = t.to_string(), &tx, "movies");
+        assert_eq!(active_tab.borrow().as_str(), "movies");
+        dispatch_immediate_navigate_with(
+            |t| *active_tab.borrow_mut() = t.to_string(),
+            &tx,
+            "downloads",
+        );
+        assert_eq!(active_tab.borrow().as_str(), "downloads");
+
+        match rx.try_recv().expect("first navigate command queued") {
+            UiCommand::Navigate(t) => assert_eq!(t, "movies"),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        match rx.try_recv().expect("second navigate command queued") {
+            UiCommand::Navigate(t) => assert_eq!(t, "downloads"),
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }
