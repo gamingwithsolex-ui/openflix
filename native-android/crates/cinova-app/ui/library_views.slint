@@ -251,11 +251,15 @@ export component MyListView inherits Flickable {
 
     VerticalLayout {
         padding: 16px;
+        padding-bottom: 108px;
         spacing: 16px;
+        alignment: start;
 
         HorizontalLayout {
+            vertical-stretch: 0;
             alignment: space-between;
             VerticalLayout {
+                vertical-stretch: 0;
                 Text {
                     text: "My List";
                     color: CinovaTheme.text-primary;
@@ -377,11 +381,15 @@ export component HistoryView inherits Flickable {
 
     VerticalLayout {
         padding: 16px;
+        padding-bottom: 108px;
         spacing: 14px;
+        alignment: start;
 
         HorizontalLayout {
+            vertical-stretch: 0;
             alignment: space-between;
             VerticalLayout {
+                vertical-stretch: 0;
                 Text {
                     text: "Watch History";
                     color: CinovaTheme.text-primary;
