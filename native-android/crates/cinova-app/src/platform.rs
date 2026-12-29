@@ -12,6 +12,7 @@ pub enum PlatformEvent {
         online: bool,
     },
     AppResumed,
+    BackPressed,
     DeepLinkAuthTicket {
         ticket: String,
     },
@@ -157,6 +158,7 @@ mod desktop_stub {
     pub fn current_safe_insets() -> (f32, f32) {
         (0.0, 0.0)
     }
+    pub fn exit_app() {}
 }
 
 #[cfg(not(target_os = "android"))]

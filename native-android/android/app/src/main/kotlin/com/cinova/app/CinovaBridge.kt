@@ -144,6 +144,9 @@ object CinovaBridge {
   @JvmStatic
   external fun nativeOnAppResumed()
 
+  @JvmStatic
+  external fun nativeOnBackPressed()
+
   // --- Android Keystore AES-256-GCM Encrypted Vault ---
 
   @Synchronized

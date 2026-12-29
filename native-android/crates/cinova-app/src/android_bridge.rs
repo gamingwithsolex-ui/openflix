@@ -115,6 +115,13 @@ pub fn mark_ui_ready() {
     });
 }
 
+pub fn exit_app() {
+    with_activity(|env, act| {
+        env.call_method(act, "finishMainActivity", "()V", &[]).ok()?;
+        Some(())
+    });
+}
+
 pub fn launch_native_player(payload_json: &str) {
     with_activity(|env, act| {
         let j_payload = env.new_string(payload_json).ok()?;
@@ -513,4 +520,12 @@ pub extern "system" fn Java_com_cinova_app_CinovaBridge_nativeOnAppResumed(
     _class: JClass,
 ) {
     emit_event(PlatformEvent::AppResumed);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cinova_app_CinovaBridge_nativeOnBackPressed(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    emit_event(PlatformEvent::BackPressed);
 }

@@ -3680,48 +3680,102 @@ async fn handle_ui_command(
             });
         }
         UiCommand::HandleBackKey => {
-            if state.update_required {
-                return;
-            }
-            if state.dl_picker.open {
-                state.dl_picker.open = false;
-                state.post_ui(|ui| ui.set_download_picker_open(false));
-            } else if state.active_person_id.is_some() {
-                state.active_person_id = None;
-                state.post_ui(|ui| ui.set_person_open(false));
-            } else if state.active_details.is_some() {
-                state.active_details = None;
-                state.post_ui(|ui| ui.set_details_open(false));
-            } else {
-                let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
-                let weak = state.ui_weak.clone();
-                let dispatched = slint::invoke_from_event_loop(move || {
-                    let mut returned_home = false;
-                    if let Some(ui) = weak.upgrade() {
-                        if ui.get_notifications_open() {
-                            ui.set_notifications_open(false);
-                        } else if ui.get_settings_open() {
-                            ui.set_settings_open(false);
-                        } else if ui.get_auth_open() {
-                            ui.set_auth_open(false);
-                        } else if ui.get_security_open() {
-                            ui.set_security_open(false);
-                        } else if ui.get_about_open() {
-                            ui.set_about_open(false);
-                        } else if ui.get_active_tab() != "home" {
-                            ui.set_active_tab(SharedString::from("home"));
-                            returned_home = true;
-                        }
+            handle_back_action(state, false).await;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackAction {
+    BlockedByUpdate,
+    CloseOverlay,
+    ReturnHome,
+    ExitApp,
+}
+
+pub fn decide_back_action(
+    update_required: bool,
+    any_overlay_open: bool,
+    active_tab: &str,
+) -> BackAction {
+    if update_required {
+        BackAction::BlockedByUpdate
+    } else if any_overlay_open {
+        BackAction::CloseOverlay
+    } else if active_tab != "home" {
+        BackAction::ReturnHome
+    } else {
+        BackAction::ExitApp
+    }
+}
+
+async fn handle_back_action(state: &mut AppState, allow_exit_app: bool) {
+    if decide_back_action(state.update_required, false, &state.active_tab)
+        == BackAction::BlockedByUpdate
+    {
+        return;
+    }
+    if state.dl_picker.open {
+        state.dl_picker.open = false;
+        state.post_ui(|ui| ui.set_download_picker_open(false));
+        return;
+    }
+    if state.active_person_id.is_some() {
+        state.active_person_id = None;
+        state.post_ui(|ui| ui.set_person_open(false));
+        return;
+    }
+    if state.active_details.is_some() {
+        state.active_details = None;
+        state.post_ui(|ui| ui.set_details_open(false));
+        return;
+    }
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<BackAction>();
+    let weak = state.ui_weak.clone();
+    let dispatched = slint::invoke_from_event_loop(move || {
+        let mut action = BackAction::ExitApp;
+        if let Some(ui) = weak.upgrade() {
+            let ui_overlay = ui.get_notifications_open()
+                || ui.get_settings_open()
+                || ui.get_auth_open()
+                || ui.get_security_open()
+                || ui.get_about_open();
+            action = decide_back_action(false, ui_overlay, ui.get_active_tab().as_str());
+            match action {
+                BackAction::CloseOverlay => {
+                    if ui.get_notifications_open() {
+                        ui.set_notifications_open(false);
+                    } else if ui.get_settings_open() {
+                        ui.set_settings_open(false);
+                    } else if ui.get_auth_open() {
+                        ui.set_auth_open(false);
+                    } else if ui.get_security_open() {
+                        ui.set_security_open(false);
+                    } else if ui.get_about_open() {
+                        ui.set_about_open(false);
                     }
-                    let _ = tx.send(returned_home);
-                });
-                if dispatched.is_ok()
-                    && let Ok(true) = rx.await
-                {
-                    state.active_tab = "home".to_string();
-                    state.load_tab_if_needed("home").await;
                 }
+                BackAction::ReturnHome => {
+                    ui.set_active_tab(SharedString::from("home"));
+                }
+                BackAction::BlockedByUpdate | BackAction::ExitApp => {}
             }
+        }
+        let _ = tx.send(action);
+    });
+    if dispatched.is_ok()
+        && let Ok(action) = rx.await
+    {
+        match action {
+            BackAction::ReturnHome => {
+                state.active_tab = "home".to_string();
+                state.load_tab_if_needed("home").await;
+            }
+            BackAction::ExitApp if allow_exit_app => {
+                platform::exit_app();
+            }
+            BackAction::BlockedByUpdate | BackAction::CloseOverlay | BackAction::ExitApp => {}
         }
     }
 }
@@ -3750,6 +3804,9 @@ async fn handle_platform_event(state: &mut AppState, pev: PlatformEvent) {
         }
         PlatformEvent::AppResumed => {
             let _ = state.check_update_gate_uncached().await;
+        }
+        PlatformEvent::BackPressed => {
+            handle_back_action(state, true).await;
         }
         PlatformEvent::DeepLinkAuthTicket { ticket } => {
             state.post_ui(|ui| {
@@ -4629,5 +4686,18 @@ mod tab_refresh_tests {
         let home = tracker.plan_for_tab("home", 2);
         assert!(home.rebuild_home);
         assert!(home.rebuild_hero);
+    }
+
+    #[test]
+    fn back_action_closes_overlay_then_returns_home_then_exits() {
+        use super::{BackAction, decide_back_action};
+
+        assert_eq!(decide_back_action(true, false, "home"), BackAction::BlockedByUpdate);
+        assert_eq!(decide_back_action(true, true, "movies"), BackAction::BlockedByUpdate);
+        assert_eq!(decide_back_action(false, true, "home"), BackAction::CloseOverlay);
+        assert_eq!(decide_back_action(false, true, "settings"), BackAction::CloseOverlay);
+        assert_eq!(decide_back_action(false, false, "movies"), BackAction::ReturnHome);
+        assert_eq!(decide_back_action(false, false, "mylist"), BackAction::ReturnHome);
+        assert_eq!(decide_back_action(false, false, "home"), BackAction::ExitApp);
     }
 }

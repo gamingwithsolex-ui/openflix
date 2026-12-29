@@ -15,6 +15,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.WindowManager
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.biometric.BiometricManager
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
@@ -24,6 +26,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : NativeActivity() {
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  private var backInvokedCallback: OnBackInvokedCallback? = null
   private val handler = Handler(Looper.getMainLooper())
 
   companion object {
@@ -50,6 +53,7 @@ class MainActivity : NativeActivity() {
       CinovaBridge.isNetworkOnline(this)
     )
     registerConnectivityWatcher()
+    registerBackHandler()
     handleDeepLinkIntent(intent)
   }
 
@@ -87,8 +91,37 @@ class MainActivity : NativeActivity() {
   }
 
   override fun onDestroy() {
+    unregisterBackHandler()
     unregisterConnectivityWatcher()
     super.onDestroy()
+  }
+
+  private fun registerBackHandler() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val cb = OnBackInvokedCallback { CinovaBridge.nativeOnBackPressed() }
+      backInvokedCallback = cb
+      onBackInvokedDispatcher.registerOnBackInvokedCallback(
+        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+        cb
+      )
+    }
+  }
+
+  private fun unregisterBackHandler() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      backInvokedCallback?.let { runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) } }
+      backInvokedCallback = null
+    }
+  }
+
+  @Deprecated("Handled via OnBackInvokedCallback on API 33+")
+  override fun onBackPressed() {
+    CinovaBridge.nativeOnBackPressed()
+  }
+
+  @Suppress("unused")
+  fun finishMainActivity() {
+    runOnUiThread { finish() }
   }
 
   private fun configureEdgeToEdge() {
