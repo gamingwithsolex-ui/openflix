@@ -281,6 +281,9 @@ pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
     bind!(on_set_region, tx => move |r: slint::SharedString| {
         let _ = tx.send(UiCommand::SetRegion(r.to_string()));
     });
+    bind!(on_set_glass_style, tx => move |style_idx: i32| {
+        let _ = tx.send(UiCommand::SetGlassStyle(style_idx));
+    });
     bind!(on_toggle_watch_providers, tx => move || {
         let _ = tx.send(UiCommand::ToggleWatchProviders);
     });
@@ -462,6 +465,7 @@ mod tests {
                 rating: "8.0".into(),
                 badge: "HD".into(),
                 has_poster: false,
+                poster_failed: false,
                 poster_img: Default::default(),
             })
             .collect();
@@ -476,6 +480,7 @@ mod tests {
                 rating: "8.1".into(),
                 badge: "HD".into(),
                 has_poster: false,
+                poster_failed: false,
                 poster_img: Default::default(),
                 overview: "".into(),
                 in_list: false,

@@ -40,6 +40,7 @@ import { AccountSecurityOverlay, AuthModalOverlay } from "auth_security.slint";
 import { BiometricLockOverlay, NotificationsOverlay, SettingsOverlay } from "settings_view.slint";
 
 export {
+    CinovaTheme,
     MediaCardItem,
     TopTenItem,
     ContinueWatchingCard,
@@ -213,6 +214,7 @@ export component MainWindow inherits Window {
 
     // Settings & Notifications
     in-out property <string> pref-region: "US";
+    in-out property <int> pref-glass-style: 1; // 0=0px, 1=4px (default), 2=8px, 3=14px, 4=Solid
     in-out property <bool> pref-show-watch-providers: true;
     in-out property <bool> pref-autoplay-next: true;
     in-out property <bool> pref-biometric-lock: false;
@@ -292,6 +294,7 @@ export component MainWindow inherits Window {
     callback sec-share-codes();
 
     callback set-region(string);
+    callback set-glass-style(int);
     callback toggle-watch-providers();
     callback toggle-autoplay();
     callback toggle-biometric-lock();
@@ -726,6 +729,7 @@ export component MainWindow inherits Window {
         if root.settings-open: SettingsOverlay {
             width: 100%; height: 100%;
             region: root.pref-region;
+            glass-style: root.pref-glass-style;
             app-version-name: root.app-version-name;
             app-version-code: root.app-version-code;
             show-watch-providers: root.pref-show-watch-providers;
@@ -740,6 +744,7 @@ export component MainWindow inherits Window {
 
             close => { root.settings-open = false; }
             set-region(r) => { root.set-region(r); }
+            set-glass-style(s) => { root.set-glass-style(s); }
             toggle-watch-providers => { root.toggle-watch-providers(); }
             toggle-autoplay => { root.toggle-autoplay(); }
             toggle-biometric-lock => { root.toggle-biometric-lock(); }

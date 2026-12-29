@@ -18,6 +18,43 @@ pub enum StorageError {
     LockPoisoned,
 }
 
+pub const GLASS_STYLE_META_KEY: &str = "ui_glass_style";
+pub const DEFAULT_GLASS_STYLE: &str = "4px";
+pub const GLASS_STYLES: [&str; 5] = ["0px", "4px", "8px", "14px", "solid"];
+
+pub fn normalize_glass_style(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "0px" | "0" | "none" => "0px",
+        "4px" | "4" | "default" => "4px",
+        "8px" | "8" => "8px",
+        "14px" | "14" => "14px",
+        "solid" | "opaque" | "reduce" => "solid",
+        _ => DEFAULT_GLASS_STYLE,
+    }
+}
+
+pub fn glass_style_to_index(raw: &str) -> i32 {
+    match normalize_glass_style(raw) {
+        "0px" => 0,
+        "4px" => 1,
+        "8px" => 2,
+        "14px" => 3,
+        "solid" => 4,
+        _ => 1,
+    }
+}
+
+pub fn glass_style_from_index(index: i32) -> &'static str {
+    match index {
+        0 => "0px",
+        1 => "4px",
+        2 => "8px",
+        3 => "14px",
+        4 => "solid",
+        _ => DEFAULT_GLASS_STYLE,
+    }
+}
+
 pub type StorageResult<T> = Result<T, StorageError>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -125,6 +162,20 @@ impl StorageRepo {
             conn.execute("DELETE FROM app_meta WHERE key = ?1", params![key])?;
             Ok(())
         })
+    }
+
+    pub fn get_glass_style(&self) -> StorageResult<&'static str> {
+        let raw = self.get_meta(GLASS_STYLE_META_KEY)?;
+        Ok(raw
+            .as_deref()
+            .map(normalize_glass_style)
+            .unwrap_or(DEFAULT_GLASS_STYLE))
+    }
+
+    pub fn set_glass_style(&self, raw: &str) -> StorageResult<&'static str> {
+        let normalized = normalize_glass_style(raw);
+        self.set_meta(GLASS_STYLE_META_KEY, normalized)?;
+        Ok(normalized)
     }
 
     // --- Watchlist ---
@@ -1227,5 +1278,38 @@ mod tests {
         let removed = repo.delete_watched_downloads("guest").unwrap();
         assert_eq!(removed, vec![("/tmp/g3.mp4".to_string(), "/tmp/g3.vtt".to_string())]);
         assert!(repo.list_downloads("guest").unwrap().is_empty());
+    }
+
+    #[test]
+    fn glass_style_is_additive_and_defaults_to_4px() {
+        let repo = StorageRepo::open_in_memory().unwrap();
+
+        // Existing installs have no ui_glass_style row -> default 4px, settings untouched.
+        assert_eq!(repo.get_glass_style().unwrap(), DEFAULT_GLASS_STYLE);
+        assert_eq!(glass_style_to_index(DEFAULT_GLASS_STYLE), 1);
+
+        let prefs = UserPreferences {
+            region: "GB".into(),
+            show_watch_providers: false,
+            preferred_provider: "stream".into(),
+            autoplay_next_episode: true,
+            biometric_lock_enabled: false,
+        };
+        repo.save_preferences("user:1", &prefs).unwrap();
+
+        for (idx, expected) in GLASS_STYLES.iter().enumerate() {
+            let saved = repo
+                .set_glass_style(glass_style_from_index(idx as i32))
+                .unwrap();
+            assert_eq!(saved, *expected);
+            assert_eq!(repo.get_glass_style().unwrap(), *expected);
+            assert_eq!(glass_style_to_index(saved), idx as i32);
+        }
+
+        // Unknown / corrupted values fall back cleanly to 4px without deleting preferences.
+        repo.set_meta(GLASS_STYLE_META_KEY, "invalid-blur").unwrap();
+        assert_eq!(repo.get_glass_style().unwrap(), "4px");
+        assert_eq!(glass_style_from_index(99), "4px");
+        assert_eq!(repo.get_preferences("user:1").unwrap(), prefs);
     }
 }

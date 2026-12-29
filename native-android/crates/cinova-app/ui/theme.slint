@@ -1,19 +1,86 @@
 export global CinovaTheme {
-    out property <color> bg-primary: #080808;
-    out property <color> bg-canvas: #0B0B0D;
-    out property <color> surface: #141418;
-    out property <color> surface-alt: #1C1C22;
-    out property <color> surface-glass: #141418CC;
-    out property <color> accent: #E50914;
-    out property <color> accent-hover: #F40612;
-    out property <color> accent-soft: #E509142A;
+    // Core true-black & red palette
+    out property <color> black: #000000;
+    out property <color> surface: #0F0B0C;
+    out property <color> raised: #1C1517;
+    out property <color> cinova-red: #E0102A;
+    out property <color> cinova-red-pressed: #B80C22;
+    out property <color> deep-red: #4A0610;
+    out property <color> text: #F6F2F3;
+    out property <color> text-on-red: #FFFFFF; // 4.91:1 on #E0102A
+    out property <color> muted: #A89DA0;      // 7.9:1 on #000000, 6.7:1 on #1C1517
+
+    // Backward-compatible aliases (existing screens consume these until later phases)
+    out property <color> bg-primary: root.black;
+    out property <color> bg-canvas: root.black;
+    out property <color> surface-alt: root.raised;
+    out property <color> surface-glass: #0B0708B3;
+    out property <color> accent: root.cinova-red;
+    out property <color> accent-hover: #F2203A;
+    out property <color> accent-soft: #E0102A2E;
     out property <color> green: #46D369;
     out property <color> amber: #F59E0B;
-    out property <color> text-primary: #F4F4F5;
-    out property <color> text-secondary: #A1A1AA;
-    out property <color> text-muted: #71717A;
+    out property <color> text-primary: root.text;
+    out property <color> text-secondary: root.muted;
+    out property <color> text-muted: #8E8286; // >= 5.1:1 on #000000, >= 4.7:1 on #0F0B0C
     out property <color> border-subtle: #FFFFFF1A;
     out property <color> border-strong: #FFFFFF33;
-    out property <color> pill-active: #F4F4F5;
-    out property <color> pill-active-text: #0B0B0D;
+    out property <color> pill-active: root.cinova-red;
+    out property <color> pill-active-text: root.text-on-red;
+
+    // Live user-persisted glass preference: 0=0px, 1=4px (default), 2=8px, 3=14px, 4=Solid
+    in-out property <int> glass-style: 1;
+    in-out property <bool> reduce-transparency: false;
+    in-out property <bool> reduce-motion: false;
+
+    out property <bool> glass-is-solid: root.reduce-transparency || root.glass-style == 4;
+    out property <length> glass-blur:
+        root.glass-is-solid ? 0px :
+        (root.glass-style == 1 ? 4px :
+        (root.glass-style == 2 ? 8px :
+        (root.glass-style == 3 ? 14px : 0px)));
+
+    // Glass surface fills — >= 7.0:1 text contrast over bright white posters
+    // Solid fallback is 100% opaque (FF) so zero poster bleed-through occurs.
+    out property <color> glass-tint: #0B0708B8;
+    out property <color> glass-tint-strong: #0B0708CC;
+    out property <color> glass-solid-fill: #0F0B0CFF;
+    out property <color> glass-raised-solid-fill: #1C1517FF;
+    out property <color> glass-rim-top: #FFFFFF33;
+    out property <color> glass-rim-mid: #FFFFFF14;
+    out property <color> glass-rim-bottom: #FFFFFF0D;
+    out property <color> glass-hairline: #FFFFFF1F;
+    out property <color> glass-pressed-overlay: #FFFFFF1C;
+
+    // 8dp spacing grid
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-6: 24px;
+    out property <length> space-8: 32px;
+
+    // Concentric corner radii
+    out property <length> radius-xs: 8px;
+    out property <length> radius-sm: 12px;
+    out property <length> radius-md: 16px;
+    out property <length> radius-lg: 20px;
+    out property <length> radius-xl: 28px;
+    out property <length> radius-pill: 999px;
+
+    // Touch targets (minimum 48dp per HIG / Material guidance)
+    out property <length> touch-min: 48px;
+
+    // Type scale (Inter body / Space Grotesk display titles)
+    out property <string> font-display: "Space Grotesk";
+    out property <string> font-body: "Inter";
+    out property <length> text-large-title: 26px;
+    out property <length> text-title: 18px;
+    out property <length> text-body: 14px;
+    out property <length> text-caption: 11px;
+
+    // Motion tokens (short, spring-like press & state transitions; 0ms under reduce-motion)
+    out property <duration> anim-press: root.reduce-motion ? 0ms : 110ms;
+    out property <duration> anim-fast: root.reduce-motion ? 0ms : 160ms;
+    out property <duration> anim-standard: root.reduce-motion ? 0ms : 220ms;
 }

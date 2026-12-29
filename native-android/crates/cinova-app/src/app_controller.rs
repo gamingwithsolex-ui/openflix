@@ -17,7 +17,7 @@ use cinova_core::{
 };
 use cinova_storage::{DownloadEntry, StorageRepo};
 use serde_json::json;
-use slint::{Model, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -92,6 +92,7 @@ pub enum UiCommand {
     SecShareCodes,
     OpenNotifications,
     SetRegion(String),
+    SetGlassStyle(i32),
     ToggleWatchProviders,
     ToggleAutoplay,
     ToggleBiometricLock,
@@ -121,6 +122,7 @@ struct SendMediaCard {
     rating: String,
     badge: String,
     poster: Option<DecodedRgba>,
+    poster_failed: bool,
     overview: String,
     in_list: bool,
 }
@@ -137,6 +139,7 @@ impl SendMediaCard {
             badge: SharedString::from(self.badge),
             poster_img: self.poster.map(|d| to_slint_image(&d)).unwrap_or_default(),
             has_poster,
+            poster_failed: !has_poster && self.poster_failed,
             overview: SharedString::from(self.overview),
             in_list: self.in_list,
         }
@@ -152,6 +155,7 @@ struct SendTopTenCard {
     rating: String,
     badge: String,
     poster: Option<DecodedRgba>,
+    poster_failed: bool,
 }
 
 impl SendTopTenCard {
@@ -167,6 +171,7 @@ impl SendTopTenCard {
             badge: SharedString::from(self.badge),
             poster_img: self.poster.map(|d| to_slint_image(&d)).unwrap_or_default(),
             has_poster,
+            poster_failed: !has_poster && self.poster_failed,
         }
     }
 }
@@ -673,6 +678,10 @@ impl AppState {
         } else {
             String::new()
         };
+        let poster_missing = item
+            .poster_path
+            .as_deref()
+            .is_none_or(|p| p.trim().is_empty());
         SendMediaCard {
             tmdb_id: item.id as i32,
             media_type: item.media_type.as_str().to_string(),
@@ -685,6 +694,7 @@ impl AppState {
                 "Movie".to_string()
             },
             poster,
+            poster_failed: poster_missing,
             overview: item.overview.clone(),
             in_list: watchlist_keys.contains(&item.item_key()),
         }
@@ -1214,6 +1224,10 @@ impl AppState {
                         240,
                     );
                 }
+                let poster_missing = m
+                    .poster_path
+                    .as_deref()
+                    .is_none_or(|p| p.trim().is_empty());
                 SendTopTenCard {
                     rank: (i + 1) as i32,
                     tmdb_id: m.id as i32,
@@ -1223,6 +1237,7 @@ impl AppState {
                     rating: format!("{:.1}", m.vote_average),
                     badge: m.media_type.as_str().to_string(),
                     poster,
+                    poster_failed: poster_missing,
                 }
             })
             .collect();
@@ -2199,6 +2214,8 @@ async fn controller_loop(
                     {
                         let batch = targets.into_iter().map(|t| (t, decoded.clone())).collect();
                         apply_decoded_images_batch_to_ui(&weak, batch);
+                    } else if !targets.is_empty() {
+                        apply_failed_images_batch_to_ui(&weak, targets);
                     }
                 });
             }
@@ -2292,6 +2309,15 @@ async fn handle_ui_command(
         UiCommand::Boot => {
             let owner = state.owner_key();
             let prefs = state.storage.get_preferences(&owner).unwrap_or_default();
+            let saved_glass = state
+                .storage
+                .get_glass_style()
+                .unwrap_or(cinova_storage::DEFAULT_GLASS_STYLE);
+            let glass_idx = cinova_storage::glass_style_to_index(saved_glass);
+            state.post_ui(move |ui| {
+                ui.set_pref_glass_style(glass_idx);
+                ui.global::<crate::CinovaTheme>().set_glass_style(glass_idx);
+            });
             if prefs.biometric_lock_enabled && state.biometric_available {
                 state.biometric_purpose = BiometricPurpose::AppUnlock;
                 state.post_ui(|ui| ui.set_biometric_locked(true));
@@ -3447,6 +3473,15 @@ async fn handle_ui_command(
             prefs.region = region;
             save_prefs_and_sync(state, prefs).await;
         }
+        UiCommand::SetGlassStyle(style_idx) => {
+            let style_str = cinova_storage::glass_style_from_index(style_idx);
+            let saved = state.storage.set_glass_style(style_str).unwrap_or(style_str);
+            let normalized_idx = cinova_storage::glass_style_to_index(saved);
+            state.post_ui(move |ui| {
+                ui.set_pref_glass_style(normalized_idx);
+                ui.global::<crate::CinovaTheme>().set_glass_style(normalized_idx);
+            });
+        }
         UiCommand::ToggleWatchProviders => {
             let owner = state.owner_key();
             let mut prefs = state.storage.get_preferences(&owner).unwrap_or_default();
@@ -4157,9 +4192,79 @@ fn patch_poster_vec(model: &ModelRc<MediaCardItem>, tmdb_id: i64, mt: MediaType,
         {
             row.poster_img = img.clone();
             row.has_poster = true;
+            row.poster_failed = false;
             vm.set_row_data(i, row);
         }
     }
+}
+
+fn mark_poster_failed_vec(model: &ModelRc<MediaCardItem>, tmdb_id: i64, mt: MediaType) {
+    let Some(vm) = model.as_any().downcast_ref::<VecModel<MediaCardItem>>() else {
+        return;
+    };
+    let mt_s = mt.as_str();
+    for i in 0..vm.row_count() {
+        if let Some(mut row) = vm.row_data(i)
+            && row.tmdb_id == tmdb_id as i32
+            && row.media_type.as_str() == mt_s
+            && !row.has_poster
+            && !row.poster_failed
+        {
+            row.poster_failed = true;
+            vm.set_row_data(i, row);
+        }
+    }
+}
+
+fn apply_failed_images_batch_to_ui(weak: &Weak<MainWindow>, targets: Vec<ImageSlotTarget>) {
+    let weak = weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        for target in targets {
+            match target {
+                ImageSlotTarget::Poster(key) => {
+                    if let Some((mt_s, id_s)) = key.split_once('-')
+                        && let Ok(id) = id_s.parse::<i64>()
+                    {
+                        let mt = MediaType::from_raw(Some(mt_s));
+                        mark_poster_failed_vec(&ui.get_popular_items(), id, mt);
+                        mark_poster_failed_vec(&ui.get_top_rated_items(), id, mt);
+                        mark_poster_failed_vec(&ui.get_upcoming_items(), id, mt);
+                        mark_poster_failed_vec(&ui.get_genre_explorer_items(), id, mt);
+                        mark_poster_failed_vec(&ui.get_trending_movies_items(), id, mt);
+                        mark_poster_failed_vec(&ui.get_trending_tv_items(), id, mt);
+                        mark_poster_failed_vec(&ui.get_recently_watched_preview(), id, mt);
+                        mark_poster_failed_vec(&ui.get_tab_primary_items(), id, mt);
+                        mark_poster_failed_vec(&ui.get_tab_secondary_items(), id, mt);
+                        mark_poster_failed_vec(&ui.get_watchlist_items(), id, mt);
+                        mark_poster_failed_vec(&ui.get_search_results(), id, mt);
+                        mark_poster_failed_vec(&ui.get_search_trending_suggestions(), id, mt);
+                        mark_poster_failed_vec(&ui.get_details_similar(), id, mt);
+                        mark_poster_failed_vec(&ui.get_person_credits(), id, mt);
+                    }
+                }
+                ImageSlotTarget::TopTen(id, mt) => {
+                    let model = ui.get_top_ten_items();
+                    if let Some(vm) = model.as_any().downcast_ref::<VecModel<TopTenItem>>() {
+                        for i in 0..vm.row_count() {
+                            if let Some(mut row) = vm.row_data(i)
+                                && row.tmdb_id == id as i32
+                                && row.media_type.as_str() == mt.as_str()
+                                && !row.has_poster
+                                && !row.poster_failed
+                            {
+                                row.poster_failed = true;
+                                vm.set_row_data(i, row);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
 }
 
 fn apply_decoded_images_batch_to_ui(
@@ -4211,6 +4316,7 @@ fn apply_single_image(ui: &MainWindow, target: &ImageSlotTarget, img: slint::Ima
                         {
                             row.poster_img = img.clone();
                             row.has_poster = true;
+                            row.poster_failed = false;
                             vm.set_row_data(i, row);
                         }
                     }

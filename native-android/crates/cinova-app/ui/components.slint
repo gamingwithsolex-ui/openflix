@@ -314,17 +314,281 @@ export component CinovaIconGoogleLogo inherits Rectangle {
     }
 }
 
+// Single reusable Liquid Glass surface wrapper.
+// Internals use native Skia backdrop-blur + tint + specular rim + press response,
+// with a 100% opaque (FF) solid fallback for Solid / Reduce transparency.
+// Keeping this isolated allows a future SkSL refraction pass without editing screens.
+export component GlassSurface inherits Rectangle {
+    in property <length> corner-radius: CinovaTheme.radius-md;
+    in property <float> surface-opacity: 1.0;
+    in property <bool> show-rim: true;
+    in property <bool> strong-tint: false;
+    in property <bool> bottom-hairline: false;
+    in property <float> hairline-opacity: 1.0;
+    in property <bool> interactive: false;
+    in property <bool> disabled: false;
+    in property <bool> force-solid: false;
+    in property <bool> show-shadow: false;
+    in property <bool> active-pressed: false;
+    callback clicked();
+
+    property <bool> use-solid: CinovaTheme.glass-is-solid || root.force-solid;
+    property <length> effective-blur: root.use-solid ? 0px : CinovaTheme.glass-blur;
+    property <bool> show-glass: root.surface-opacity > 0.01;
+    property <bool> ta-pressed: false;
+    property <bool> is-pressed: root.active-pressed || (root.interactive && !root.disabled && root.ta-pressed);
+
+    border-radius: root.corner-radius;
+    background: transparent;
+
+    // Background material layer (isolated so child icons/text stay crisp at opacity 1.0
+    // and blur shuts off completely when surface-opacity == 0 at scroll top).
+    if root.show-glass: Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.corner-radius;
+        clip: true;
+        opacity: root.surface-opacity;
+        backdrop-blur: root.effective-blur;
+        background: root.use-solid
+            ? CinovaTheme.glass-solid-fill
+            : (root.strong-tint ? CinovaTheme.glass-tint-strong : CinovaTheme.glass-tint);
+        border-width: root.show-rim ? 1px : 0px;
+        border-color: root.use-solid
+            ? CinovaTheme.border-subtle
+            : @linear-gradient(155deg, CinovaTheme.glass-rim-top 0%, CinovaTheme.glass-rim-mid 50%, CinovaTheme.glass-rim-bottom 100%);
+        drop-shadow-blur: root.show-shadow ? 20px : 0px;
+        drop-shadow-offset-y: root.show-shadow ? 8px : 0px;
+        drop-shadow-color: root.show-shadow ? #000000B0 : transparent;
+
+        // Subtle press highlight overlay (no harsh flash; respects reduce-motion).
+        if root.is-pressed: Rectangle {
+            width: 100%;
+            height: 100%;
+            background: CinovaTheme.glass-pressed-overlay;
+            animate background { duration: CinovaTheme.anim-press; }
+        }
+    }
+
+    // Soft bottom hairline (fades independently with scroll opacity; no bright stripe).
+    if root.bottom-hairline && root.hairline-opacity > 0.01: Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        opacity: root.hairline-opacity;
+        background: CinovaTheme.glass-hairline;
+    }
+
+    if root.interactive: TouchArea {
+        enabled: !root.disabled;
+        changed pressed => { root.ta-pressed = self.pressed; }
+        clicked => { root.clicked(); }
+    }
+
+    @children
+}
+
+// Flat borderless icon button for bars & glass surfaces (zero glass-on-glass, >= 48dp target).
+export component CinovaIconButton inherits Rectangle {
+    in property <bool> flat: true;
+    in property <bool> active: false;
+    in property <bool> disabled: false;
+    in property <bool> show-badge-dot: false;
+    in property <length> hit-size: CinovaTheme.touch-min;
+    callback clicked();
+
+    width: root.hit-size;
+    height: root.hit-size;
+    border-radius: root.hit-size / 2;
+    background: root.flat
+        ? (ib-ta.pressed ? CinovaTheme.glass-pressed-overlay : transparent)
+        : (CinovaTheme.glass-is-solid
+            ? CinovaTheme.glass-raised-solid-fill
+            : (root.active ? CinovaTheme.accent-soft : (ib-ta.pressed ? CinovaTheme.glass-pressed-overlay : CinovaTheme.surface)));
+    border-width: root.flat ? 0px : 1px;
+    border-color: root.active ? CinovaTheme.cinova-red : CinovaTheme.border-subtle;
+    opacity: root.disabled ? 0.5 : 1.0;
+
+    animate background { duration: CinovaTheme.anim-press; }
+
+    ib-ta := TouchArea {
+        enabled: !root.disabled;
+        clicked => { root.clicked(); }
+    }
+
+    @children
+
+    if root.show-badge-dot: Rectangle {
+        x: parent.width / 2 + 6px;
+        y: parent.height / 2 - 11px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: CinovaTheme.cinova-red;
+        border-width: 1.5px;
+        border-color: CinovaTheme.black;
+    }
+}
+
+// Slim filter / category pill (solid #E0102A when selected, translucent dark or opaque solid when idle).
+// Intentionally avoids per-chip backdrop-blur so scrolling pill rails stay light on GPU.
+export component GlassPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> disabled: false;
+    in property <length> pill-height: 36px;
+    callback clicked();
+
+    height: root.pill-height;
+    min-width: 56px;
+    border-radius: root.pill-height / 2;
+    background: root.selected
+        ? CinovaTheme.cinova-red
+        : (CinovaTheme.glass-is-solid
+            ? CinovaTheme.glass-raised-solid-fill
+            : (gp-ta.pressed ? #FFFFFF28 : #1C1517CC));
+    border-width: 1px;
+    border-color: root.selected
+        ? CinovaTheme.cinova-red
+        : (CinovaTheme.glass-is-solid ? CinovaTheme.border-subtle : #FFFFFF26);
+    opacity: root.disabled ? 0.5 : 1.0;
+
+    animate background { duration: CinovaTheme.anim-press; }
+
+    gp-ta := TouchArea {
+        enabled: !root.disabled;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: CinovaTheme.space-3;
+        padding-right: CinovaTheme.space-3;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: root.selected ? CinovaTheme.text-on-red : CinovaTheme.text;
+            font-size: 12px;
+            font-weight: root.selected ? 700 : 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// Reusable poster image with explicit loading placeholder and failed-image fallback (no blank boxes).
+export component PosterImage inherits Rectangle {
+    in property <image> img;
+    in property <bool> has-image: false;
+    in property <bool> failed: false;
+    in property <string> fallback-title: "";
+    in property <length> corner-radius: CinovaTheme.radius-md;
+
+    border-radius: root.corner-radius;
+    clip: true;
+    background: root.failed ? #120D0F : CinovaTheme.raised;
+
+    if root.has-image: Image {
+        width: 100%;
+        height: 100%;
+        source: root.img;
+        image-fit: cover;
+    }
+
+    // Loading placeholder state (static subtle skeleton blocks; zero idle GPU churn).
+    if !root.has-image && !root.failed: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(180deg, #1C1517 0%, #140E10 60%, #0F0B0C 100%);
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            padding: 12px;
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: #FFFFFF0D;
+                    CinovaIconMovies {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        icon-color: #FFFFFF38;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: #FFFFFF0F;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 48%;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: #FFFFFF0A;
+                }
+            }
+        }
+    }
+
+    // Failed / missing image state (distinct icon + title caption).
+    if !root.has-image && root.failed: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #120D0F;
+        border-width: 1px;
+        border-color: #FFFFFF14;
+        border-radius: root.corner-radius;
+
+        VerticalLayout {
+            alignment: center;
+            padding: 10px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                alignment: center;
+                CinovaIconMovies {
+                    width: 20px;
+                    height: 20px;
+                    icon-color: CinovaTheme.muted;
+                }
+            }
+
+            Text {
+                text: root.fallback-title != "" ? root.fallback-title : "No artwork";
+                color: CinovaTheme.muted;
+                font-size: 11px;
+                font-weight: 600;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 export component CinovaPrimaryButton inherits Rectangle {
     in property <string> label;
     in property <bool> disabled: false;
     in property <bool> show-play-icon: false;
-    in property <length> btn-height: 44px;
+    in property <length> btn-height: CinovaTheme.touch-min;
     callback clicked();
 
     height: root.btn-height;
-    border-radius: 12px;
-    background: root.disabled ? #3A1518 : (ta.pressed ? #C50710 : CinovaTheme.accent);
+    border-radius: CinovaTheme.radius-sm;
+    background: root.disabled ? #3A1518 : (ta.pressed ? CinovaTheme.cinova-red-pressed : CinovaTheme.cinova-red);
     opacity: root.disabled ? 0.65 : 1.0;
+
+    animate background { duration: CinovaTheme.anim-press; }
 
     ta := TouchArea {
         enabled: !root.disabled;
@@ -340,13 +604,13 @@ export component CinovaPrimaryButton inherits Rectangle {
             CinovaIconPlay {
                 width: 12px;
                 height: 12px;
-                icon-color: #FFFFFF;
+                icon-color: CinovaTheme.text-on-red;
             }
         }
 
         Text {
             text: root.label;
-            color: #FFFFFF;
+            color: CinovaTheme.text-on-red;
             font-size: 13px;
             font-weight: 700;
             horizontal-alignment: center;
@@ -358,14 +622,21 @@ export component CinovaPrimaryButton inherits Rectangle {
 export component CinovaGlassButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
-    in property <length> btn-height: 44px;
+    in property <bool> inside-glass: false;
+    in property <length> btn-height: CinovaTheme.touch-min;
     callback clicked();
 
     height: root.btn-height;
-    border-radius: 12px;
-    background: root.active ? CinovaTheme.pill-active : (ta.pressed ? #FFFFFF26 : CinovaTheme.surface);
-    border-width: 1px;
-    border-color: root.active ? CinovaTheme.pill-active : CinovaTheme.border-subtle;
+    border-radius: CinovaTheme.radius-sm;
+    background: root.active
+        ? CinovaTheme.cinova-red
+        : (root.inside-glass
+            ? (ta.pressed ? CinovaTheme.glass-pressed-overlay : transparent)
+            : (ta.pressed ? #FFFFFF26 : (CinovaTheme.glass-is-solid ? CinovaTheme.glass-raised-solid-fill : CinovaTheme.surface)));
+    border-width: (root.inside-glass && !root.active) ? 0px : 1px;
+    border-color: root.active ? CinovaTheme.cinova-red : CinovaTheme.border-subtle;
+
+    animate background { duration: CinovaTheme.anim-press; }
 
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -373,7 +644,7 @@ export component CinovaGlassButton inherits Rectangle {
 
     Text {
         text: root.label;
-        color: root.active ? CinovaTheme.pill-active-text : CinovaTheme.text-primary;
+        color: root.active ? CinovaTheme.text-on-red : CinovaTheme.text;
         font-size: 13px;
         font-weight: 600;
         horizontal-alignment: center;
@@ -437,30 +708,20 @@ export component PosterTile inherits Rectangle {
         Rectangle {
             width: root.card-width;
             height: root.card-height;
-            border-radius: 14px;
+            border-radius: CinovaTheme.radius-md;
             clip: true;
-            background: CinovaTheme.surface-alt;
+            background: CinovaTheme.raised;
             border-width: 1px;
-            border-color: card-ta.pressed ? CinovaTheme.accent : CinovaTheme.border-subtle;
+            border-color: card-ta.pressed ? CinovaTheme.cinova-red : CinovaTheme.border-subtle;
 
-            if root.item.has-poster: Image {
+            PosterImage {
                 width: 100%;
                 height: 100%;
-                source: root.item.poster-img;
-                image-fit: cover;
-            }
-
-            if !root.item.has-poster: VerticalLayout {
-                alignment: center;
-                padding: 10px;
-                Text {
-                    text: root.item.title;
-                    color: CinovaTheme.text-secondary;
-                    font-size: 12px;
-                    font-weight: 600;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                }
+                corner-radius: CinovaTheme.radius-md;
+                img: root.item.poster-img;
+                has-image: root.item.has-poster;
+                failed: root.item.poster-failed;
+                fallback-title: root.item.title;
             }
 
             // Rating & Badge overlay chips
@@ -637,26 +898,12 @@ export component CategoryChipRail inherits Flickable {
             { id: "kdrama", label: "K-Drama", w: 88px },
             { id: "anime", label: "Anime", w: 74px },
             { id: "trending", label: "Trending", w: 88px },
-        ]: Rectangle {
-            height: 34px;
+        ]: GlassPill {
             width: chip.w;
-            border-radius: 17px;
-            background: root.active-tab == chip.id ? CinovaTheme.pill-active : #141418D8;
-            border-width: 1px;
-            border-color: root.active-tab == chip.id ? CinovaTheme.pill-active : CinovaTheme.border-subtle;
-
-            TouchArea {
-                clicked => { root.select-tab(chip.id); }
-            }
-
-            Text {
-                text: chip.label;
-                color: root.active-tab == chip.id ? CinovaTheme.pill-active-text : CinovaTheme.text-primary;
-                font-size: 12px;
-                font-weight: root.active-tab == chip.id ? 700 : 500;
-                vertical-alignment: center;
-                horizontal-alignment: center;
-            }
+            pill-height: 36px;
+            label: chip.label;
+            selected: root.active-tab == chip.id;
+            clicked => { root.select-tab(chip.id); }
         }
     }
 }
@@ -709,19 +956,15 @@ export component MobileBottomBar inherits Rectangle {
     height: 60px + root.safe-bottom + 14px;
     background: transparent;
 
-    // Floating dark-glass pill navigation dock
-    Rectangle {
+    // Floating liquid-glass pill navigation dock (uses GlassSurface so Phase 2 style setting applies live)
+    GlassSurface {
         x: 14px;
         y: 0px;
         width: parent.width - 28px;
         height: 60px;
-        border-radius: 30px;
-        background: #141418E6;
-        border-width: 1px;
-        border-color: #FFFFFF22;
-        drop-shadow-blur: 20px;
-        drop-shadow-offset-y: 8px;
-        drop-shadow-color: #000000B0;
+        corner-radius: 30px;
+        show-shadow: true;
+        strong-tint: true;
 
         HorizontalLayout {
             padding-left: 6px;
