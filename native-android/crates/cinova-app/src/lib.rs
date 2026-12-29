@@ -6,7 +6,7 @@ pub mod platform;
 
 slint::include_modules!();
 
-use app_controller::{UiCommand, spawn_app_controller};
+use app_controller::{OverlayGuards, UiCommand, spawn_app_controller};
 use cinova_core::MediaType;
 use slint::ComponentHandle;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -32,7 +32,8 @@ pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
     let (platform_tx, platform_rx) = unbounded_channel();
     platform::register_event_sender(platform_tx);
 
-    let cmd_tx = spawn_app_controller(ui.as_weak(), platform_rx);
+    let overlay_guards = OverlayGuards::default();
+    let cmd_tx = spawn_app_controller(ui.as_weak(), platform_rx, overlay_guards.clone());
 
     macro_rules! bind {
         ($method:ident, $tx_name:ident => $closure:expr) => {{
@@ -73,9 +74,42 @@ pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
     bind!(on_open_about, tx => move |kind: slint::SharedString| {
         let _ = tx.send(UiCommand::OpenAboutDoc(kind.to_string()));
     });
-    bind!(on_handle_back_key, tx => move || {
-        let _ = tx.send(UiCommand::HandleBackKey);
-    });
+    {
+        let weak = ui.as_weak();
+        let tx = cmd_tx.clone();
+        let guards = overlay_guards.clone();
+        ui.on_handle_back_key(move || {
+            if let Some(u) = weak.upgrade() {
+                if u.get_download_picker_open() || guards.dl_picker.current_if_open().is_some() {
+                    if guards.try_claim_back(150) {
+                        guards.dl_picker.close();
+                        u.set_download_picker_open(false);
+                        let _ = tx.send(UiCommand::CloseDownloadPicker);
+                    }
+                    return;
+                }
+                if u.get_person_open() || guards.person.current_if_open().is_some() {
+                    if guards.try_claim_back(150) {
+                        guards.person.close();
+                        u.set_person_open(false);
+                        let _ = tx.send(UiCommand::ClosePerson);
+                    }
+                    return;
+                }
+                if u.get_details_open() || guards.details.current_if_open().is_some() {
+                    if guards.try_claim_back(150) {
+                        guards.details.close();
+                        guards.dl_picker.close();
+                        u.set_download_picker_open(false);
+                        u.set_details_open(false);
+                        let _ = tx.send(UiCommand::CloseDetails);
+                    }
+                    return;
+                }
+            }
+            let _ = tx.send(UiCommand::HandleBackKey);
+        });
+    }
 
     bind!(on_hero_play, tx => move |s: HeroSlideItem| {
         let _ = tx.send(UiCommand::HeroPlay(
@@ -85,14 +119,22 @@ pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
             s.cta_url.to_string(),
         ));
     });
-    bind!(on_hero_info, tx => move |s: HeroSlideItem| {
-        if !s.is_sponsored && s.tmdb_id > 0 {
-            let _ = tx.send(UiCommand::OpenDetails {
-                media_type: MediaType::from_raw(Some(s.media_type.as_str())),
-                id: s.tmdb_id as i64,
-            });
-        }
-    });
+    {
+        let tx = cmd_tx.clone();
+        let guards = overlay_guards.clone();
+        ui.on_hero_info(move |s: HeroSlideItem| {
+            if !s.is_sponsored && s.tmdb_id > 0 {
+                let token = guards.details.begin_open();
+                guards.person.close();
+                guards.dl_picker.close();
+                let _ = tx.send(UiCommand::OpenDetails {
+                    media_type: MediaType::from_raw(Some(s.media_type.as_str())),
+                    id: s.tmdb_id as i64,
+                    token,
+                });
+            }
+        });
+    }
     bind!(on_hero_toggle_list, tx => move |s: HeroSlideItem| {
         if !s.is_sponsored && s.tmdb_id > 0 {
             let _ = tx.send(UiCommand::HeroToggleList(s.tmdb_id as i64, s.media_type.to_string()));
@@ -126,15 +168,34 @@ pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
         let _ = tx.send(UiCommand::DismissContinue(key.to_string()));
     });
 
-    bind!(on_open_details, tx => move |id: i32, mt: slint::SharedString| {
-        let _ = tx.send(UiCommand::OpenDetails {
-            media_type: MediaType::from_raw(Some(mt.as_str())),
-            id: id as i64,
+    {
+        let tx = cmd_tx.clone();
+        let guards = overlay_guards.clone();
+        ui.on_open_details(move |id: i32, mt: slint::SharedString| {
+            let token = guards.details.begin_open();
+            guards.person.close();
+            guards.dl_picker.close();
+            let _ = tx.send(UiCommand::OpenDetails {
+                media_type: MediaType::from_raw(Some(mt.as_str())),
+                id: id as i64,
+                token,
+            });
         });
-    });
-    bind!(on_close_details, tx => move || {
-        let _ = tx.send(UiCommand::CloseDetails);
-    });
+    }
+    {
+        let weak = ui.as_weak();
+        let tx = cmd_tx.clone();
+        let guards = overlay_guards.clone();
+        ui.on_close_details(move || {
+            guards.details.close();
+            guards.dl_picker.close();
+            if let Some(u) = weak.upgrade() {
+                u.set_download_picker_open(false);
+                u.set_details_open(false);
+            }
+            let _ = tx.send(UiCommand::CloseDetails);
+        });
+    }
     bind!(on_play_details_stream, tx => move || {
         let _ = tx.send(UiCommand::PlayDetailsStream);
     });
@@ -162,14 +223,38 @@ pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
     bind!(on_open_external_url, tx => move |url: slint::SharedString| {
         let _ = tx.send(UiCommand::OpenExternalUrl(url.to_string()));
     });
-    bind!(on_open_person, tx => move |pid: i32| {
-        if pid > 0 {
-            let _ = tx.send(UiCommand::OpenPerson(pid as i64));
-        }
-    });
-    bind!(on_close_person, tx => move || {
-        let _ = tx.send(UiCommand::ClosePerson);
-    });
+    {
+        let weak = ui.as_weak();
+        let tx = cmd_tx.clone();
+        let guards = overlay_guards.clone();
+        ui.on_open_person(move |pid: i32| {
+            if pid > 0 {
+                let token = guards.person.begin_open();
+                guards.details.close();
+                guards.dl_picker.close();
+                if let Some(u) = weak.upgrade() {
+                    u.set_download_picker_open(false);
+                    u.set_details_open(false);
+                }
+                let _ = tx.send(UiCommand::OpenPerson {
+                    person_id: pid as i64,
+                    token,
+                });
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let tx = cmd_tx.clone();
+        let guards = overlay_guards.clone();
+        ui.on_close_person(move || {
+            guards.person.close();
+            if let Some(u) = weak.upgrade() {
+                u.set_person_open(false);
+            }
+            let _ = tx.send(UiCommand::ClosePerson);
+        });
+    }
 
     bind!(on_search_edited, tx => move |q: slint::SharedString| {
         let _ = tx.send(UiCommand::SearchEdited(q.to_string()));
@@ -214,12 +299,30 @@ pub fn wire_and_run_ui(ui: MainWindow) -> Result<(), slint::PlatformError> {
         let _ = tx.send(UiCommand::ClearHistory);
     });
 
-    bind!(on_open_download_picker, tx => move |s: i32, e: i32| {
-        let _ = tx.send(UiCommand::OpenDownloadPicker { season: s, episode: e });
-    });
-    bind!(on_close_download_picker, tx => move || {
-        let _ = tx.send(UiCommand::CloseDownloadPicker);
-    });
+    {
+        let tx = cmd_tx.clone();
+        let guards = overlay_guards.clone();
+        ui.on_open_download_picker(move |s: i32, e: i32| {
+            let token = guards.dl_picker.begin_open();
+            let _ = tx.send(UiCommand::OpenDownloadPicker {
+                season: s,
+                episode: e,
+                token,
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let tx = cmd_tx.clone();
+        let guards = overlay_guards.clone();
+        ui.on_close_download_picker(move || {
+            guards.dl_picker.close();
+            if let Some(u) = weak.upgrade() {
+                u.set_download_picker_open(false);
+            }
+            let _ = tx.send(UiCommand::CloseDownloadPicker);
+        });
+    }
     bind!(on_dl_picker_select_quality, tx => move |idx: i32| {
         let _ = tx.send(UiCommand::DownloadPickerSelectQuality(idx));
     });

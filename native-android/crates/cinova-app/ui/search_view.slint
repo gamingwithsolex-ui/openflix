@@ -11,6 +11,7 @@ import {
 
 export component SearchView inherits VerticalLayout {
     in-out property <string> query: "";
+    in property <length> top-inset: 0px;
     in property <bool> is-searching: false;
     in property <string> search-error: "";
     in property <string> suggested-title: "";
@@ -30,6 +31,7 @@ export component SearchView inherits VerticalLayout {
     callback select-genre(int, string);
     callback open-person(int);
     callback open-details(int, string);
+    callback scroll-changed(length);
 
     // Pinned search bar fixed at the top (never scrolls off-screen)
     Rectangle {
@@ -37,7 +39,7 @@ export component SearchView inherits VerticalLayout {
         VerticalLayout {
             padding-left: 16px;
             padding-right: 16px;
-            padding-top: 12px;
+            padding-top: root.top-inset + 8px;
             padding-bottom: 12px;
             spacing: 10px;
 
@@ -103,6 +105,7 @@ export component SearchView inherits VerticalLayout {
         vertical-stretch: 1;
         interactive: true;
         content-width: self.width;
+        changed content-y => { root.scroll-changed(self.content-y); }
 
         VerticalLayout {
             alignment: start;

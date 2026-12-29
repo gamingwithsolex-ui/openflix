@@ -529,3 +529,14 @@ pub extern "system" fn Java_com_cinova_app_CinovaBridge_nativeOnBackPressed(
 ) {
     emit_event(PlatformEvent::BackPressed);
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cinova_app_CinovaBridge_nativeSetReduceMotion(
+    _env: JNIEnv,
+    _class: JClass,
+    enabled: jboolean,
+) {
+    emit_event(PlatformEvent::ReduceMotionChanged {
+        enabled: enabled == JNI_TRUE,
+    });
+}

@@ -201,6 +201,7 @@ export component HeroBannerCard inherits Rectangle {
 
 export component HomeView inherits Flickable {
     in property <string> active-tab: "home";
+    in property <length> top-inset: 0px;
     in property <string> app-version-name: "";
     in property <bool> is-loading: true;
     in property <string> error-message: "";
@@ -244,12 +245,16 @@ export component HomeView inherits Flickable {
     callback open-settings();
     callback open-about();
     callback open-external-url(string);
+    callback scroll-changed(length);
 
     interactive: true;
     content-width: self.width;
+    changed content-y => { root.scroll-changed(self.content-y); }
+    changed active-tab => { self.content-y = 0px; }
 
     VerticalLayout {
         spacing: 18px;
+        padding-top: root.top-inset + 4px;
         padding-bottom: 108px;
 
         CategoryChipRail {

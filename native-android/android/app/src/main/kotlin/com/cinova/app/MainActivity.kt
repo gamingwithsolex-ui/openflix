@@ -13,6 +13,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.window.OnBackInvokedCallback
@@ -27,6 +30,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 class MainActivity : NativeActivity() {
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
   private var backInvokedCallback: OnBackInvokedCallback? = null
+  private var lastBackDispatchMs: Long = 0L
   private val handler = Handler(Looper.getMainLooper())
 
   companion object {
@@ -52,6 +56,8 @@ class MainActivity : NativeActivity() {
       cacheDir.absolutePath,
       CinovaBridge.isNetworkOnline(this)
     )
+    dispatchSafeInsets()
+    dispatchReduceMotion()
     registerConnectivityWatcher()
     registerBackHandler()
     handleDeepLinkIntent(intent)
@@ -62,6 +68,7 @@ class MainActivity : NativeActivity() {
     CinovaBridge.attachMainActivity(this)
     CinovaBridge.nativeOnConnectivityChanged(CinovaBridge.isNetworkOnline(this))
     CinovaBridge.nativeOnAppResumed()
+    dispatchReduceMotion()
     dispatchSafeInsets()
     ViewCompat.requestApplyInsets(window.decorView)
   }
@@ -98,7 +105,7 @@ class MainActivity : NativeActivity() {
 
   private fun registerBackHandler() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      val cb = OnBackInvokedCallback { CinovaBridge.nativeOnBackPressed() }
+      val cb = OnBackInvokedCallback { dispatchBackOnce() }
       backInvokedCallback = cb
       onBackInvokedDispatcher.registerOnBackInvokedCallback(
         OnBackInvokedDispatcher.PRIORITY_DEFAULT,
@@ -114,9 +121,34 @@ class MainActivity : NativeActivity() {
     }
   }
 
+  private fun hideImeIfVisible(): Boolean {
+    val compat = ViewCompat.getRootWindowInsets(window.decorView) ?: return false
+    if (!compat.isVisible(WindowInsetsCompat.Type.ime())) return false
+    WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+    return true
+  }
+
+  private fun dispatchBackOnce() {
+    if (hideImeIfVisible()) return
+    val now = SystemClock.uptimeMillis()
+    if (now - lastBackDispatchMs < 150L) return
+    lastBackDispatchMs = now
+    CinovaBridge.nativeOnBackPressed()
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+      if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+        dispatchBackOnce()
+      }
+      return true
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
   @Deprecated("Handled via OnBackInvokedCallback on API 33+")
   override fun onBackPressed() {
-    CinovaBridge.nativeOnBackPressed()
+    dispatchBackOnce()
   }
 
   @Suppress("unused")
@@ -151,6 +183,13 @@ class MainActivity : NativeActivity() {
       dispatchSafeInsets()
       ViewCompat.requestApplyInsets(window.decorView)
     }
+  }
+
+  private fun dispatchReduceMotion() {
+    val scale = runCatching {
+      Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1.0f)
+    }.getOrDefault(1.0f)
+    CinovaBridge.nativeSetReduceMotion(scale == 0.0f)
   }
 
   private fun fallbackDimenPx(name: String): Int {

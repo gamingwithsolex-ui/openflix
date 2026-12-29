@@ -11,6 +11,7 @@ import {
 
 export component DownloadsView inherits Flickable {
     in property <[DownloadItem]> items;
+    in property <length> top-inset: 0px;
     in property <string> total-storage-label: "0 MB";
     in property <int> watched-count: 0;
     callback play-download(string);
@@ -18,13 +19,16 @@ export component DownloadsView inherits Flickable {
     callback delete-watched();
     callback open-details(int, string);
     callback browse-home();
+    callback scroll-changed(length);
 
     interactive: true;
     content-width: self.width;
+    changed content-y => { root.scroll-changed(self.content-y); }
 
     VerticalLayout {
         alignment: start;
         padding: 16px;
+        padding-top: root.top-inset + 12px;
         padding-bottom: 108px;
         spacing: 14px;
 
@@ -241,16 +245,20 @@ export component DownloadsView inherits Flickable {
 
 export component MyListView inherits Flickable {
     in property <[MediaCardItem]> items;
+    in property <length> top-inset: 0px;
     in property <string> sync-status: "Synced";
     callback open-details(int, string);
     callback remove-item(int, string);
     callback browse-home();
+    callback scroll-changed(length);
 
     interactive: true;
     content-width: self.width;
+    changed content-y => { root.scroll-changed(self.content-y); }
 
     VerticalLayout {
         padding: 16px;
+        padding-top: root.top-inset + 12px;
         padding-bottom: 108px;
         spacing: 16px;
         alignment: start;
@@ -371,16 +379,20 @@ export component MyListView inherits Flickable {
 
 export component HistoryView inherits Flickable {
     in property <[HistoryCard]> items;
+    in property <length> top-inset: 0px;
     callback play-history(HistoryCard);
     callback remove-history(string);
     callback clear-all();
     callback browse-home();
+    callback scroll-changed(length);
 
     interactive: true;
     content-width: self.width;
+    changed content-y => { root.scroll-changed(self.content-y); }
 
     VerticalLayout {
         padding: 16px;
+        padding-top: root.top-inset + 12px;
         padding-bottom: 108px;
         spacing: 14px;
         alignment: start;

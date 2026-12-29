@@ -40,17 +40,22 @@ export global CinovaTheme {
         (root.glass-style == 2 ? 8px :
         (root.glass-style == 3 ? 14px : 0px)));
 
-    // Glass surface fills — >= 7.0:1 text contrast over bright white posters
-    // Solid fallback is 100% opaque (FF) so zero poster bleed-through occurs.
-    out property <color> glass-tint: #0B0708B8;
-    out property <color> glass-tint-strong: #0B0708CC;
+    // Glass surface fills — luminous Apple-like Liquid Glass (~58-62% dark body letting
+    // ~38-42% vivid blurred artwork shine through while keeping >= 4.75:1 white text contrast
+    // even over pure white posters). Solid fallback is 100% opaque (FF).
+    out property <color> glass-tint: #0E080A94;
+    out property <color> glass-tint-strong: #0C0709A3;
+    out property <brush> glass-body-brush: @linear-gradient(160deg, #241A1D78 0%, #0E080A96 52%, #2E07108C 100%);
+    out property <brush> glass-bar-brush: @linear-gradient(180deg, #1610128C 0%, #0C0709A6 100%);
+    out property <brush> glass-top-scrim: @linear-gradient(180deg, #000000BD 0%, #00000059 58%, #00000000 100%);
+    out property <color> glass-sheen-top: #FFFFFF30;
     out property <color> glass-solid-fill: #0F0B0CFF;
     out property <color> glass-raised-solid-fill: #1C1517FF;
-    out property <color> glass-rim-top: #FFFFFF33;
-    out property <color> glass-rim-mid: #FFFFFF14;
-    out property <color> glass-rim-bottom: #FFFFFF0D;
-    out property <color> glass-hairline: #FFFFFF1F;
-    out property <color> glass-pressed-overlay: #FFFFFF1C;
+    out property <color> glass-rim-top: #FFFFFF66;
+    out property <color> glass-rim-mid: #FFFFFF1A;
+    out property <color> glass-rim-bottom: #FFFFFF30;
+    out property <color> glass-hairline: #FFFFFF1A;
+    out property <color> glass-pressed-overlay: #FFFFFF1F;
 
     // 8dp spacing grid
     out property <length> space-1: 4px;
@@ -79,8 +84,16 @@ export global CinovaTheme {
     out property <length> text-body: 14px;
     out property <length> text-caption: 11px;
 
-    // Motion tokens (short, spring-like press & state transitions; 0ms under reduce-motion)
-    out property <duration> anim-press: root.reduce-motion ? 0ms : 110ms;
+    // Apple-like motion tokens (Slint 1.19 native critically-damped spring(0.0) & bezier curves).
+    // All durations collapse to 0ms when the phone's reduce-motion / animator-scale=0 is active.
+    out property <float> press-scale: 0.96;
+    out property <duration> anim-press: root.reduce-motion ? 0ms : 100ms;
     out property <duration> anim-fast: root.reduce-motion ? 0ms : 160ms;
-    out property <duration> anim-standard: root.reduce-motion ? 0ms : 220ms;
+    out property <duration> anim-scrim: root.reduce-motion ? 0ms : 180ms;
+    out property <duration> anim-poster-fade: root.reduce-motion ? 0ms : 200ms;
+    out property <duration> anim-chrome: root.reduce-motion ? 0ms : 220ms;
+    out property <duration> anim-standard: root.reduce-motion ? 0ms : 240ms;
+    out property <duration> anim-tab-indicator: root.reduce-motion ? 0ms : 260ms;
+    out property <duration> anim-screen-transition: root.reduce-motion ? 0ms : 280ms;
+    out property <duration> anim-sheet: root.reduce-motion ? 0ms : 300ms;
 }

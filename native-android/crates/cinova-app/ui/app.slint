@@ -27,9 +27,9 @@ import {
     CinovaGlassButton,
     CinovaIconBell,
     CinovaIconBookmark,
-    CinovaIconSearch,
-    CinovaIconSettings,
+    CinovaIconButton,
     CinovaPrimaryButton,
+    GlassSurface,
     MobileBottomBar,
 } from "components.slint";
 import { HomeView } from "home_view.slint";
@@ -74,6 +74,45 @@ export component MainWindow inherits Window {
     in-out property <int> app-version-code: 0;
     in-out property <string> active-tab: "home";
     in-out property <bool> is-online: true;
+
+    // Chrome scroll state (drives top-bar glass fade-in & both-bars auto-hide)
+    in-out property <bool> chrome-hidden: false;
+    in-out property <length> current-scroll-y: 0px;
+    property <length> last-scroll-y: 0px;
+    property <float> scroll-glass-opacity: clamp((-root.current-scroll-y) / 72px, 0.0, 1.0);
+    property <length> top-bar-height: root.safe-top + 4px + 56px;
+
+    function update-scroll(vy: length) {
+        root.current-scroll-y = vy;
+        if (vy >= -12px) {
+            root.chrome-hidden = false;
+            root.last-scroll-y = vy;
+            return;
+        }
+        // Ignore large one-frame layout clamps (e.g., switching to a shorter tab)
+        // so resetting scroll never hides the bars right after a tab switch.
+        if (vy - root.last-scroll-y < -180px) {
+            root.last-scroll-y = vy;
+            return;
+        }
+        if (vy - root.last-scroll-y < -8px && vy < -44px) {
+            root.chrome-hidden = true;
+            root.last-scroll-y = vy;
+        } else if (vy - root.last-scroll-y > 8px) {
+            root.chrome-hidden = false;
+            root.last-scroll-y = vy;
+        }
+    }
+
+    function reset-chrome() {
+        root.chrome-hidden = false;
+        root.current-scroll-y = 0px;
+        root.last-scroll-y = 0px;
+    }
+
+    changed active-tab => {
+        root.reset-chrome();
+    }
     in-out property <string> sync-status: "Local Device";
     in-out property <int> unread-notif-count: 0;
     in-out property <bool> biometric-locked: false;
@@ -306,8 +345,9 @@ export component MainWindow inherits Window {
     FocusScope {
         width: 100%;
         height: 100%;
+        init => { self.focus(); }
 
-        key-pressed(event) => {
+        capture-key-pressed(event) => {
             if (event.text == Key.Back || event.text == Key.Escape) {
                 if (root.update-required) {
                     return accept;
@@ -321,123 +361,235 @@ export component MainWindow inherits Window {
             reject
         }
 
-        VerticalLayout {
+        // Edge-to-edge full-screen page body scrolling cleanly behind floating top & bottom glass bars
+        Rectangle {
             width: 100%;
             height: 100%;
+            background: CinovaTheme.bg-canvas;
+            clip: true;
 
-            // Safe Top Status Bar Spacer + Obsidian Sticky Header
-            Rectangle {
-                height: root.safe-top + 6px + 56px;
-                background: #080808EB;
+            if root.active-tab == "home" || root.active-tab == "movies" || root.active-tab == "tv" ||
+               root.active-tab == "kdrama" || root.active-tab == "anime" || root.active-tab == "trending": HomeView {
+                width: 100%;
+                height: 100%;
+                top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
+                active-tab: root.active-tab;
+                app-version-name: root.app-version-name;
+                is-loading: root.catalog-loading;
+                error-message: root.catalog-error;
+                current-hero: root.current-hero;
+                hero-index: root.hero-index;
+                hero-count: root.hero-count;
+                top-ten-items: root.top-ten-items;
+                continue-watching-items: root.continue-watching-items;
+                recently-watched-preview: root.recently-watched-preview;
+                popular-segment: root.popular-segment;
+                popular-items: root.popular-items;
+                top-rated-segment: root.top-rated-segment;
+                top-rated-items: root.top-rated-items;
+                upcoming-items: root.upcoming-items;
+                active-genre-key: root.active-genre-key;
+                genre-explorer-items: root.genre-explorer-items;
+                trending-movies-items: root.trending-movies-items;
+                trending-tv-items: root.trending-tv-items;
+                tab-heading: root.tab-heading;
+                tab-primary-items: root.tab-primary-items;
+                tab-secondary-items: root.tab-secondary-items;
 
-                // Clean bottom hairline only (no 4-sided box border)
-                Rectangle {
-                    y: parent.height - 1px;
-                    width: parent.width;
-                    height: 1px;
-                    background: CinovaTheme.border-subtle;
-                }
+                navigate(t) => { root.reset-chrome(); root.navigate(t); }
+                retry-catalog => { root.retry-catalog(); }
+                hero-play(s) => { root.hero-play(s); }
+                hero-info(s) => { root.hero-info(s); }
+                hero-toggle-list(s) => { root.hero-toggle-list(s); }
+                hero-next => { root.hero-next(); }
+                hero-prev => { root.hero-prev(); }
+                open-details(id, mt) => { root.open-details(id, mt); }
+                resume-continue(cw) => { root.resume-continue(cw); }
+                dismiss-continue(k) => { root.dismiss-continue(k); }
+                change-popular-segment(s) => { root.change-popular-segment(s); }
+                change-top-rated-segment(s) => { root.change-top-rated-segment(s); }
+                change-genre-explorer(k) => { root.change-genre-explorer(k); }
+                open-settings => { root.open-settings(); }
+                open-about => { root.open-about("about"); }
+                open-external-url(u) => { root.open-external-url(u); }
+                scroll-changed(vy) => { root.update-scroll(vy); }
+            }
 
-                VerticalLayout {
-                    Rectangle { height: root.safe-top + 6px; background: transparent; }
+            if root.active-tab == "search": SearchView {
+                width: 100%;
+                height: 100%;
+                top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
+                query <=> root.search-query;
+                is-searching: root.search-loading;
+                search-error: root.search-error;
+                suggested-title: root.search-suggested-title;
+                used-fuzzy-fallback: root.search-fuzzy-fallback;
+                recent-searches: root.recent-searches;
+                matched-genres: root.matched-genres;
+                selected-genre-id: root.selected-genre-id;
+                people: root.search-people;
+                results: root.search-results;
+                trending-suggestions: root.search-trending-suggestions;
+
+                query-edited(q) => { root.search-edited(q); }
+                search-submitted => { root.search-submitted(); }
+                apply-recent(q) => { root.apply-recent-search(q); }
+                remove-recent(q) => { root.remove-recent-search(q); }
+                clear-recent => { root.clear-recent-searches(); }
+                select-genre(id, nm) => { root.select-search-genre(id, nm); }
+                open-person(id) => { root.open-person(id); }
+                open-details(id, mt) => { root.open-details(id, mt); }
+                scroll-changed(vy) => { root.update-scroll(vy); }
+            }
+
+            if root.active-tab == "downloads": DownloadsView {
+                width: 100%;
+                height: 100%;
+                top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
+                items: root.downloads-items;
+                total-storage-label: root.downloads-storage-label;
+                watched-count: root.downloads-watched-count;
+                play-download(k) => { root.play-download(k); }
+                delete-download(k) => { root.delete-download(k); }
+                delete-watched => { root.delete-watched-downloads(); }
+                open-details(id, mt) => { root.open-details(id, mt); }
+                browse-home => { root.reset-chrome(); root.navigate("home"); }
+                scroll-changed(vy) => { root.update-scroll(vy); }
+            }
+
+            if root.active-tab == "mylist": MyListView {
+                width: 100%;
+                height: 100%;
+                top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
+                items: root.watchlist-items;
+                sync-status: root.sync-status;
+                open-details(id, mt) => { root.open-details(id, mt); }
+                remove-item(id, mt) => { root.remove-watchlist(id, mt); }
+                browse-home => { root.reset-chrome(); root.navigate("home"); }
+                scroll-changed(vy) => { root.update-scroll(vy); }
+            }
+
+            if root.active-tab == "history": HistoryView {
+                width: 100%;
+                height: 100%;
+                top-inset: root.top-bar-height + (root.is-online ? 0px : 28px);
+                items: root.history-items;
+                play-history(h) => { root.play-history(h); }
+                remove-history(k) => { root.remove-history(k); }
+                clear-all => { root.clear-history(); }
+                browse-home => { root.reset-chrome(); root.navigate("home"); }
+                scroll-changed(vy) => { root.update-scroll(vy); }
+            }
+        }
+
+        // Subtle dark top scrim visible only at scroll 0 so white icons keep >= 4.5:1 over bright art
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: root.top-bar-height + 16px;
+            opacity: root.chrome-hidden ? 0.0 : (1.0 - root.scroll-glass-opacity);
+            background: CinovaTheme.glass-top-scrim;
+            animate opacity { duration: CinovaTheme.anim-chrome; easing: ease-out; }
+        }
+
+        // Floating liquid-glass Top Bar: transparent at top, fades to GlassSurface on scroll,
+        // auto-hides cleanly on scroll down (slides past safe-top). Zero glass-on-glass buttons!
+        GlassSurface {
+            x: 0px;
+            y: root.chrome-hidden ? -(root.top-bar-height + 8px) : 0px;
+            width: parent.width;
+            height: root.top-bar-height;
+            corner-radius: 0px;
+            bar-mode: true;
+            show-rim: false;
+            surface-opacity: root.scroll-glass-opacity;
+            bottom-hairline: true;
+            hairline-opacity: root.scroll-glass-opacity;
+            opacity: root.chrome-hidden ? 0.0 : 1.0;
+
+            animate y { duration: CinovaTheme.anim-chrome; easing: spring(0.0); }
+            animate opacity { duration: CinovaTheme.anim-chrome; easing: ease-out; }
+
+            VerticalLayout {
+                Rectangle { height: root.safe-top + 4px; background: transparent; }
+
+                HorizontalLayout {
+                    height: 56px;
+                    padding-left: 14px;
+                    padding-right: 10px;
+                    alignment: space-between;
+
+                    TouchArea {
+                        width: 96px;
+                        height: 48px;
+                        clicked => { root.reset-chrome(); root.navigate("home"); }
+                        HorizontalLayout {
+                            alignment: start;
+                            Image {
+                                source: @image-url("../assets/cinova-logo.png");
+                                height: 24px;
+                                width: 88px;
+                                image-fit: contain;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
 
                     HorizontalLayout {
-                        height: 56px;
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        alignment: space-between;
+                        spacing: 0px;
+                        alignment: end;
 
-                        TouchArea {
-                            width: 92px;
-                            clicked => { root.navigate("home"); }
-                            HorizontalLayout {
-                                alignment: start;
-                                Image {
-                                    source: @image-url("../assets/cinova-logo.png");
-                                    height: 24px;
-                                    width: 88px;
-                                    image-fit: contain;
-                                    vertical-alignment: center;
-                                }
+                        // Saved / My List (flat borderless 48x48dp — zero glass on glass)
+                        CinovaIconButton {
+                            flat: true;
+                            active: root.active-tab == "mylist";
+                            clicked => { root.reset-chrome(); root.navigate("mylist"); }
+                            CinovaIconBookmark {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: 20px;
+                                height: 20px;
+                                filled: root.active-tab == "mylist";
+                                icon-color: root.active-tab == "mylist" ? #FF4658 : #FFFFFF;
                             }
                         }
 
-                        HorizontalLayout {
-                            spacing: 6px;
-
-                            // Search Quick Icon
-                            Rectangle {
-                                width: 34px; height: 34px; border-radius: 17px;
-                                background: #141418D8; border-width: 1px; border-color: CinovaTheme.border-subtle;
-                                TouchArea { clicked => { root.navigate("search"); } }
-                                CinovaIconSearch {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    width: 16px;
-                                    height: 16px;
-                                    icon-color: CinovaTheme.text-primary;
-                                }
+                        // Notifications Bell (flat borderless 48x48dp, dynamic unread dot)
+                        CinovaIconButton {
+                            flat: true;
+                            show-badge-dot: root.unread-notif-count > 0;
+                            clicked => { root.open-notifications(); }
+                            CinovaIconBell {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: 20px;
+                                height: 20px;
+                                icon-color: #FFFFFF;
                             }
+                        }
 
-                            // Notifications Bell
-                            Rectangle {
-                                width: 34px; height: 34px; border-radius: 17px;
-                                background: #141418D8; border-width: 1px; border-color: CinovaTheme.border-subtle;
-                                TouchArea { clicked => { root.open-notifications(); } }
-                                CinovaIconBell {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    width: 16px;
-                                    height: 16px;
-                                    icon-color: CinovaTheme.text-primary;
-                                }
-                                if root.unread-notif-count > 0: Rectangle {
-                                    x: 21px; y: 6px; width: 7px; height: 7px; border-radius: 3.5px; background: CinovaTheme.accent;
-                                }
-                            }
+                        // Profile / Sign In (opens Profile/Account sheet or Auth sheet — both hold Settings)
+                        Rectangle {
+                            width: root.user-signed-in ? 48px : 72px;
+                            height: 48px;
+                            background: transparent;
 
-                            // Saved / My List Bookmark
                             Rectangle {
-                                width: 34px; height: 34px; border-radius: 17px;
-                                background: root.active-tab == "mylist" ? #E5091422 : #141418D8;
-                                border-width: 1px;
-                                border-color: root.active-tab == "mylist" ? #E5091466 : CinovaTheme.border-subtle;
-                                TouchArea { clicked => { root.navigate("mylist"); } }
-                                CinovaIconBookmark {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    width: 16px;
-                                    height: 16px;
-                                    filled: root.active-tab == "mylist";
-                                    icon-color: root.active-tab == "mylist" ? CinovaTheme.accent : CinovaTheme.text-primary;
-                                }
-                            }
-
-                            // Settings Gear
-                            Rectangle {
-                                width: 34px; height: 34px; border-radius: 17px;
-                                background: #141418D8; border-width: 1px; border-color: CinovaTheme.border-subtle;
-                                TouchArea { clicked => { root.open-settings(); } }
-                                CinovaIconSettings {
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    width: 16px;
-                                    height: 16px;
-                                    icon-color: CinovaTheme.text-primary;
-                                }
-                            }
-
-                            // User Profile / Auth Badge
-                            Rectangle {
-                                width: root.user-signed-in ? 34px : 56px;
-                                height: 34px;
-                                border-radius: root.user-signed-in ? 10px : 17px;
+                                x: prof-ta.pressed ? 5px : 4px;
+                                y: prof-ta.pressed ? 8px : 7px;
+                                width: root.user-signed-in ? (prof-ta.pressed ? 34px : 36px) : (prof-ta.pressed ? 62px : 64px);
+                                height: prof-ta.pressed ? 32px : 34px;
+                                border-radius: root.user-signed-in ? 11px : 17px;
                                 clip: true;
                                 background: root.user-signed-in
-                                    ? @linear-gradient(135deg, #E50914 0%, #B00610 100%)
-                                    : #141418D8;
-                                border-width: 1px;
-                                border-color: root.user-signed-in ? #FFFFFF33 : CinovaTheme.border-strong;
+                                    ? @linear-gradient(135deg, #E0102A 0%, #9E0A1D 100%)
+                                    : (prof-ta.pressed ? CinovaTheme.glass-pressed-overlay : #FFFFFF20);
+                                border-width: root.user-signed-in ? 1px : 0px;
+                                border-color: #FFFFFF33;
+
+                                animate x, y, width, height { duration: CinovaTheme.anim-press; easing: spring(0.0); }
+
                                 if root.user-signed-in && root.user-has-avatar: Image {
                                     width: 100%;
                                     height: 100%;
@@ -452,146 +604,45 @@ export component MainWindow inherits Window {
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
-                                TouchArea { clicked => { root.open-auth-or-security(); } }
                             }
+
+                            prof-ta := TouchArea { clicked => { root.open-auth-or-security(); } }
                         }
                     }
                 }
             }
+        }
 
-            if !root.is-online: Rectangle {
-                height: 28px;
-                background: #78350FCC;
-                Text {
-                    text: "Offline Mode - Cached catalog & local sync queue active";
-                    color: #FEF3C7;
-                    font-size: 11px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-
-            // Active Page Body
-            Rectangle {
-                vertical-stretch: 1;
-                background: CinovaTheme.bg-canvas;
-                clip: true;
-
-                if root.active-tab == "home" || root.active-tab == "movies" || root.active-tab == "tv" ||
-                   root.active-tab == "kdrama" || root.active-tab == "anime" || root.active-tab == "trending": HomeView {
-                    width: 100%;
-                    height: 100%;
-                    active-tab: root.active-tab;
-                    app-version-name: root.app-version-name;
-                    is-loading: root.catalog-loading;
-                    error-message: root.catalog-error;
-                    current-hero: root.current-hero;
-                    hero-index: root.hero-index;
-                    hero-count: root.hero-count;
-                    top-ten-items: root.top-ten-items;
-                    continue-watching-items: root.continue-watching-items;
-                    recently-watched-preview: root.recently-watched-preview;
-                    popular-segment: root.popular-segment;
-                    popular-items: root.popular-items;
-                    top-rated-segment: root.top-rated-segment;
-                    top-rated-items: root.top-rated-items;
-                    upcoming-items: root.upcoming-items;
-                    active-genre-key: root.active-genre-key;
-                    genre-explorer-items: root.genre-explorer-items;
-                    trending-movies-items: root.trending-movies-items;
-                    trending-tv-items: root.trending-tv-items;
-                    tab-heading: root.tab-heading;
-                    tab-primary-items: root.tab-primary-items;
-                    tab-secondary-items: root.tab-secondary-items;
-
-                    navigate(t) => { root.navigate(t); }
-                    retry-catalog => { root.retry-catalog(); }
-                    hero-play(s) => { root.hero-play(s); }
-                    hero-info(s) => { root.hero-info(s); }
-                    hero-toggle-list(s) => { root.hero-toggle-list(s); }
-                    hero-next => { root.hero-next(); }
-                    hero-prev => { root.hero-prev(); }
-                    open-details(id, mt) => { root.open-details(id, mt); }
-                    resume-continue(cw) => { root.resume-continue(cw); }
-                    dismiss-continue(k) => { root.dismiss-continue(k); }
-                    change-popular-segment(s) => { root.change-popular-segment(s); }
-                    change-top-rated-segment(s) => { root.change-top-rated-segment(s); }
-                    change-genre-explorer(k) => { root.change-genre-explorer(k); }
-                    open-settings => { root.open-settings(); }
-                    open-about => { root.open-about("about"); }
-                    open-external-url(u) => { root.open-external-url(u); }
-                }
-
-                if root.active-tab == "search": SearchView {
-                    width: 100%;
-                    height: 100%;
-                    query <=> root.search-query;
-                    is-searching: root.search-loading;
-                    search-error: root.search-error;
-                    suggested-title: root.search-suggested-title;
-                    used-fuzzy-fallback: root.search-fuzzy-fallback;
-                    recent-searches: root.recent-searches;
-                    matched-genres: root.matched-genres;
-                    selected-genre-id: root.selected-genre-id;
-                    people: root.search-people;
-                    results: root.search-results;
-                    trending-suggestions: root.search-trending-suggestions;
-
-                    query-edited(q) => { root.search-edited(q); }
-                    search-submitted => { root.search-submitted(); }
-                    apply-recent(q) => { root.apply-recent-search(q); }
-                    remove-recent(q) => { root.remove-recent-search(q); }
-                    clear-recent => { root.clear-recent-searches(); }
-                    select-genre(id, nm) => { root.select-search-genre(id, nm); }
-                    open-person(id) => { root.open-person(id); }
-                    open-details(id, mt) => { root.open-details(id, mt); }
-                }
-
-                if root.active-tab == "downloads": DownloadsView {
-                    width: 100%;
-                    height: 100%;
-                    items: root.downloads-items;
-                    total-storage-label: root.downloads-storage-label;
-                    watched-count: root.downloads-watched-count;
-                    play-download(k) => { root.play-download(k); }
-                    delete-download(k) => { root.delete-download(k); }
-                    delete-watched => { root.delete-watched-downloads(); }
-                    open-details(id, mt) => { root.open-details(id, mt); }
-                    browse-home => { root.navigate("home"); }
-                }
-
-                if root.active-tab == "mylist": MyListView {
-                    width: 100%;
-                    height: 100%;
-                    items: root.watchlist-items;
-                    sync-status: root.sync-status;
-                    open-details(id, mt) => { root.open-details(id, mt); }
-                    remove-item(id, mt) => { root.remove-watchlist(id, mt); }
-                    browse-home => { root.navigate("home"); }
-                }
-
-                if root.active-tab == "history": HistoryView {
-                    width: 100%;
-                    height: 100%;
-                    items: root.history-items;
-                    play-history(h) => { root.play-history(h); }
-                    remove-history(k) => { root.remove-history(k); }
-                    clear-all => { root.clear-history(); }
-                    browse-home => { root.navigate("home"); }
-                }
+        if !root.is-online: Rectangle {
+            x: 0px;
+            y: root.chrome-hidden ? root.safe-top : root.top-bar-height;
+            width: parent.width;
+            height: 28px;
+            background: #78350FE6;
+            animate y { duration: CinovaTheme.anim-chrome; easing: spring(0.0); }
+            Text {
+                text: "Offline Mode - Cached catalog & local sync queue active";
+                color: #FEF3C7;
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
 
-        // Floating dark-glass pill navigation dock overlaid cleanly at the bottom
+        // Floating liquid-glass pill navigation dock (auto-hides on scroll down, returns on scroll up)
         MobileBottomBar {
             x: 0px;
-            y: parent.height - self.height;
+            y: root.chrome-hidden ? parent.height + 16px : parent.height - self.height;
             width: parent.width;
+            opacity: root.chrome-hidden ? 0.0 : 1.0;
             active-tab: root.active-tab;
             downloads-count: root.downloads-count;
             safe-bottom: root.safe-bottom;
-            navigate(t) => { root.navigate(t); }
+            navigate(t) => { root.reset-chrome(); root.navigate(t); }
+
+            animate y { duration: CinovaTheme.anim-chrome; easing: spring(0.0); }
+            animate opacity { duration: CinovaTheme.anim-chrome; easing: ease-out; }
         }
 
         // MODALS & OVERLAYS (Rendered natively on top with z-order cleanly)
@@ -687,6 +738,7 @@ export component MainWindow inherits Window {
             safe-bottom: root.safe-bottom;
 
             close => { root.auth-open = false; }
+            open-settings => { root.auth-open = false; root.open-settings(); }
             submit-signin(id, pw) => { root.auth-signin(id, pw); }
             submit-register(id, dn, pw) => { root.auth-register(id, dn, pw); }
             submit-recovery-reset(id, rc, npw) => { root.auth-recovery-reset(id, rc, npw); }
@@ -718,6 +770,7 @@ export component MainWindow inherits Window {
             safe-bottom: root.safe-bottom;
 
             close => { root.security-open = false; }
+            open-settings => { root.security-open = false; root.open-settings(); }
             change-password(cp, np) => { root.sec-change-password(cp, np); }
             regenerate-codes(cp) => { root.sec-regenerate-codes(cp); }
             revoke-sessions => { root.sec-revoke-sessions(); }

@@ -21,7 +21,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -41,7 +41,7 @@ pub enum UiCommand {
     ChangePopularSegment(String),
     ChangeTopRatedSegment(String),
     ChangeGenreExplorer(String),
-    OpenDetails { media_type: MediaType, id: i64 },
+    OpenDetails { media_type: MediaType, id: i64, token: u64 },
     CloseDetails,
     PlayDetailsStream,
     PlayDetailsEpisode { season: i32, episode: i32 },
@@ -51,7 +51,7 @@ pub enum UiCommand {
     SelectDetailsSeason(i32),
     OpenExternalStreamFallback,
     OpenExternalUrl(String),
-    OpenPerson(i64),
+    OpenPerson { person_id: i64, token: u64 },
     ClosePerson,
     ResumeContinue { tmdb_id: i64, media_type: MediaType, season: i32, episode: i32 },
     DismissContinue(String),
@@ -65,7 +65,7 @@ pub enum UiCommand {
     PlayHistory { tmdb_id: i64, media_type: MediaType, season: i32, episode: i32 },
     RemoveHistory(String),
     ClearHistory,
-    OpenDownloadPicker { season: i32, episode: i32 },
+    OpenDownloadPicker { season: i32, episode: i32, token: u64 },
     CloseDownloadPicker,
     DownloadPickerSelectQuality(i32),
     DownloadPickerSelectDub { subject_id: String, detail_path: String },
@@ -519,9 +519,75 @@ enum ImageSlotTarget {
     UserAvatar(String),
 }
 
+#[derive(Debug, Default)]
+pub struct OverlayGuard {
+    open: AtomicBool,
+    token: AtomicU64,
+}
+
+impl OverlayGuard {
+    pub fn begin_open(&self) -> u64 {
+        let token = self.token.fetch_add(1, Ordering::SeqCst) + 1;
+        self.open.store(true, Ordering::SeqCst);
+        token
+    }
+
+    pub fn close(&self) -> u64 {
+        self.open.store(false, Ordering::SeqCst);
+        self.token.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn current_if_open(&self) -> Option<u64> {
+        if self.open.load(Ordering::SeqCst) {
+            Some(self.token.load(Ordering::SeqCst))
+        } else {
+            None
+        }
+    }
+
+    pub fn is_current(&self, token: u64) -> bool {
+        self.open.load(Ordering::SeqCst) && self.token.load(Ordering::SeqCst) == token
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OverlayGuards {
+    pub details: Arc<OverlayGuard>,
+    pub person: Arc<OverlayGuard>,
+    pub dl_picker: Arc<OverlayGuard>,
+    last_back_ms: Arc<AtomicU64>,
+    epoch: Arc<OnceLock<Instant>>,
+}
+
+impl OverlayGuards {
+    fn now_ms(&self) -> u64 {
+        let start = *self.epoch.get_or_init(Instant::now);
+        start.elapsed().as_millis() as u64 + 1
+    }
+
+    /// Returns `true` if this Back press should be accepted (not within `window_ms` of the last one).
+    pub fn try_claim_back(&self, window_ms: u64) -> bool {
+        let now = self.now_ms();
+        loop {
+            let prev = self.last_back_ms.load(Ordering::SeqCst);
+            if prev != 0 && now.saturating_sub(prev) < window_ms {
+                return false;
+            }
+            if self
+                .last_back_ms
+                .compare_exchange(prev, now, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return true;
+            }
+        }
+    }
+}
+
 pub fn spawn_app_controller(
     ui_weak: Weak<MainWindow>,
     platform_rx: UnboundedReceiver<PlatformEvent>,
+    overlay_guards: OverlayGuards,
 ) -> UnboundedSender<UiCommand> {
     let (cmd_tx, cmd_rx) = unbounded_channel::<UiCommand>();
     let cmd_tx_clone = cmd_tx.clone();
@@ -539,6 +605,7 @@ pub fn spawn_app_controller(
                 cmd_tx_clone,
                 cmd_rx,
                 platform_rx,
+                overlay_guards,
             ));
         })
         .expect("Failed to spawn controller thread");
@@ -632,6 +699,7 @@ struct AppState {
     last_sec_codes: Vec<String>,
     last_notifications: Vec<NotificationItem>,
     last_progress_remote_sync: HashMap<String, Instant>,
+    overlay_guards: OverlayGuards,
     downloads_dir: PathBuf,
     dl_picker: DownloadPickerState,
     active_downloads_cancel: HashMap<String, Arc<AtomicBool>>,
@@ -1133,7 +1201,10 @@ impl AppState {
         });
     }
 
-    fn push_download_picker_ui(&self, loading: bool, error: &str) {
+    fn push_download_picker_ui(&self, loading: bool, error: &str, expected_token: u64) {
+        if !self.overlay_guards.dl_picker.is_current(expected_token) {
+            return;
+        }
         let p = &self.dl_picker;
         let title = p.title.clone();
         let subtitle = if p.media_type == MediaType::Tv {
@@ -1186,7 +1257,11 @@ impl AppState {
         };
 
         let open = p.open;
+        let guards = self.overlay_guards.clone();
         self.post_ui(move |ui| {
+            if !guards.dl_picker.is_current(expected_token) {
+                return;
+            }
             ui.set_download_picker_open(open);
             ui.set_download_picker_loading(loading);
             ui.set_download_picker_title(SharedString::from(title));
@@ -1655,7 +1730,10 @@ impl AppState {
         }
     }
 
-    async fn open_details_flow(&mut self, media_type: MediaType, id: i64) {
+    async fn open_details_flow(&mut self, media_type: MediaType, id: i64, details_token: u64) {
+        if !self.overlay_guards.details.is_current(details_token) {
+            return;
+        }
         let owner = self.owner_key();
         let wl = self.watchlist_key_set();
         let key_str = format!("{}-{id}", media_type.as_str());
@@ -1667,9 +1745,17 @@ impl AppState {
         self.active_stream_data = None;
         self.active_season = 1;
         self.active_episodes.clear();
+        self.dl_picker.open = false;
+        self.dl_picker.stream_data = None;
 
         let in_list_init = wl.contains(&key_str);
+        let guards_open = self.overlay_guards.clone();
         self.post_ui(move |ui| {
+            if !guards_open.details.is_current(details_token) {
+                return;
+            }
+            ui.set_download_picker_open(false);
+            ui.set_person_open(false);
             ui.set_details_open(true);
             ui.set_details_loading(true);
             ui.set_details_tmdb_id(id as i32);
@@ -1690,6 +1776,9 @@ impl AppState {
         });
 
         let details_res = tmdb::get_title_details(&self.client, Some(&self.storage), media_type, id).await;
+        if !self.overlay_guards.details.is_current(details_token) {
+            return;
+        }
         if let Ok(Some(details)) = details_res {
             self.active_details = Some(details.clone());
             let initial_season = if media_type == MediaType::Tv {
@@ -1711,15 +1800,18 @@ impl AppState {
                 1
             };
             self.active_season = initial_season;
-            self.push_details_to_ui(&details);
+            self.push_details_to_ui(&details, details_token);
 
             if media_type == MediaType::Tv
                 && let Ok(eps) =
                     tmdb::get_season_details(&self.client, Some(&self.storage), id, initial_season)
                         .await
             {
+                if !self.overlay_guards.details.is_current(details_token) {
+                    return;
+                }
                 self.active_episodes = eps;
-                self.push_episodes_to_ui();
+                self.push_episodes_to_ui(details_token);
             }
 
             let stream_q = streams::StreamResolveQuery {
@@ -1742,15 +1834,25 @@ impl AppState {
             };
             match streams::resolve_streaming_sources(&self.client, &stream_q).await {
                 Ok(sd) => {
+                    if !self.overlay_guards.details.is_current(details_token) {
+                        return;
+                    }
                     self.active_stream_data = Some(sd.clone());
-                    self.push_stream_status_to_ui(&sd);
+                    self.push_stream_status_to_ui(&sd, details_token);
                 }
                 Err(e) => {
+                    if !self.overlay_guards.details.is_current(details_token) {
+                        return;
+                    }
                     self.handle_if_update_required(&e);
                 }
             }
         } else {
-            self.post_ui(|ui| {
+            let guards_err = self.overlay_guards.clone();
+            self.post_ui(move |ui| {
+                if !guards_err.details.is_current(details_token) {
+                    return;
+                }
                 ui.set_details_loading(false);
                 ui.set_details_stream_loading(false);
                 ui.set_details_stream_status(SharedString::from("Failed to load title metadata from TMDB."));
@@ -1758,7 +1860,10 @@ impl AppState {
         }
     }
 
-    fn push_details_to_ui(&self, details: &TitleDetails) {
+    fn push_details_to_ui(&self, details: &TitleDetails, details_token: u64) {
+        if !self.overlay_guards.details.is_current(details_token) {
+            return;
+        }
         let wl = self.watchlist_key_set();
         let prefs = self.storage.get_preferences(&self.owner_key()).unwrap_or_default();
         let bd_path = details.item.backdrop_path.as_deref().or(details.item.poster_path.as_deref());
@@ -1880,8 +1985,12 @@ impl AppState {
         let overview = details.item.overview.clone();
         let in_list = wl.contains(&details.item.item_key());
         let act_s = self.active_season;
+        let guards_det = self.overlay_guards.clone();
 
         self.post_ui(move |ui| {
+            if !guards_det.details.is_current(details_token) {
+                return;
+            }
             ui.set_details_loading(false);
             ui.set_details_title(SharedString::from(title));
             ui.set_details_tagline(SharedString::from(tagline));
@@ -1925,7 +2034,10 @@ impl AppState {
         });
     }
 
-    fn push_episodes_to_ui(&self) {
+    fn push_episodes_to_ui(&self, details_token: u64) {
+        if !self.overlay_guards.details.is_current(details_token) {
+            return;
+        }
         let Some(ref details) = self.active_details else {
             return;
         };
@@ -1978,13 +2090,20 @@ impl AppState {
             })
             .collect();
 
+        let guards_ep = self.overlay_guards.clone();
         self.post_ui(move |ui| {
+            if !guards_ep.details.is_current(details_token) {
+                return;
+            }
             ui.set_details_active_season(season_num);
             ui.set_details_episodes(vec_to_model(ep_cards, SendEpisodeCard::into_slint));
         });
     }
 
-    fn push_stream_status_to_ui(&self, sd: &ResolvedStreamData) {
+    fn push_stream_status_to_ui(&self, sd: &ResolvedStreamData, details_token: u64) {
+        if !self.overlay_guards.details.is_current(details_token) {
+            return;
+        }
         let ready = sd.authorized && !sd.sources.is_empty();
         let status_txt = if ready {
             format!(
@@ -2016,7 +2135,11 @@ impl AppState {
             })
             .collect();
 
+        let guards_st = self.overlay_guards.clone();
         self.post_ui(move |ui| {
+            if !guards_st.details.is_current(details_token) {
+                return;
+            }
             ui.set_details_stream_loading(false);
             ui.set_details_stream_ready(ready);
             ui.set_details_stream_status(SharedString::from(status_txt));
@@ -2074,7 +2197,13 @@ impl AppState {
         episode: i32,
         subject_id: Option<String>,
         detail_path: Option<String>,
+        required_details_token: Option<u64>,
     ) {
+        if let Some(t) = required_details_token
+            && !self.overlay_guards.details.is_current(t)
+        {
+            return;
+        }
         let owner = self.owner_key();
         let prefs = self.storage.get_preferences(&owner).unwrap_or_default();
         let details = if let Some(ref d) = self.active_details
@@ -2088,6 +2217,11 @@ impl AppState {
                 .ok()
                 .flatten()
         };
+        if let Some(t) = required_details_token
+            && !self.overlay_guards.details.is_current(t)
+        {
+            return;
+        }
 
         let mut episode_title = String::new();
         let mut still_path = String::new();
@@ -2099,6 +2233,11 @@ impl AppState {
                     .await
                     .unwrap_or_default()
             };
+            if let Some(t) = required_details_token
+                && !self.overlay_guards.details.is_current(t)
+            {
+                return;
+            }
             if let Some(ep) = eps.iter().find(|e| e.episode_number == episode) {
                 episode_title = ep.name.clone();
                 still_path = ep.still_path.clone().unwrap_or_default();
@@ -2133,6 +2272,12 @@ impl AppState {
                 .unwrap_or_default()
             }
         };
+
+        if let Some(t) = required_details_token
+            && !self.overlay_guards.details.is_current(t)
+        {
+            return;
+        }
 
         let prog_key = progress_entry_key(media_type, id, Some(season), Some(episode));
         let saved_resume = self
@@ -2261,6 +2406,7 @@ async fn controller_loop(
     cmd_tx: UnboundedSender<UiCommand>,
     mut cmd_rx: UnboundedReceiver<UiCommand>,
     mut platform_rx: UnboundedReceiver<PlatformEvent>,
+    overlay_guards: OverlayGuards,
 ) {
     let env_paths = platform::get_env_paths();
     let db_path = env_paths.files_dir.join("cinova_native.db");
@@ -2356,6 +2502,7 @@ async fn controller_loop(
         last_sec_codes: Vec::new(),
         last_notifications: Vec::new(),
         last_progress_remote_sync: HashMap::new(),
+        overlay_guards,
         downloads_dir,
         dl_picker: DownloadPickerState::default(),
         active_downloads_cancel: HashMap::new(),
@@ -2448,7 +2595,7 @@ async fn handle_ui_command(
                 platform::open_browser_url(&cta_url);
             } else {
                 let mt = MediaType::from_raw(Some(&mt_raw));
-                state.launch_media3_for_title(mt, tmdb_id, 1, 1, None, None).await;
+                state.launch_media3_for_title(mt, tmdb_id, 1, 1, None, None, None).await;
             }
         }
         UiCommand::HeroToggleList(tmdb_id, mt_raw) => {
@@ -2510,15 +2657,28 @@ async fn handle_ui_command(
             }
             state.refresh_catalog_ui();
         }
-        UiCommand::OpenDetails { media_type, id } => {
-            state.open_details_flow(media_type, id).await;
+        UiCommand::OpenDetails { media_type, id, token } => {
+            state.open_details_flow(media_type, id, token).await;
         }
         UiCommand::CloseDetails => {
-            state.active_details = None;
-            state.active_stream_data = None;
-            state.post_ui(|ui| ui.set_details_open(false));
+            if state.overlay_guards.details.current_if_open().is_none() {
+                state.active_details = None;
+                state.active_stream_data = None;
+                state.active_episodes.clear();
+                if state.overlay_guards.dl_picker.current_if_open().is_none() {
+                    state.dl_picker.open = false;
+                    state.dl_picker.stream_data = None;
+                }
+                state.post_ui(|ui| {
+                    ui.set_download_picker_open(false);
+                    ui.set_details_open(false);
+                });
+            }
         }
         UiCommand::PlayDetailsStream => {
+            let Some(details_token) = state.overlay_guards.details.current_if_open() else {
+                return;
+            };
             if let Some(ref details) = state.active_details {
                 let id = details.item.id;
                 let mt = details.item.media_type;
@@ -2546,18 +2706,34 @@ async fn handle_ui_command(
                     .as_ref()
                     .map(|s| s.detail_path.clone())
                     .filter(|s| !s.is_empty());
-                state.launch_media3_for_title(mt, id, season, ep, sid, dp).await;
+                state
+                    .launch_media3_for_title(mt, id, season, ep, sid, dp, Some(details_token))
+                    .await;
             }
         }
         UiCommand::PlayDetailsEpisode { season, episode } => {
+            let Some(details_token) = state.overlay_guards.details.current_if_open() else {
+                return;
+            };
             if let Some(ref details) = state.active_details {
                 let id = details.item.id;
                 state
-                    .launch_media3_for_title(MediaType::Tv, id, season, episode, None, None)
+                    .launch_media3_for_title(
+                        MediaType::Tv,
+                        id,
+                        season,
+                        episode,
+                        None,
+                        None,
+                        Some(details_token),
+                    )
                     .await;
             }
         }
         UiCommand::PlayDetailsTrailer => {
+            if state.overlay_guards.details.current_if_open().is_none() {
+                return;
+            }
             if let Some(ref details) = state.active_details
                 && let Some(ref tr) = details.official_trailer
                 && tr.site == "YouTube"
@@ -2567,9 +2743,17 @@ async fn handle_ui_command(
             }
         }
         UiCommand::ToggleDetailsList => {
+            let Some(details_token) = state.overlay_guards.details.current_if_open() else {
+                return;
+            };
             if let Some(item) = state.active_details.as_ref().map(|d| d.item.clone()) {
                 let added = toggle_watchlist_and_sync(state, &item).await;
-                state.post_ui(move |ui| ui.set_details_in_list(added));
+                let guards = state.overlay_guards.clone();
+                state.post_ui(move |ui| {
+                    if guards.details.is_current(details_token) {
+                        ui.set_details_in_list(added);
+                    }
+                });
                 state.push_hero_to_ui();
             }
         }
@@ -2577,8 +2761,16 @@ async fn handle_ui_command(
             subject_id,
             detail_path,
         } => {
+            let Some(details_token) = state.overlay_guards.details.current_if_open() else {
+                return;
+            };
             if let Some(ref details) = state.active_details {
-                state.post_ui(|ui| ui.set_details_stream_loading(true));
+                let guards = state.overlay_guards.clone();
+                state.post_ui(move |ui| {
+                    if guards.details.is_current(details_token) {
+                        ui.set_details_stream_loading(true);
+                    }
+                });
                 let q = streams::StreamResolveQuery {
                     media_type: details.item.media_type,
                     id: details.item.id,
@@ -2598,14 +2790,25 @@ async fn handle_ui_command(
                     force_refresh: false,
                 };
                 if let Ok(sd) = streams::resolve_streaming_sources(&state.client, &q).await {
+                    if !state.overlay_guards.details.is_current(details_token) {
+                        return;
+                    }
                     state.active_stream_data = Some(sd.clone());
-                    state.push_stream_status_to_ui(&sd);
+                    state.push_stream_status_to_ui(&sd, details_token);
                 } else {
-                    state.post_ui(|ui| ui.set_details_stream_loading(false));
+                    let guards = state.overlay_guards.clone();
+                    state.post_ui(move |ui| {
+                        if guards.details.is_current(details_token) {
+                            ui.set_details_stream_loading(false);
+                        }
+                    });
                 }
             }
         }
         UiCommand::SelectDetailsSeason(season_num) => {
+            let Some(details_token) = state.overlay_guards.details.current_if_open() else {
+                return;
+            };
             state.active_season = season_num;
             if let Some(ref details) = state.active_details
                 && let Ok(eps) = tmdb::get_season_details(
@@ -2616,11 +2819,17 @@ async fn handle_ui_command(
                 )
                 .await
             {
+                if !state.overlay_guards.details.is_current(details_token) {
+                    return;
+                }
                 state.active_episodes = eps;
-                state.push_episodes_to_ui();
+                state.push_episodes_to_ui(details_token);
             }
         }
         UiCommand::OpenExternalStreamFallback => {
+            if state.overlay_guards.details.current_if_open().is_none() {
+                return;
+            }
             if let Some(ref sd) = state.active_stream_data {
                 let title_str = state
                     .active_details
@@ -2637,12 +2846,23 @@ async fn handle_ui_command(
         UiCommand::OpenExternalUrl(url) => {
             platform::open_browser_url(&url);
         }
-        UiCommand::OpenPerson(person_id) => {
-            if person_id <= 0 {
+        UiCommand::OpenPerson { person_id, token } => {
+            if person_id <= 0 || !state.overlay_guards.person.is_current(token) {
                 return;
             }
+            state.overlay_guards.details.close();
+            state.overlay_guards.dl_picker.close();
+            state.active_details = None;
+            state.active_stream_data = None;
+            state.dl_picker.open = false;
+            state.dl_picker.stream_data = None;
             state.active_person_id = Some(person_id);
-            state.post_ui(|ui| {
+            let guards_open = state.overlay_guards.clone();
+            state.post_ui(move |ui| {
+                if !guards_open.person.is_current(token) {
+                    return;
+                }
+                ui.set_download_picker_open(false);
                 ui.set_details_open(false);
                 ui.set_person_open(true);
                 ui.set_person_name(SharedString::from("Loading..."));
@@ -2650,6 +2870,9 @@ async fn handle_ui_command(
             });
             let repo = state.storage.clone();
             if let Ok(p) = tmdb::get_person_details(&state.client, Some(&repo), person_id).await {
+                if !state.overlay_guards.person.is_current(token) {
+                    return;
+                }
                 let wl = state.watchlist_key_set();
                 let mut combined = p.acting_credits;
                 for m in p.directing_credits {
@@ -2670,7 +2893,11 @@ async fn handle_ui_command(
                         280,
                     );
                 }
+                let guards_loaded = state.overlay_guards.clone();
                 state.post_ui(move |ui| {
+                    if !guards_loaded.person.is_current(token) {
+                        return;
+                    }
                     ui.set_person_name(SharedString::from(p.name));
                     ui.set_person_dept(SharedString::from(p.known_for_department));
                     ui.set_person_birthday(SharedString::from(p.birthday));
@@ -2686,8 +2913,10 @@ async fn handle_ui_command(
             }
         }
         UiCommand::ClosePerson => {
-            state.active_person_id = None;
-            state.post_ui(|ui| ui.set_person_open(false));
+            if state.overlay_guards.person.current_if_open().is_none() {
+                state.active_person_id = None;
+                state.post_ui(|ui| ui.set_person_open(false));
+            }
         }
         UiCommand::ResumeContinue {
             tmdb_id,
@@ -2696,7 +2925,7 @@ async fn handle_ui_command(
             episode,
         } => {
             state
-                .launch_media3_for_title(media_type, tmdb_id, season, episode, None, None)
+                .launch_media3_for_title(media_type, tmdb_id, season, episode, None, None, None)
                 .await;
         }
         UiCommand::DismissContinue(key) => {
@@ -2805,7 +3034,7 @@ async fn handle_ui_command(
             episode,
         } => {
             state
-                .launch_media3_for_title(media_type, tmdb_id, season, episode, None, None)
+                .launch_media3_for_title(media_type, tmdb_id, season, episode, None, None, None)
                 .await;
         }
         UiCommand::RemoveHistory(key) => {
@@ -2839,8 +3068,12 @@ async fn handle_ui_command(
                 let _ = library_sync::push_clear_history(&state.client).await;
             }
         }
-        UiCommand::OpenDownloadPicker { season, episode } => {
+        UiCommand::OpenDownloadPicker { season, episode, token } => {
+            if !state.overlay_guards.dl_picker.is_current(token) {
+                return;
+            }
             let Some(details) = state.active_details.clone() else {
+                state.overlay_guards.dl_picker.close();
                 return;
             };
             let ep_title = if details.item.media_type == MediaType::Tv {
@@ -2881,7 +3114,7 @@ async fn handle_ui_command(
                 selected_subtitle_idx: -1,
                 selected_audio_label: "Original".to_string(),
             };
-            state.push_download_picker_ui(true, "");
+            state.push_download_picker_ui(true, "", token);
 
             let sd_res = streams::resolve_streaming_sources(
                 &state.client,
@@ -2906,6 +3139,9 @@ async fn handle_ui_command(
             )
             .await;
 
+            if !state.overlay_guards.dl_picker.is_current(token) {
+                return;
+            }
             match sd_res {
                 Ok(sd) if !sd.sources.is_empty() => {
                     let pref_idx = sd
@@ -2923,48 +3159,61 @@ async fn handle_ui_command(
                     state.dl_picker.selected_subtitle_idx = -1;
                     state.dl_picker.selected_audio_label = audio_label;
                     state.dl_picker.stream_data = Some(sd);
-                    state.push_download_picker_ui(false, "");
+                    state.push_download_picker_ui(false, "", token);
                 }
                 Ok(_) => {
                     state.push_download_picker_ui(
                         false,
                         "No direct downloadable stream is available for this title/episode.",
+                        token,
                     );
                 }
                 Err(e) => {
                     if state.handle_if_update_required(&e) {
                         return;
                     }
-                    state.push_download_picker_ui(false, &format!("Failed to load options: {e}"));
+                    state.push_download_picker_ui(false, &format!("Failed to load options: {e}"), token);
                 }
             }
         }
         UiCommand::CloseDownloadPicker => {
-            state.dl_picker.open = false;
-            state.post_ui(|ui| ui.set_download_picker_open(false));
+            if state.overlay_guards.dl_picker.current_if_open().is_none() {
+                state.dl_picker.open = false;
+                state.dl_picker.stream_data = None;
+                state.post_ui(|ui| ui.set_download_picker_open(false));
+            }
         }
         UiCommand::DownloadPickerSelectQuality(idx) => {
+            let Some(token) = state.overlay_guards.dl_picker.current_if_open() else {
+                return;
+            };
             if let Some(sd) = &state.dl_picker.stream_data
                 && (idx as usize) < sd.sources.len()
             {
                 state.dl_picker.selected_source_idx = idx as usize;
-                state.push_download_picker_ui(false, "");
+                state.push_download_picker_ui(false, "", token);
             }
         }
         UiCommand::DownloadPickerSelectSubtitle(idx) => {
+            let Some(token) = state.overlay_guards.dl_picker.current_if_open() else {
+                return;
+            };
             state.dl_picker.selected_subtitle_idx = idx;
-            state.push_download_picker_ui(false, "");
+            state.push_download_picker_ui(false, "", token);
         }
         UiCommand::DownloadPickerSelectDub {
             subject_id,
             detail_path,
         } => {
+            let Some(token) = state.overlay_guards.dl_picker.current_if_open() else {
+                return;
+            };
             let mt = state.dl_picker.media_type;
             let id = state.dl_picker.tmdb_id;
             let s = state.dl_picker.season;
             let e = state.dl_picker.episode;
-            state.push_download_picker_ui(true, "");
-            match streams::resolve_streaming_sources(
+            state.push_download_picker_ui(true, "", token);
+            let sd_res = streams::resolve_streaming_sources(
                 &state.client,
                 &streams::StreamResolveQuery {
                     media_type: mt,
@@ -2977,8 +3226,11 @@ async fn handle_ui_command(
                     force_refresh: false,
                 },
             )
-            .await
-            {
+            .await;
+            if !state.overlay_guards.dl_picker.is_current(token) {
+                return;
+            }
+            match sd_res {
                 Ok(sd) if !sd.sources.is_empty() => {
                     let pref_idx = sd
                         .sources
@@ -2994,14 +3246,17 @@ async fn handle_ui_command(
                     state.dl_picker.selected_source_idx = pref_idx;
                     state.dl_picker.selected_audio_label = audio_label;
                     state.dl_picker.stream_data = Some(sd);
-                    state.push_download_picker_ui(false, "");
+                    state.push_download_picker_ui(false, "", token);
                 }
                 _ => {
-                    state.push_download_picker_ui(false, "Selected audio track unavailable.");
+                    state.push_download_picker_ui(false, "Selected audio track unavailable.", token);
                 }
             }
         }
         UiCommand::DownloadPickerConfirm => {
+            if !state.dl_picker.open || state.overlay_guards.dl_picker.current_if_open().is_none() {
+                return;
+            }
             let Some(sd) = state.dl_picker.stream_data.clone() else {
                 return;
             };
@@ -3067,13 +3322,18 @@ async fn handle_ui_command(
             }
 
             let _ = state.storage.upsert_download(&owner, &entry);
+            state.overlay_guards.dl_picker.close();
+            state.overlay_guards.details.close();
             state.dl_picker.open = false;
+            state.dl_picker.stream_data = None;
             state.post_ui(|ui| {
                 ui.set_download_picker_open(false);
                 ui.set_details_open(false);
                 ui.set_active_tab(SharedString::from("downloads"));
             });
             state.active_details = None;
+            state.active_stream_data = None;
+            state.active_episodes.clear();
             state.active_tab = "downloads".to_string();
             state.refresh_downloads_ui();
 
@@ -3688,6 +3948,9 @@ async fn handle_ui_command(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackAction {
     BlockedByUpdate,
+    CloseDownloadPicker,
+    ClosePerson,
+    CloseDetails,
     CloseOverlay,
     ReturnHome,
     ExitApp,
@@ -3695,12 +3958,21 @@ pub enum BackAction {
 
 pub fn decide_back_action(
     update_required: bool,
-    any_overlay_open: bool,
+    dl_picker_open: bool,
+    person_open: bool,
+    details_open: bool,
+    other_overlay_open: bool,
     active_tab: &str,
 ) -> BackAction {
     if update_required {
         BackAction::BlockedByUpdate
-    } else if any_overlay_open {
+    } else if dl_picker_open {
+        BackAction::CloseDownloadPicker
+    } else if person_open {
+        BackAction::ClosePerson
+    } else if details_open {
+        BackAction::CloseDetails
+    } else if other_overlay_open {
         BackAction::CloseOverlay
     } else if active_tab != "home" {
         BackAction::ReturnHome
@@ -3710,39 +3982,53 @@ pub fn decide_back_action(
 }
 
 async fn handle_back_action(state: &mut AppState, allow_exit_app: bool) {
-    if decide_back_action(state.update_required, false, &state.active_tab)
-        == BackAction::BlockedByUpdate
-    {
+    if state.update_required || !state.overlay_guards.try_claim_back(150) {
         return;
     }
-    if state.dl_picker.open {
-        state.dl_picker.open = false;
-        state.post_ui(|ui| ui.set_download_picker_open(false));
-        return;
-    }
-    if state.active_person_id.is_some() {
-        state.active_person_id = None;
-        state.post_ui(|ui| ui.set_person_open(false));
-        return;
-    }
-    if state.active_details.is_some() {
-        state.active_details = None;
-        state.post_ui(|ui| ui.set_details_open(false));
-        return;
-    }
+    let rust_dl_open = state.dl_picker.open;
+    let rust_person_open = state.active_person_id.is_some();
+    let rust_details_open = state.active_details.is_some();
+    let guards = state.overlay_guards.clone();
 
     let (tx, rx) = tokio::sync::oneshot::channel::<BackAction>();
     let weak = state.ui_weak.clone();
     let dispatched = slint::invoke_from_event_loop(move || {
         let mut action = BackAction::ExitApp;
         if let Some(ui) = weak.upgrade() {
-            let ui_overlay = ui.get_notifications_open()
+            let other_overlay = ui.get_notifications_open()
                 || ui.get_settings_open()
                 || ui.get_auth_open()
                 || ui.get_security_open()
                 || ui.get_about_open();
-            action = decide_back_action(false, ui_overlay, ui.get_active_tab().as_str());
+            action = decide_back_action(
+                false,
+                ui.get_download_picker_open()
+                    || rust_dl_open
+                    || guards.dl_picker.current_if_open().is_some(),
+                ui.get_person_open()
+                    || rust_person_open
+                    || guards.person.current_if_open().is_some(),
+                ui.get_details_open()
+                    || rust_details_open
+                    || guards.details.current_if_open().is_some(),
+                other_overlay,
+                ui.get_active_tab().as_str(),
+            );
             match action {
+                BackAction::CloseDownloadPicker => {
+                    guards.dl_picker.close();
+                    ui.set_download_picker_open(false);
+                }
+                BackAction::ClosePerson => {
+                    guards.person.close();
+                    ui.set_person_open(false);
+                }
+                BackAction::CloseDetails => {
+                    guards.details.close();
+                    guards.dl_picker.close();
+                    ui.set_download_picker_open(false);
+                    ui.set_details_open(false);
+                }
                 BackAction::CloseOverlay => {
                     if ui.get_notifications_open() {
                         ui.set_notifications_open(false);
@@ -3758,6 +4044,8 @@ async fn handle_back_action(state: &mut AppState, allow_exit_app: bool) {
                 }
                 BackAction::ReturnHome => {
                     ui.set_active_tab(SharedString::from("home"));
+                    ui.set_chrome_hidden(false);
+                    ui.set_current_scroll_y(0.0);
                 }
                 BackAction::BlockedByUpdate | BackAction::ExitApp => {}
             }
@@ -3768,6 +4056,28 @@ async fn handle_back_action(state: &mut AppState, allow_exit_app: bool) {
         && let Ok(action) = rx.await
     {
         match action {
+            BackAction::CloseDownloadPicker => {
+                if state.overlay_guards.dl_picker.current_if_open().is_none() {
+                    state.dl_picker.open = false;
+                    state.dl_picker.stream_data = None;
+                }
+            }
+            BackAction::ClosePerson => {
+                if state.overlay_guards.person.current_if_open().is_none() {
+                    state.active_person_id = None;
+                }
+            }
+            BackAction::CloseDetails => {
+                if state.overlay_guards.details.current_if_open().is_none() {
+                    state.active_details = None;
+                    state.active_stream_data = None;
+                    state.active_episodes.clear();
+                }
+                if state.overlay_guards.dl_picker.current_if_open().is_none() {
+                    state.dl_picker.open = false;
+                    state.dl_picker.stream_data = None;
+                }
+            }
             BackAction::ReturnHome => {
                 state.active_tab = "home".to_string();
                 state.load_tab_if_needed("home").await;
@@ -3807,6 +4117,11 @@ async fn handle_platform_event(state: &mut AppState, pev: PlatformEvent) {
         }
         PlatformEvent::BackPressed => {
             handle_back_action(state, true).await;
+        }
+        PlatformEvent::ReduceMotionChanged { enabled } => {
+            state.post_ui(move |ui| {
+                ui.global::<crate::CinovaTheme>().set_reduce_motion(enabled);
+            });
         }
         PlatformEvent::DeepLinkAuthTicket { ticket } => {
             state.post_ui(|ui| {
@@ -3941,8 +4256,10 @@ async fn handle_platform_event(state: &mut AppState, pev: PlatformEvent) {
                 let _ = state.storage.mark_download_watched(&owner, &dl_key, true);
             }
             state.refresh_user_library_ui();
-            if state.active_details.as_ref().is_some_and(|d| d.item.id == tmdb_id) {
-                state.push_episodes_to_ui();
+            if let Some(details_token) = state.overlay_guards.details.current_if_open()
+                && state.active_details.as_ref().is_some_and(|d| d.item.id == tmdb_id)
+            {
+                state.push_episodes_to_ui(details_token);
             }
 
             let should_sync = force_sync
@@ -4692,12 +5009,56 @@ mod tab_refresh_tests {
     fn back_action_closes_overlay_then_returns_home_then_exits() {
         use super::{BackAction, decide_back_action};
 
-        assert_eq!(decide_back_action(true, false, "home"), BackAction::BlockedByUpdate);
-        assert_eq!(decide_back_action(true, true, "movies"), BackAction::BlockedByUpdate);
-        assert_eq!(decide_back_action(false, true, "home"), BackAction::CloseOverlay);
-        assert_eq!(decide_back_action(false, true, "settings"), BackAction::CloseOverlay);
-        assert_eq!(decide_back_action(false, false, "movies"), BackAction::ReturnHome);
-        assert_eq!(decide_back_action(false, false, "mylist"), BackAction::ReturnHome);
-        assert_eq!(decide_back_action(false, false, "home"), BackAction::ExitApp);
+        assert_eq!(decide_back_action(true, false, false, false, false, "home"), BackAction::BlockedByUpdate);
+        assert_eq!(decide_back_action(true, true, true, true, true, "movies"), BackAction::BlockedByUpdate);
+        // Closes UI-open overlays in z-order even before Rust data has finished loading:
+        assert_eq!(decide_back_action(false, true, true, true, false, "home"), BackAction::CloseDownloadPicker);
+        assert_eq!(decide_back_action(false, false, true, true, false, "home"), BackAction::ClosePerson);
+        assert_eq!(decide_back_action(false, false, false, true, false, "home"), BackAction::CloseDetails);
+        assert_eq!(decide_back_action(false, false, false, false, true, "home"), BackAction::CloseOverlay);
+        assert_eq!(decide_back_action(false, false, false, false, true, "settings"), BackAction::CloseOverlay);
+        assert_eq!(decide_back_action(false, false, false, false, false, "movies"), BackAction::ReturnHome);
+        assert_eq!(decide_back_action(false, false, false, false, false, "mylist"), BackAction::ReturnHome);
+        assert_eq!(decide_back_action(false, false, false, false, false, "home"), BackAction::ExitApp);
+    }
+
+    #[test]
+    fn overlay_guards_reject_late_results_after_close_or_reopen() {
+        use super::OverlayGuards;
+
+        let guards = OverlayGuards::default();
+
+        // Title A opens, closes before async load finishes -> late result rejected.
+        let det_a = guards.details.begin_open();
+        assert!(guards.details.is_current(det_a));
+        guards.details.close();
+        assert!(!guards.details.is_current(det_a));
+        assert!(guards.details.current_if_open().is_none());
+
+        // Title B opens while Title A is still pending -> A rejected, B accepted.
+        let det_b = guards.details.begin_open();
+        assert!(!guards.details.is_current(det_a));
+        assert!(guards.details.is_current(det_b));
+
+        // Person & DownloadPicker follow the exact same late-response invalidation.
+        let person_a = guards.person.begin_open();
+        let dl_a = guards.dl_picker.begin_open();
+        guards.person.close();
+        guards.dl_picker.close();
+        assert!(!guards.person.is_current(person_a));
+        assert!(!guards.dl_picker.is_current(dl_a));
+        assert!(guards.person.current_if_open().is_none());
+        assert!(guards.dl_picker.current_if_open().is_none());
+    }
+
+    #[test]
+    fn back_debounce_prevents_double_trigger_from_same_press() {
+        use super::OverlayGuards;
+
+        let guards = OverlayGuards::default();
+        assert!(guards.try_claim_back(150));
+        assert!(!guards.try_claim_back(150));
+        std::thread::sleep(std::time::Duration::from_millis(165));
+        assert!(guards.try_claim_back(150));
     }
 }

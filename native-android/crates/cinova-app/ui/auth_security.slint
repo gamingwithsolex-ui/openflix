@@ -22,6 +22,7 @@ export component AuthModalOverlay inherits Rectangle {
     in property <length> safe-bottom: 16px;
 
     callback close();
+    callback open-settings();
     callback submit-signin(string, string);
     callback submit-register(string, string, string);
     callback submit-recovery-reset(string, string, string);
@@ -49,7 +50,11 @@ export component AuthModalOverlay inherits Rectangle {
             HorizontalLayout {
                 alignment: space-between;
                 Image { source: @image-url("../assets/cinova-logo.png"); height: 28px; image-fit: contain; }
-                CinovaGlassButton { width: 72px; btn-height: 34px; label: "Close"; clicked => { root.close(); } }
+                HorizontalLayout {
+                    spacing: 8px;
+                    CinovaGlassButton { width: 84px; btn-height: 36px; label: "Settings"; clicked => { root.open-settings(); } }
+                    CinovaGlassButton { width: 72px; btn-height: 36px; label: "Close"; clicked => { root.close(); } }
+                }
             }
 
             Rectangle {
@@ -246,6 +251,7 @@ export component AccountSecurityOverlay inherits Rectangle {
     in property <length> safe-bottom: 16px;
 
     callback close();
+    callback open-settings();
     callback change-password(string, string);
     callback regenerate-codes(string);
     callback revoke-sessions();
@@ -270,7 +276,11 @@ export component AccountSecurityOverlay inherits Rectangle {
             HorizontalLayout {
                 alignment: space-between;
                 Text { text: "Account & Security"; color: CinovaTheme.text-primary; font-family: "Space Grotesk"; font-size: 20px; font-weight: 700; vertical-alignment: center; }
-                CinovaGlassButton { width: 72px; btn-height: 34px; label: "Done"; clicked => { root.close(); } }
+                HorizontalLayout {
+                    spacing: 8px;
+                    CinovaGlassButton { width: 84px; btn-height: 36px; label: "Settings"; clicked => { root.open-settings(); } }
+                    CinovaGlassButton { width: 72px; btn-height: 36px; label: "Done"; clicked => { root.close(); } }
+                }
             }
 
             Rectangle {

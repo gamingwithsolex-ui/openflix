@@ -13,6 +13,9 @@ pub enum PlatformEvent {
     },
     AppResumed,
     BackPressed,
+    ReduceMotionChanged {
+        enabled: bool,
+    },
     DeepLinkAuthTicket {
         ticket: String,
     },
