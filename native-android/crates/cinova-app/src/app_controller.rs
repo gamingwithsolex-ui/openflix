@@ -1877,7 +1877,7 @@ impl AppState {
             )
         } else {
             sd.error.clone().or_else(|| sd.reason.clone()).unwrap_or_else(|| {
-                "Server 1 direct stream unavailable for this selection. Use in-app embed servers (Servers 2–5) or official trailer below.".into()
+                "Server 1 direct stream unavailable for this selection. Use in-app embed servers (Servers 2–6) or official trailer below.".into()
             })
         };
         let qualities = sd

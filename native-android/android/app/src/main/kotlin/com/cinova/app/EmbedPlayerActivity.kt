@@ -34,7 +34,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Isolated landscape Activity hosting ONLY third-party HTTPS embed players (Servers 2-5)
+ * Isolated landscape Activity hosting ONLY third-party HTTPS embed players (Servers 2-6; vidprime movie-only)
  * that do not provide direct MP4/HLS streams for Media3.
  *
  * The entire CINOVA app UI and Server 1 playback stay 100% native (Rust + Slint + Media3).

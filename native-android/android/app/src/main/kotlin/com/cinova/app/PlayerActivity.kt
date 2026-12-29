@@ -42,6 +42,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
@@ -52,6 +53,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
@@ -100,12 +102,20 @@ class PlayerActivity : AppCompatActivity() {
   private data class SubtitleItem(val lang: String, val label: String, val url: String)
   private data class DubItem(val subjectId: String, val detailPath: String, val label: String, val original: Boolean)
 
+  private enum class AspectMode(val label: String, val shortLabel: String) {
+    BEST_FIT("Best Fit", "Best Fit"),
+    FIT_SCREEN("Fit Screen", "Fit"),
+    FILL("Fill", "Fill"),
+    NONE("None", "None"),
+  }
+
   private lateinit var rootLayout: FrameLayout
   private lateinit var playerView: PlayerView
   private lateinit var topOverlay: LinearLayout
   private lateinit var titleText: TextView
   private lateinit var subtitleHeaderText: TextView
   private lateinit var qualityBtn: TextView
+  private lateinit var aspectBtn: TextView
   private lateinit var audioBtn: TextView
   private lateinit var captionsBtn: TextView
   private lateinit var speedBtn: TextView
@@ -147,6 +157,10 @@ class PlayerActivity : AppCompatActivity() {
   private val speeds = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
   private var watchRecorded = false
   private var isLandscapeLocked = true
+  private var aspectMode = AspectMode.BEST_FIT
+  private var lastVideoWidth = 0
+  private var lastVideoHeight = 0
+  private var lastPixelRatio = 1f
   private var nextPayloadJson: String? = null
   private var nextEpisodeCountdown = -1
 
@@ -416,6 +430,15 @@ class PlayerActivity : AppCompatActivity() {
         if (!isPlaying) sendProgressToRust(forceSync = true)
       }
 
+      override fun onVideoSizeChanged(videoSize: VideoSize) {
+        lastVideoWidth = videoSize.width
+        lastVideoHeight = videoSize.height
+        lastPixelRatio = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+        if (aspectMode == AspectMode.NONE) {
+          applyAspectMode()
+        }
+      }
+
       override fun onPlayerError(error: PlaybackException) {
         val nextIdx = selectedSourceIndex + 1
         if (nextIdx < sources.size) {
@@ -494,6 +517,7 @@ class PlayerActivity : AppCompatActivity() {
     titleBox.addView(subtitleHeaderText)
 
     qualityBtn = makePillButton("HD") { showQualityPicker() }
+    aspectBtn = makePillButton(aspectMode.shortLabel) { showAspectModePicker() }
     audioBtn = makePillButton("Audio") { showDubPicker() }
     captionsBtn = makePillButton("CC") { showSubtitlePicker() }
     speedBtn = makePillButton("1.0x") { cycleSpeed() }
@@ -503,6 +527,7 @@ class PlayerActivity : AppCompatActivity() {
     topOverlay.addView(backBtn)
     topOverlay.addView(titleBox)
     topOverlay.addView(qualityBtn)
+    topOverlay.addView(aspectBtn)
     topOverlay.addView(audioBtn)
     topOverlay.addView(captionsBtn)
     topOverlay.addView(speedBtn)
@@ -628,6 +653,7 @@ class PlayerActivity : AppCompatActivity() {
       releaseDate.take(4)
     }
     qualityBtn.text = sources.getOrNull(selectedSourceIndex)?.label?.split(" ")?.firstOrNull() ?: "HD"
+    aspectBtn.text = aspectMode.shortLabel
     audioBtn.visibility = if (dubs.size > 1) View.VISIBLE else View.GONE
     captionsBtn.visibility = if (subtitles.isNotEmpty()) View.VISIBLE else View.GONE
     speedBtn.text = "${speeds[currentSpeedIndex]}x"
@@ -647,6 +673,72 @@ class PlayerActivity : AppCompatActivity() {
       }
       .setNegativeButton("Cancel", null)
       .show()
+  }
+
+  private fun showAspectModePicker() {
+    val modes = AspectMode.values()
+    val labels = modes.map { it.label }.toTypedArray()
+    val checked = modes.indexOf(aspectMode).coerceAtLeast(0)
+    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+      .setTitle("Screen Fit")
+      .setSingleChoiceItems(labels, checked) { dialog, which ->
+        dialog.dismiss()
+        aspectMode = modes[which]
+        aspectBtn.text = aspectMode.shortLabel
+        applyAspectMode()
+      }
+      .setNegativeButton("Cancel", null)
+      .show()
+  }
+
+  private fun applyAspectMode() {
+    val contentFrame = playerView.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)
+    val effectiveMode = if (isInPictureInPictureMode) AspectMode.BEST_FIT else aspectMode
+
+    when (effectiveMode) {
+      AspectMode.BEST_FIT -> {
+        resetContentFrameLayout(contentFrame)
+        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+      }
+      AspectMode.FIT_SCREEN -> {
+        resetContentFrameLayout(contentFrame)
+        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+      }
+      AspectMode.FILL -> {
+        resetContentFrameLayout(contentFrame)
+        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+      }
+      AspectMode.NONE -> {
+        val lp = contentFrame?.layoutParams
+        if (lastVideoWidth > 0 && lastVideoHeight > 0 && lp is FrameLayout.LayoutParams) {
+          val targetW = (lastVideoWidth * lastPixelRatio).toInt().coerceAtLeast(1)
+          val targetH = lastVideoHeight.coerceAtLeast(1)
+          if (lp.width != targetW || lp.height != targetH || lp.gravity != Gravity.CENTER) {
+            lp.width = targetW
+            lp.height = targetH
+            lp.gravity = Gravity.CENTER
+            contentFrame.layoutParams = lp
+          }
+          playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        } else {
+          resetContentFrameLayout(contentFrame)
+          playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+      }
+    }
+  }
+
+  private fun resetContentFrameLayout(contentFrame: View?) {
+    val lp = contentFrame?.layoutParams as? FrameLayout.LayoutParams ?: return
+    if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
+      lp.height != ViewGroup.LayoutParams.MATCH_PARENT ||
+      lp.gravity != Gravity.CENTER
+    ) {
+      lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+      lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+      lp.gravity = Gravity.CENTER
+      contentFrame.layoutParams = lp
+    }
   }
 
   private fun showDubPicker() {
@@ -786,6 +878,7 @@ class PlayerActivity : AppCompatActivity() {
     } else {
       playerView.showController()
     }
+    applyAspectMode()
   }
 
   private fun sendProgressToRust(forceSync: Boolean) {
