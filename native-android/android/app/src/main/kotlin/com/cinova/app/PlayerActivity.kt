@@ -10,11 +10,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,12 +25,16 @@ import android.os.Looper
 import android.text.TextUtils
 import android.util.Rational
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
@@ -55,6 +61,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -470,8 +477,8 @@ class PlayerActivity : AppCompatActivity() {
       setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
       subtitleView?.setStyle(
         CaptionStyleCompat(
-          Color.WHITE,
-          Color.argb(170, 8, 8, 8),
+          Color.parseColor("#F6F2F3"),
+          Color.argb(180, 0, 0, 0),
           Color.TRANSPARENT,
           CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
           Color.BLACK,
@@ -479,20 +486,24 @@ class PlayerActivity : AppCompatActivity() {
         )
       )
     }
+    styleMedia3Controller()
     rootLayout.addView(playerView)
 
     // Top custom overlay bar synchronized with PlayerView controller visibility
     topOverlay = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(16), dp(36), dp(16), dp(14))
+      setPadding(dp(16), dp(22), dp(16), dp(14))
       background = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(Color.argb(225, 8, 8, 8), Color.TRANSPARENT)
+        intArrayOf(Color.argb(230, 0, 0, 0), Color.argb(128, 0, 0, 0), Color.TRANSPARENT)
       )
     }
 
-    val backBtn = makePillButton("←") { finish() }
+    val backBtn = makePillButton("←") { finish() }.apply {
+      minimumWidth = dp(40)
+      layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38))
+    }
     val titleBox = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -501,14 +512,14 @@ class PlayerActivity : AppCompatActivity() {
       }
     }
     titleText = TextView(this).apply {
-      setTextColor(Color.WHITE)
+      setTextColor(Color.parseColor("#F6F2F3"))
       textSize = 15f
       typeface = Typeface.DEFAULT_BOLD
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
     }
     subtitleHeaderText = TextView(this).apply {
-      setTextColor(Color.parseColor("#B8B8C2"))
+      setTextColor(Color.parseColor("#A89DA0"))
       textSize = 12f
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
@@ -548,7 +559,7 @@ class PlayerActivity : AppCompatActivity() {
     )
 
     loadingSpinner = ProgressBar(this).apply {
-      indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#E50914"))
+      indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#E0102A"))
       visibility = View.VISIBLE
     }
     rootLayout.addView(
@@ -560,12 +571,12 @@ class PlayerActivity : AppCompatActivity() {
     errorPanel = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER
-      setPadding(dp(24), dp(24), dp(24), dp(24))
-      background = roundedBg("#141418", "#33FFFFFF", 16)
+      setPadding(dp(24), dp(22), dp(24), dp(22))
+      background = roundedBg("#EB0F0B0C", "#33F6F2F3", 16)
       visibility = View.GONE
     }
     errorText = TextView(this).apply {
-      setTextColor(Color.WHITE)
+      setTextColor(Color.parseColor("#F6F2F3"))
       textSize = 14f
       gravity = Gravity.CENTER
       setPadding(0, 0, 0, dp(14))
@@ -599,11 +610,11 @@ class PlayerActivity : AppCompatActivity() {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
       setPadding(dp(16), dp(12), dp(16), dp(12))
-      background = roundedBg("#141418", "#4DE50914", 14)
+      background = roundedBg("#EB0F0B0C", "#80E0102A", 16)
       visibility = View.GONE
     }
     nextEpisodeTitle = TextView(this).apply {
-      setTextColor(Color.WHITE)
+      setTextColor(Color.parseColor("#F6F2F3"))
       textSize = 13f
       typeface = Typeface.DEFAULT_BOLD
       layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -662,33 +673,23 @@ class PlayerActivity : AppCompatActivity() {
   private fun showQualityPicker() {
     if (sources.isEmpty()) return
     val labels = sources.map { it.label }.toTypedArray()
-    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-      .setTitle("Stream Quality")
-      .setSingleChoiceItems(labels, selectedSourceIndex) { dialog, which ->
-        dialog.dismiss()
-        if (which != selectedSourceIndex) {
-          val pos = exoPlayer?.currentPosition ?: 0L
-          startPlaybackAt(which, pos)
-        }
+    showDarkRadioDialog("Stream Quality", labels, selectedSourceIndex) { which ->
+      if (which != selectedSourceIndex) {
+        val pos = exoPlayer?.currentPosition ?: 0L
+        startPlaybackAt(which, pos)
       }
-      .setNegativeButton("Cancel", null)
-      .show()
+    }
   }
 
   private fun showAspectModePicker() {
     val modes = AspectMode.values()
     val labels = modes.map { it.label }.toTypedArray()
     val checked = modes.indexOf(aspectMode).coerceAtLeast(0)
-    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-      .setTitle("Screen Fit")
-      .setSingleChoiceItems(labels, checked) { dialog, which ->
-        dialog.dismiss()
-        aspectMode = modes[which]
-        aspectBtn.text = aspectMode.shortLabel
-        applyAspectMode()
-      }
-      .setNegativeButton("Cancel", null)
-      .show()
+    showDarkRadioDialog("Screen Fit", labels, checked) { which ->
+      aspectMode = modes[which]
+      aspectBtn.text = aspectMode.shortLabel
+      applyAspectMode()
+    }
   }
 
   private fun applyAspectMode() {
@@ -745,34 +746,146 @@ class PlayerActivity : AppCompatActivity() {
     if (dubs.isEmpty()) return
     val labels = dubs.map { it.label }.toTypedArray()
     val checked = dubs.indexOfFirst { it.subjectId == activeDubId }.coerceAtLeast(0)
-    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-      .setTitle("Audio Language")
-      .setSingleChoiceItems(labels, checked) { dialog, which ->
-        dialog.dismiss()
-        val chosen = dubs[which]
-        if (chosen.subjectId != activeDubId) {
-          loadingSpinner.visibility = View.VISIBLE
-          CinovaBridge.nativeOnRequestDubSwitch(
-            tmdbId, mediaType, season, episode, chosen.subjectId, chosen.detailPath
-          )
-        }
+    showDarkRadioDialog("Audio Language", labels, checked) { which ->
+      val chosen = dubs[which]
+      if (chosen.subjectId != activeDubId) {
+        loadingSpinner.visibility = View.VISIBLE
+        CinovaBridge.nativeOnRequestDubSwitch(
+          tmdbId, mediaType, season, episode, chosen.subjectId, chosen.detailPath
+        )
       }
-      .setNegativeButton("Cancel", null)
-      .show()
+    }
   }
 
   private fun showSubtitlePicker() {
     val labels = (listOf("Off") + subtitles.map { it.label }).toTypedArray()
     val checked = if (selectedSubtitleIndex < 0) 0 else selectedSubtitleIndex + 1
-    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-      .setTitle("Subtitles")
-      .setSingleChoiceItems(labels, checked) { dialog, which ->
-        dialog.dismiss()
-        selectedSubtitleIndex = if (which == 0) -1 else which - 1
-        applyCaptionToggle()
+    showDarkRadioDialog("Subtitles", labels, checked) { which ->
+      selectedSubtitleIndex = if (which == 0) -1 else which - 1
+      applyCaptionToggle()
+    }
+  }
+
+  private fun showDarkRadioDialog(
+    title: String,
+    labels: Array<String>,
+    checkedIndex: Int,
+    onSelect: (Int) -> Unit
+  ) {
+    val red = Color.parseColor("#E0102A")
+    val textPrimary = Color.parseColor("#F6F2F3")
+    val textMuted = Color.parseColor("#A89DA0")
+    val radioTint = ColorStateList(
+      arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+      intArrayOf(red, textMuted)
+    )
+
+    val container = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(dp(20), dp(18), dp(20), dp(12))
+      background = roundedBg("#1C1517", "#33F6F2F3", 20)
+    }
+
+    val titleView = TextView(this).apply {
+      text = title
+      setTextColor(textPrimary)
+      textSize = 17f
+      typeface = Typeface.DEFAULT_BOLD
+      setPadding(dp(4), 0, dp(4), dp(10))
+    }
+    container.addView(titleView)
+
+    val listLayout = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+    }
+    val scroll = ScrollView(this).apply {
+      addView(listLayout)
+    }
+    container.addView(
+      scroll,
+      LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+    )
+
+    val dialog = AlertDialog.Builder(this)
+      .setView(container)
+      .create()
+
+    labels.forEachIndexed { idx, label ->
+      val selected = idx == checkedIndex
+      val row = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(46)
+        setPadding(dp(8), dp(4), dp(12), dp(4))
+        val rowBg = if (selected) {
+          roundedBg("#2EE0102A", "#66E0102A", 12)
+        } else {
+          roundedBg("#00000000", "#00000000", 12)
+        }
+        background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#2EFFFFFF")), rowBg, null)
+        setOnClickListener {
+          dialog.dismiss()
+          onSelect(idx)
+        }
       }
-      .setNegativeButton("Cancel", null)
-      .show()
+      val radio = RadioButton(this).apply {
+        isChecked = selected
+        isClickable = false
+        isFocusable = false
+        buttonTintList = radioTint
+      }
+      val labelView = TextView(this).apply {
+        text = label
+        setTextColor(if (selected) textPrimary else textMuted)
+        textSize = 14f
+        typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+          marginStart = dp(8)
+        }
+      }
+      row.addView(radio)
+      row.addView(labelView)
+      listLayout.addView(
+        row,
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+          bottomMargin = dp(4)
+        }
+      )
+    }
+
+    val footer = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.END
+      setPadding(0, dp(8), 0, 0)
+    }
+    val cancelBtn = TextView(this).apply {
+      text = "Cancel"
+      setTextColor(red)
+      textSize = 14f
+      typeface = Typeface.DEFAULT_BOLD
+      gravity = Gravity.CENTER
+      minimumHeight = dp(40)
+      setPadding(dp(16), dp(6), dp(16), dp(6))
+      val base = roundedBg("#00000000", "#00000000", 10)
+      background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#33E0102A")), base, null)
+      attachPressScale(this)
+      setOnClickListener { dialog.dismiss() }
+    }
+    footer.addView(cancelBtn)
+    container.addView(footer)
+
+    dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    dialog.show()
+    val maxHeight = (resources.displayMetrics.heightPixels * 0.82f).toInt()
+    val desiredWidth = minOf(dp(420), (resources.displayMetrics.widthPixels * 0.86f).toInt())
+    dialog.window?.setLayout(desiredWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
+    scroll.post {
+      if (container.height > maxHeight) {
+        dialog.window?.setLayout(desiredWidth, maxHeight)
+      }
+    }
   }
 
   private fun applyCaptionToggle() {
@@ -930,6 +1043,73 @@ class PlayerActivity : AppCompatActivity() {
 
   private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+  /** Presentation-only styling for Media3 PlayerView controls (zero playback logic change). */
+  private fun styleMedia3Controller() {
+    val red = Color.parseColor("#E0102A")
+    val textPrimary = Color.parseColor("#F6F2F3")
+    val textMuted = Color.parseColor("#A89DA0")
+
+    playerView.findViewById<View>(androidx.media3.ui.R.id.exo_controls_background)?.background =
+      GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(Color.argb(175, 0, 0, 0), Color.argb(48, 0, 0, 0), Color.argb(215, 0, 0, 0))
+      )
+
+    playerView.findViewById<View>(androidx.media3.ui.R.id.exo_bottom_bar)?.background =
+      GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(Color.TRANSPARENT, Color.argb(190, 15, 11, 12), Color.argb(235, 0, 0, 0))
+      )
+
+    playerView.findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.apply {
+      setPlayedColor(red)
+      setScrubberColor(red)
+      setBufferedColor(Color.parseColor("#73F6F2F3"))
+      setUnplayedColor(Color.parseColor("#33F6F2F3"))
+    }
+
+    playerView.findViewById<TextView>(androidx.media3.ui.R.id.exo_position)?.setTextColor(textPrimary)
+    playerView.findViewById<TextView>(androidx.media3.ui.R.id.exo_duration)?.setTextColor(textMuted)
+
+    playerView.findViewById<ImageButton>(androidx.media3.ui.R.id.exo_play_pause)?.apply {
+      val circle = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(red)
+        setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+      }
+      background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#40FFFFFF")), circle, null)
+      imageTintList = ColorStateList.valueOf(Color.WHITE)
+      attachPressScale(this)
+    }
+
+    val iconTint = ColorStateList.valueOf(textPrimary)
+    listOf(
+      androidx.media3.ui.R.id.exo_prev,
+      androidx.media3.ui.R.id.exo_next,
+      androidx.media3.ui.R.id.exo_subtitle,
+      androidx.media3.ui.R.id.exo_settings,
+      androidx.media3.ui.R.id.exo_fullscreen,
+      androidx.media3.ui.R.id.exo_overflow_show,
+      androidx.media3.ui.R.id.exo_overflow_hide,
+    ).forEach { id ->
+      playerView.findViewById<ImageButton>(id)?.let { btn ->
+        btn.imageTintList = iconTint
+        attachPressScale(btn)
+      }
+    }
+  }
+
+  private fun attachPressScale(view: View) {
+    view.setOnTouchListener { v, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(100L).start()
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+          v.animate().scaleX(1f).scaleY(1f).setDuration(160L).start()
+      }
+      false
+    }
+  }
+
   private fun roundedBg(fillHex: String, strokeHex: String, radiusDp: Int) = GradientDrawable().apply {
     setColor(Color.parseColor(fillHex))
     setStroke(dp(1), Color.parseColor(strokeHex))
@@ -938,14 +1118,18 @@ class PlayerActivity : AppCompatActivity() {
 
   private fun makePillButton(text: String, onClick: () -> Unit) = TextView(this).apply {
     this.text = text
-    setTextColor(Color.WHITE)
+    setTextColor(Color.parseColor("#F6F2F3"))
     textSize = 12f
     typeface = Typeface.DEFAULT_BOLD
-    setPadding(dp(10), dp(6), dp(10), dp(6))
-    background = roundedBg("#B8141418", "#33FFFFFF", 20)
+    gravity = Gravity.CENTER
+    minimumHeight = dp(36)
+    setPadding(dp(12), dp(6), dp(12), dp(6))
+    val base = roundedBg("#CC0F0B0C", "#33F6F2F3", 18)
+    background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#2EFFFFFF")), base, null)
     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
       marginStart = dp(6)
     }
+    attachPressScale(this)
     setOnClickListener { onClick() }
   }
 
@@ -954,11 +1138,15 @@ class PlayerActivity : AppCompatActivity() {
     setTextColor(Color.WHITE)
     textSize = 12f
     typeface = Typeface.DEFAULT_BOLD
-    setPadding(dp(14), dp(8), dp(14), dp(8))
-    background = roundedBg("#E50914", "#00FFFFFF", 10)
+    gravity = Gravity.CENTER
+    minimumHeight = dp(40)
+    setPadding(dp(16), dp(8), dp(16), dp(8))
+    val base = roundedBg("#E0102A", "#33FFFFFF", 12)
+    background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#B80C22")), base, null)
     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
       marginEnd = dp(8)
     }
+    attachPressScale(this)
     setOnClickListener { onClick() }
   }
 

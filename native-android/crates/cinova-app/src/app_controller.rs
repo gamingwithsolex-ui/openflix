@@ -1794,6 +1794,27 @@ impl AppState {
         }
     }
 
+    fn details_has_saved_resume(&self, owner: &str, media_type: MediaType, id: i64, season: i32) -> bool {
+        let target_ep = if media_type == MediaType::Tv {
+            self.storage
+                .get_continue_watching(owner, 24)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|cw| cw.id == id && cw.media_type == MediaType::Tv)
+                .filter(|cw| cw.season.unwrap_or(1) == season)
+                .and_then(|cw| cw.episode)
+                .unwrap_or(1)
+        } else {
+            1
+        };
+        let prog_key = progress_entry_key(media_type, id, Some(season), Some(target_ep));
+        self.storage
+            .get_progress_for_key(owner, &prog_key)
+            .ok()
+            .flatten()
+            .is_some_and(|p| !p.completed && p.current_time > 5.0)
+    }
+
     fn open_details_flow(&mut self, media_type: MediaType, id: i64, details_token: u64) {
         if !self.overlay_guards.details.is_current(details_token) {
             return;
@@ -1818,6 +1839,7 @@ impl AppState {
         }
 
         let in_list_init = wl.contains(&key_str);
+        let has_resume_init = self.details_has_saved_resume(&owner, media_type, id, 1);
         let guards_open = self.overlay_guards.clone();
         self.post_ui(move |ui| {
             if !guards_open.details.is_current(details_token) {
@@ -1832,6 +1854,7 @@ impl AppState {
             ui.set_details_title(SharedString::from(init_title));
             ui.set_details_overview(SharedString::from(init_overview));
             ui.set_details_in_list(in_list_init);
+            ui.set_details_has_resume(has_resume_init);
             ui.set_details_stream_loading(true);
             ui.set_details_stream_ready(false);
             ui.set_details_stream_status(SharedString::from("Resolving Server 1 direct stream..."));
@@ -2134,12 +2157,14 @@ impl AppState {
             })
             .collect();
 
+        let has_resume = self.details_has_saved_resume(&owner, MediaType::Tv, details.item.id, season_num);
         let guards_ep = self.overlay_guards.clone();
         self.post_ui(move |ui| {
             if !guards_ep.details.is_current(details_token) {
                 return;
             }
             ui.set_details_active_season(season_num);
+            ui.set_details_has_resume(has_resume);
             ui.set_details_episodes(vec_to_model(ep_cards, SendEpisodeCard::into_slint));
         });
     }
@@ -4490,6 +4515,22 @@ async fn handle_platform_event(state: &mut AppState, pev: PlatformEvent) {
         }
         PlatformEvent::PlayerClosed => {
             state.refresh_user_library_ui();
+            if let Some(details_token) = state.overlay_guards.details.current_if_open()
+                && let Some(ref details) = state.active_details
+            {
+                let has_resume = state.details_has_saved_resume(
+                    &state.owner_key(),
+                    details.item.media_type,
+                    details.item.id,
+                    state.active_season,
+                );
+                let guards = state.overlay_guards.clone();
+                state.post_ui(move |ui| {
+                    if guards.details.is_current(details_token) {
+                        ui.set_details_has_resume(has_resume);
+                    }
+                });
+            }
         }
         PlatformEvent::RequestDubSwitch {
             tmdb_id,

@@ -2,9 +2,11 @@ package com.cinova.app
 
 import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -142,25 +144,25 @@ class EmbedPlayerActivity : AppCompatActivity() {
     topBar = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(12), dp(8), dp(12), dp(8))
+      setPadding(dp(14), dp(14), dp(14), dp(12))
       background = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(Color.parseColor("#D9000000"), Color.parseColor("#88000000"), Color.TRANSPARENT)
+        intArrayOf(Color.argb(230, 0, 0, 0), Color.argb(128, 0, 0, 0), Color.TRANSPARENT)
       )
     }
 
-    val backBtn = makePillButton("Back", "#26FFFFFF", "#FFFFFFFF") {
+    val backBtn = makePillButton("← Back", "#CC0F0B0C", "#F6F2F3", "#33F6F2F3") {
       if (customView != null) exitCustomFullscreen() else finish()
     }
     topBar.addView(backBtn)
 
     val titleCol = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
-      setPadding(dp(10), 0, dp(10), 0)
+      setPadding(dp(12), 0, dp(10), 0)
     }
     val titleView = TextView(this).apply {
       text = titleStr
-      setTextColor(Color.WHITE)
+      setTextColor(Color.parseColor("#F6F2F3"))
       textSize = 14f
       typeface = Typeface.DEFAULT_BOLD
       maxLines = 1
@@ -170,7 +172,7 @@ class EmbedPlayerActivity : AppCompatActivity() {
     if (subtitleStr.isNotBlank()) {
       val subView = TextView(this).apply {
         text = subtitleStr
-        setTextColor(Color.parseColor("#CCFFFFFF"))
+        setTextColor(Color.parseColor("#A89DA0"))
         textSize = 11f
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
@@ -203,7 +205,8 @@ class EmbedPlayerActivity : AppCompatActivity() {
     loadingBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
       isIndeterminate = false
       max = 100
-      progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#E50914"))
+      progressTintList = ColorStateList.valueOf(Color.parseColor("#E0102A"))
+      progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#26F6F2F3"))
       visibility = View.GONE
     }
     rootLayout.addView(
@@ -212,15 +215,22 @@ class EmbedPlayerActivity : AppCompatActivity() {
     )
 
     errorText = TextView(this).apply {
-      setTextColor(Color.WHITE)
+      setTextColor(Color.parseColor("#F6F2F3"))
       textSize = 14f
       gravity = Gravity.CENTER
-      setPadding(dp(24), dp(24), dp(24), dp(24))
+      setPadding(dp(24), dp(20), dp(24), dp(20))
+      background = GradientDrawable().apply {
+        cornerRadius = dp(16).toFloat()
+        setColor(Color.parseColor("#EB0F0B0C"))
+        setStroke(dp(1), Color.parseColor("#33F6F2F3"))
+      }
       visibility = View.GONE
     }
     rootLayout.addView(
       errorText,
-      FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+      FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+        setMargins(dp(24), 0, dp(24), 0)
+      }
     )
 
     fullscreenContainer = FrameLayout(this).apply {
@@ -233,18 +243,35 @@ class EmbedPlayerActivity : AppCompatActivity() {
     )
   }
 
-  private fun makePillButton(label: String, bgHex: String, fgHex: String, onClick: () -> Unit): TextView {
+  private fun makePillButton(
+    label: String,
+    bgHex: String,
+    fgHex: String,
+    strokeHex: String = "#33F6F2F3",
+    onClick: () -> Unit
+  ): TextView {
     val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
     return TextView(this).apply {
       text = label
       setTextColor(Color.parseColor(fgHex))
       textSize = 11.5f
       typeface = Typeface.DEFAULT_BOLD
-      setPadding(dp(12), dp(7), dp(12), dp(7))
-      background = GradientDrawable().apply {
-        cornerRadius = dp(16).toFloat()
+      gravity = Gravity.CENTER
+      minimumHeight = dp(36)
+      setPadding(dp(13), dp(7), dp(13), dp(7))
+      val base = GradientDrawable().apply {
+        cornerRadius = dp(18).toFloat()
         setColor(Color.parseColor(bgHex))
-        setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+        setStroke(dp(1), Color.parseColor(strokeHex))
+      }
+      background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#33FFFFFF")), base, null)
+      setOnTouchListener { v, event ->
+        when (event.actionMasked) {
+          MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(100L).start()
+          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+            v.animate().scaleX(1f).scaleY(1f).setDuration(160L).start()
+        }
+        false
       }
       setOnClickListener { onClick() }
     }
@@ -257,8 +284,9 @@ class EmbedPlayerActivity : AppCompatActivity() {
       val active = idx == activeIndex
       val chip = makePillButton(
         label = item.name,
-        bgHex = if (active) "#E50914" else "#26FFFFFF",
-        fgHex = "#FFFFFF"
+        bgHex = if (active) "#E0102A" else "#CC0F0B0C",
+        fgHex = "#F6F2F3",
+        strokeHex = if (active) "#4DFFFFFF" else "#33F6F2F3"
       ) {
         if (idx != activeIndex) {
           selectServer(idx)

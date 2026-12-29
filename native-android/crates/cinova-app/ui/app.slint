@@ -235,6 +235,7 @@ export component MainWindow inherits Window {
     in-out property <string> details-genres: "";
     in-out property <string> details-overview: "";
     in-out property <bool> details-in-list: false;
+    in-out property <bool> details-has-resume: false;
     in-out property <bool> details-has-backdrop: false;
     in-out property <image> details-backdrop-img;
     in-out property <bool> details-has-trailer: false;
@@ -703,6 +704,7 @@ export component MainWindow inherits Window {
             genres-label: root.details-genres;
             overview: root.details-overview;
             in-list: root.details-in-list;
+            has-resume: root.details-has-resume;
             has-backdrop: root.details-has-backdrop;
             backdrop-img: root.details-backdrop-img;
             has-trailer: root.details-has-trailer;
@@ -865,7 +867,7 @@ export component MainWindow inherits Window {
             y: 0px;
             width: parent.width;
             safe-top: root.safe-top;
-            top-color: root.details-open ? #000000CC : CinovaTheme.black;
+            top-color: CinovaTheme.black;
         }
 
         if root.about-open: Rectangle {
