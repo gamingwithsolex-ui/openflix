@@ -20,6 +20,7 @@ import {
   inspectCinovaAppRequest,
   isUpdateEnforcementExemptPath,
   LATEST_ANDROID_APP_VERSION,
+  resolveAndroidUpdatePolicy,
   shouldRedirectAppDownloadToChromeApk,
 } from '../shared/appUpdatePolicy.mjs';
 import { createLocalD1Database } from './sqliteD1.mjs';
@@ -509,7 +510,8 @@ export function createServer({
         res.end(req.method === 'HEAD' ? undefined : await wrapRes.text());
         return;
       }
-      if (shouldRedirectAppDownloadToChromeApk(req, url.pathname)) {
+      const updatePolicy = resolveAndroidUpdatePolicy(process.env);
+      if (shouldRedirectAppDownloadToChromeApk(req, url.pathname, updatePolicy.minVersion)) {
         res.writeHead(302, {
           Location: '/cinova.apk',
           'Cache-Control': 'no-store, no-cache, must-revalidate, private',
@@ -518,9 +520,12 @@ export function createServer({
         return;
       }
       if (!isUpdateEnforcementExemptPath(url.pathname)) {
-        const appStatus = inspectCinovaAppRequest(req);
+        const appStatus = inspectCinovaAppRequest(req, updatePolicy);
         if (appStatus.isBlocked) {
-          const blockedRes = buildLegacyAppBlockedHtmlResponse({ appStatus });
+          const blockedRes = buildLegacyAppBlockedHtmlResponse({
+            appStatus,
+            message: updatePolicy.message,
+          });
           const outHeaders = {};
           blockedRes.headers.forEach((value, key) => {
             outHeaders[key] = value;

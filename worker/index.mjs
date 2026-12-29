@@ -10,6 +10,7 @@ import {
   inspectCinovaAppRequest,
   isUpdateEnforcementExemptPath,
   LATEST_ANDROID_APP_VERSION,
+  resolveAndroidUpdatePolicy,
   shouldRedirectAppDownloadToChromeApk,
 } from '../shared/appUpdatePolicy.mjs';
 import {
@@ -238,7 +239,9 @@ export default {
       return handleDynamicSitemap(request, env, edgeCache, ctx);
     }
 
-    if (shouldRedirectAppDownloadToChromeApk(request, url.pathname)) {
+    const updatePolicy = resolveAndroidUpdatePolicy(env);
+
+    if (shouldRedirectAppDownloadToChromeApk(request, url.pathname, updatePolicy.minVersion)) {
       return new Response(null, {
         status: 302,
         headers: {
@@ -249,9 +252,12 @@ export default {
     }
 
     if (!isUpdateEnforcementExemptPath(url.pathname)) {
-      const appStatus = inspectCinovaAppRequest(request);
+      const appStatus = inspectCinovaAppRequest(request, updatePolicy);
       if (appStatus.isBlocked) {
-        return buildLegacyAppBlockedHtmlResponse({ appStatus });
+        return buildLegacyAppBlockedHtmlResponse({
+          appStatus,
+          message: updatePolicy.message,
+        });
       }
     }
 

@@ -3,6 +3,42 @@ export const LATEST_ANDROID_VERSION_CODE = 7;
 export const MIN_SUPPORTED_ANDROID_APP_VERSION = '1.4.2';
 export const MIN_SUPPORTED_ANDROID_VERSION_CODE = 6;
 
+export const NEW_YEAR_2027_UPDATE_MESSAGE =
+  'Happy New Year 2027! 🎉 CINOVA 1.5.0 is here with a fresh new look. Please update to keep watching. Wishing you a wonderful year full of great movies and shows. From the developer of CINOVA';
+
+export const ANDROID_150_GATE_CONFIG = {
+  enabled: false,
+  minVersion: '1.5.0',
+  minVersionCode: 8,
+  latestVersion: '1.5.0',
+  latestVersionCode: 8,
+  message: NEW_YEAR_2027_UPDATE_MESSAGE,
+  enforceOnVersionEndpoint: true,
+};
+
+/**
+ * Resolves the active Android update policy from environment flags.
+ * Stays on the existing 1.4.2/1.4.3 defaults unless `ANDROID_150_UPDATE_GATE === "true"`.
+ */
+export function resolveAndroidUpdatePolicy(env = {}) {
+  const flag = String(env?.ANDROID_150_UPDATE_GATE || '').trim().toLowerCase();
+  if (flag === 'true') {
+    return {
+      ...ANDROID_150_GATE_CONFIG,
+      enabled: true,
+    };
+  }
+  return {
+    enabled: false,
+    minVersion: MIN_SUPPORTED_ANDROID_APP_VERSION,
+    minVersionCode: MIN_SUPPORTED_ANDROID_VERSION_CODE,
+    latestVersion: LATEST_ANDROID_APP_VERSION,
+    latestVersionCode: LATEST_ANDROID_VERSION_CODE,
+    message: null,
+    enforceOnVersionEndpoint: false,
+  };
+}
+
 export const THIRD_PARTY_ANDROID_BROWSER_RE =
   /EdgA|SamsungBrowser|OPR|Firefox|DuckDuckGo|Brave|UCBrowser|YaBrowser|Vivaldi|MiuiBrowser|Kiwi|XiaoMi|Puffin|Whale|Focus/i;
 
@@ -79,12 +115,16 @@ export function isUpdateEnforcementExemptPath(pathname = '/') {
  * hits `/download` inside its WebView — redirecting to `/cinova.apk` triggers Android `DownloadListener`
  * (`openExternalBrowser`), launching Chrome directly instead of rendering `/download` inside the app.
  */
-export function shouldRedirectAppDownloadToChromeApk(requestOrHeaders, pathname = '/') {
+export function shouldRedirectAppDownloadToChromeApk(
+  requestOrHeaders,
+  pathname = '/',
+  minVersion = MIN_SUPPORTED_ANDROID_APP_VERSION
+) {
   if (!isDownloadRoutePath(pathname)) return false;
   const ua = readHeader(requestOrHeaders, 'user-agent');
   const match = ua.match(/\bCinovaApp\/(\d+\.\d+(?:\.\d+)?)/i);
   if (!match) return false;
-  const cmp = compareAppVersions(match[1], MIN_SUPPORTED_ANDROID_APP_VERSION);
+  const cmp = compareAppVersions(match[1], minVersion);
   return cmp !== null && cmp < 0;
 }
 
@@ -93,6 +133,8 @@ export function inspectCinovaAppRequest(
   {
     minVersion = MIN_SUPPORTED_ANDROID_APP_VERSION,
     minVersionCode = MIN_SUPPORTED_ANDROID_VERSION_CODE,
+    latestVersion = LATEST_ANDROID_APP_VERSION,
+    latestVersionCode = LATEST_ANDROID_VERSION_CODE,
   } = {}
 ) {
   const ua = readHeader(requestOrHeaders, 'user-agent');
@@ -116,8 +158,8 @@ export function inspectCinovaAppRequest(
     currentVersionCode,
     minVersion,
     minVersionCode,
-    latestVersion: LATEST_ANDROID_APP_VERSION,
-    latestVersionCode: LATEST_ANDROID_VERSION_CODE,
+    latestVersion,
+    latestVersionCode,
   };
 
   if (currentVersionCode !== null || currentVersion) {
@@ -163,12 +205,20 @@ export function inspectCinovaAppRequest(
   return base;
 }
 
-export function buildLegacyAppBlockedPayload(appStatus = {}) {
+export function buildLegacyAppBlockedPayload(appStatus = {}, { message = null } = {}) {
   const minVersion = appStatus.minVersion || MIN_SUPPORTED_ANDROID_APP_VERSION;
   const latestVersion = appStatus.latestVersion || LATEST_ANDROID_APP_VERSION;
   const currentLabel = appStatus.currentVersion ? `v${appStatus.currentVersion}` : 'an older version';
+  const customMessage =
+    typeof message === 'string' && message.trim()
+      ? message.trim()
+      : typeof appStatus.message === 'string' && appStatus.message.trim()
+        ? appStatus.message.trim()
+        : null;
   return {
-    error: `CINOVA ${currentLabel} is no longer supported. Update to v${latestVersion} to continue using the app.`,
+    error:
+      customMessage ||
+      `CINOVA ${currentLabel} is no longer supported. Update to v${latestVersion} to continue using the app.`,
     code: 'APP_UPDATE_REQUIRED',
     updateRequired: true,
     isLegacy: true,
@@ -183,7 +233,11 @@ export function buildLegacyAppBlockedPayload(appStatus = {}) {
   };
 }
 
-export function buildLegacyAppBlockedApiResponse({ appStatus = {}, corsHeaders = {} } = {}) {
+export function buildLegacyAppBlockedApiResponse({
+  appStatus = {},
+  corsHeaders = {},
+  message = null,
+} = {}) {
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store, no-cache, must-revalidate, private',
@@ -196,7 +250,7 @@ export function buildLegacyAppBlockedApiResponse({ appStatus = {}, corsHeaders =
   for (const [k, v] of Object.entries(corsHeaders || {})) {
     headers.set(k, v);
   }
-  return new Response(JSON.stringify(buildLegacyAppBlockedPayload(appStatus)), {
+  return new Response(JSON.stringify(buildLegacyAppBlockedPayload(appStatus, { message })), {
     status: 426,
     statusText: 'Upgrade Required',
     headers,
@@ -212,10 +266,14 @@ function escapeHtmlText(str = '') {
     .replace(/'/g, '&#39;');
 }
 
-export function buildLegacyAppBlockedHtmlResponse({ appStatus = {} } = {}) {
-  const payload = buildLegacyAppBlockedPayload(appStatus);
+export function buildLegacyAppBlockedHtmlResponse({ appStatus = {}, message = null } = {}) {
+  const payload = buildLegacyAppBlockedPayload(appStatus, { message });
   const currentVersionLabel = payload.currentVersion ? `v${escapeHtmlText(payload.currentVersion)}` : 'Older App';
   const latestVersionLabel = `v${escapeHtmlText(payload.latestVersion)}`;
+  const bodyCopy =
+    typeof message === 'string' && message.trim()
+      ? escapeHtmlText(message.trim())
+      : `This older version of the CINOVA app is no longer supported on the backend. Tap below to open Chrome and install ${latestVersionLabel}.`;
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -311,7 +369,7 @@ export function buildLegacyAppBlockedHtmlResponse({ appStatus = {} } = {}) {
   <main class="card" data-update-required="true">
     <div class="badge">Update Required</div>
     <h1>Please Update CINOVA (${currentVersionLabel} &rarr; ${latestVersionLabel})</h1>
-    <p>This older version of the CINOVA app is no longer supported on the backend. Tap below to open Chrome and install ${latestVersionLabel}.</p>
+    <p>${bodyCopy}</p>
     <a class="btn-primary" href="/cinova.apk" download="CINOVA-${latestVersionLabel}.apk">Update in Chrome (Download ${latestVersionLabel} APK)</a>
     <button type="button" id="copy-chrome-url" class="btn-secondary" style="cursor:pointer;">Copy Chrome Download Link</button>
     <div class="url-box" id="chrome-url-hint">https://cinova.coderxx.workers.dev/download</div>

@@ -2,10 +2,7 @@ import {
   buildLegacyAppBlockedApiResponse,
   inspectCinovaAppRequest,
   isUpdateEnforcementExemptPath,
-  LATEST_ANDROID_APP_VERSION,
-  LATEST_ANDROID_VERSION_CODE,
-  MIN_SUPPORTED_ANDROID_APP_VERSION,
-  MIN_SUPPORTED_ANDROID_VERSION_CODE,
+  resolveAndroidUpdatePolicy,
 } from './appUpdatePolicy.mjs';
 import { verifyFirebaseIdToken } from './firebaseAuthVerifier.mjs';
 import {
@@ -2289,6 +2286,8 @@ export function createApiHandler({
 
     try {
       // Health & App Update Enforcement Policy
+      const updatePolicy = resolveAndroidUpdatePolicy(secrets);
+
       if (request.method === 'GET' && url.pathname === '/api/health') {
         return jsonResponse(
           {
@@ -2298,8 +2297,8 @@ export function createApiHandler({
             ),
             playbackAuthorized: true,
             databaseReady: Boolean(db),
-            minAndroidVersion: MIN_SUPPORTED_ANDROID_APP_VERSION,
-            latestAndroidVersion: LATEST_ANDROID_APP_VERSION,
+            minAndroidVersion: updatePolicy.minVersion,
+            latestAndroidVersion: updatePolicy.latestVersion,
           },
           200,
           {},
@@ -2308,13 +2307,20 @@ export function createApiHandler({
       }
 
       if (request.method === 'GET' && url.pathname === '/api/app/version') {
-        const appStatus = inspectCinovaAppRequest(request);
+        const appStatus = inspectCinovaAppRequest(request, updatePolicy);
+        if (updatePolicy.enforceOnVersionEndpoint && appStatus.isBlocked) {
+          return buildLegacyAppBlockedApiResponse({
+            appStatus,
+            corsHeaders,
+            message: updatePolicy.message,
+          });
+        }
         return jsonResponse(
           {
-            minVersion: MIN_SUPPORTED_ANDROID_APP_VERSION,
-            minVersionCode: MIN_SUPPORTED_ANDROID_VERSION_CODE,
-            latestVersion: LATEST_ANDROID_APP_VERSION,
-            latestVersionCode: LATEST_ANDROID_VERSION_CODE,
+            minVersion: updatePolicy.minVersion,
+            minVersionCode: updatePolicy.minVersionCode,
+            latestVersion: updatePolicy.latestVersion,
+            latestVersionCode: updatePolicy.latestVersionCode,
             downloadUrl: 'https://cinova.coderxx.workers.dev/download',
             apkUrl: 'https://cinova.coderxx.workers.dev/cinova.apk',
             client: appStatus,
@@ -2325,9 +2331,13 @@ export function createApiHandler({
         );
       }
 
-      const appStatus = inspectCinovaAppRequest(request);
+      const appStatus = inspectCinovaAppRequest(request, updatePolicy);
       if (appStatus.isBlocked && !isUpdateEnforcementExemptPath(url.pathname)) {
-        return buildLegacyAppBlockedApiResponse({ appStatus, corsHeaders });
+        return buildLegacyAppBlockedApiResponse({
+          appStatus,
+          corsHeaders,
+          message: updatePolicy.message,
+        });
       }
 
       if (
