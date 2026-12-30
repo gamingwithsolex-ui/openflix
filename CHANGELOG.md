@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-30
+- `shared/movieboxProvider.mjs`, `shared/apiHandlers.mjs`, `relay/server.mjs`, `.github/workflows/server1-canary.yml`, `tests/movieboxHost.test.mjs`: Fixed Server 1 returning only the 23s notice clip (`freeNum: 0`) by sending `seep=all`, `streamSignType=1`, `supportCodecs[h264]=1`, and `x-fetch-thief1: everyday1\u00A0` on `/subject/play` (tried before `/subject/download`), upgrading `extractH5PlayHeadersFromBundle` to parse ternary + spread header definitions (`const s=o?DS:Ng`), bumping cache keys (`moviebox-resolved/v9`, `relay:resolve:v8`), and upgrading `server1-canary.yml` to open/update/auto-close a `server1-alert` GitHub Issue (plus optional `CANARY_WEBHOOK_URL`) on outage/recovery.
+
 - 2026-12-14 (`shared/apiHandlers.mjs`, `src/components/DownloadAppPage.jsx`, `tests/cinova.test.mjs`): Removed `sandbox` from `viduki` (Server 3), `vidfast` (Server 4), and `vidbackup` (Server 5) in `PROVIDER_CAPABILITIES` so embed players that block sandboxed iframes play normally under `installPlayerAdGuard`.
 
 - 2026-12-14 (`shared/apiHandlers.mjs`, `src/components/TrailerPlayer.jsx`, `tests/cinova.test.mjs`): Fixed `Server 1` HTML5 failover & chunk latency — restricted `TrailerPlayer.jsx`'s iframe `createServerFailoverWatchdog` strictly to `mode === 'iframe'` so HTML5 `<VideoPlayer>` is never aborted by the `8.5s` iframe boot timer, reduced `DEFAULT_MEDIA_CHUNK_BYTES` from `4 MB` to `1 MB`, and removed unconditional Render double-hop for `bcdnxw.*` so Cloudflare Workers stream CDN ranges directly first (falling back to Render only on `403/427/428/429`/`5xx`).

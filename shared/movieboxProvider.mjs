@@ -968,6 +968,7 @@ function resolveH5Host(origin = '') {
 const MOVIEBOX_H5_DEFAULT_PLAY_HEADERS = Object.freeze({
   'x-fetc-url': 'h5sec\u00A0',
   'x-fetch-thief': 'everyday\u00A0',
+  'x-fetch-thief1': 'everyday1\u00A0',
   'X-No-High-Risk-Restrict': '0',
 });
 const MOVIEBOX_H5_PLAY_HEADER_ENDPOINTS = new Set([
@@ -995,9 +996,39 @@ function isSafeHeaderValue(val) {
   return typeof val === 'string' && val.length > 0 && val.length <= 80 && !/[\r\n\0]/.test(val);
 }
 
+function readSafeObjectLiteralHeaders(jsText, varName, depth = 0) {
+  if (!varName || depth > 2) return {};
+  const escaped = varName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const objMatch = jsText.match(
+    new RegExp(`(?:const|let|var|,)\\s*${escaped}\\s*=\\s*\\{([^{}]{1,500})\\}`)
+  );
+  if (!objMatch) return {};
+  const body = objMatch[1];
+  const out = {};
+
+  // Resolve simple 1-level object spreads (`...baseObj`) without eval.
+  const spreadRe = /\.\.\.([A-Za-z_$][A-Za-z0-9_$]{0,24})/g;
+  let sm;
+  while ((sm = spreadRe.exec(body)) !== null) {
+    Object.assign(out, readSafeObjectLiteralHeaders(jsText, sm[1], depth + 1));
+  }
+
+  const pairRe = /["'](x-[a-z0-9-]{1,40})["']\s*:\s*["']([^"'\r\n]{1,120})["']/gi;
+  let m;
+  while ((m = pairRe.exec(body)) !== null) {
+    const key = m[1].toLowerCase();
+    const val = decodeSafeJsHeaderValue(m[2]);
+    if (MOVIEBOX_H5_HEADER_NAME_RE.test(key) && isSafeHeaderValue(val)) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
 /**
  * Safely extracts H5 playback gate headers (`x-*`) from MovieBox's videoPlayPage JS bundle
- * without evaluating remote code.
+ * without evaluating remote code. Supports both direct `Object.entries(xS)` and ternary
+ * spread form `const s = o ? DS : Ng; for (const [i, a] of Object.entries(s))`.
  */
 export function extractH5PlayHeadersFromBundle(jsText = '') {
   if (typeof jsText !== 'string' || !jsText || jsText.length > MOVIEBOX_H5_MAX_BUNDLE_CHARS) {
@@ -1007,22 +1038,18 @@ export function extractH5PlayHeadersFromBundle(jsText = '') {
   const parsed = {};
   const playIdx = jsText.indexOf('/wefeed-h5api-bff/subject/play');
   if (playIdx >= 0) {
-    const windowSlice = jsText.slice(playIdx, Math.min(jsText.length, playIdx + 420));
+    const windowSlice = jsText.slice(playIdx, Math.min(jsText.length, playIdx + 480));
     const refMatch = windowSlice.match(/Object\.entries\(([A-Za-z_$][A-Za-z0-9_$]{0,24})\)/);
     if (refMatch) {
-      const varName = refMatch[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const objMatch = jsText.match(new RegExp(`(?:const|let|var|,)\\s*${varName}\\s*=\\s*\\{([^{}]{1,400})\\}`));
-      if (objMatch) {
-        const pairRe = /["'](x-[a-z0-9-]{1,40})["']\s*:\s*["']([^"'\r\n]{1,120})["']/gi;
-        let m;
-        while ((m = pairRe.exec(objMatch[1])) !== null) {
-          const key = m[1].toLowerCase();
-          const val = decodeSafeJsHeaderValue(m[2]);
-          if (MOVIEBOX_H5_HEADER_NAME_RE.test(key) && isSafeHeaderValue(val)) {
-            parsed[key] = val;
-          }
-        }
+      let targetVar = refMatch[1];
+      const escapedTarget = targetVar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const ternaryMatch = windowSlice.match(
+        new RegExp(`(?:const|let|var)\\s+${escapedTarget}\\s*=\\s*[A-Za-z_$][A-Za-z0-9_$]{0,24}\\s*\\?\\s*([A-Za-z_$][A-Za-z0-9_$]{0,24})\\s*:\\s*([A-Za-z_$][A-Za-z0-9_$]{0,24})`)
+      );
+      if (ternaryMatch) {
+        targetVar = ternaryMatch[1];
       }
+      Object.assign(parsed, readSafeObjectLiteralHeaders(jsText, targetVar));
     }
   }
 
@@ -1501,13 +1528,18 @@ async function resolveMovieBoxH5({
     const dp = String(candidate.detailPath || '');
     const playerReferer = `${session.playerOrigin}/spa/videoPlayPage/movies/${encodeURIComponent(dp || sid)}?id=${encodeURIComponent(sid)}&type=/movie/detail&detailSe=${playSe}&detailEp=${playEp}&lang=en`;
 
-    // Prefer /subject/download because MovieBox H5 /subject/play now serves 23s notice clips
-    // (freeNum: 0 / adUnlockRequired) while /subject/download returns full MP4 streams + captions.
+    // Prefer /subject/play with seep=all (required since 2026-12-30; without it MovieBox H5
+    // returns the 23s notice clip on both /subject/play and /subject/download), and fall back
+    // to /subject/download only if /subject/play returns no playable streams.
     const fetchH5Streams = async (endpoint) => {
+      const extraParams =
+        endpoint === '/subject/play'
+          ? { seep: 'all', streamSignType: '1', 'supportCodecs[h264]': '1' }
+          : {};
       let res = await h5Request({
         endpoint,
         method: 'GET',
-        params: { subjectId: sid, se: playSe, ep: playEp, detailPath: dp },
+        params: { subjectId: sid, se: playSe, ep: playEp, detailPath: dp, ...extraParams },
         token: session.token,
         referer: playerReferer,
         origin: session.playerOrigin,
@@ -1521,7 +1553,7 @@ async function resolveMovieBoxH5({
         res = await h5Request({
           endpoint,
           method: 'GET',
-          params: { subjectId: sid, se: playSe, ep: playEp, detailPath: dp },
+          params: { subjectId: sid, se: playSe, ep: playEp, detailPath: dp, ...extraParams },
           token: session.token,
           referer: playerReferer,
           origin: session.playerOrigin,
@@ -1539,11 +1571,11 @@ async function resolveMovieBoxH5({
       let found = [];
       let saw200 = false;
 
-      const dlRes = await fetchH5Streams('/subject/download');
-      if (dlRes?.status === 200) {
+      const playRes = await fetchH5Streams('/subject/play');
+      if (playRes?.status === 200) {
         saw200 = true;
-        streams = Array.isArray(dlRes.json?.data?.downloads) ? dlRes.json.data.downloads : [];
-        captions = Array.isArray(dlRes.json?.data?.captions) ? dlRes.json.data.captions : [];
+        streams = Array.isArray(playRes.json?.data?.streams) ? playRes.json.data.streams : [];
+        captions = [];
         found = extractStreamsFromSubjectData({
           playStreams: streams,
           mediaType,
@@ -1555,11 +1587,11 @@ async function resolveMovieBoxH5({
       }
 
       if (found.length === 0) {
-        const playRes = await fetchH5Streams('/subject/play');
-        if (playRes?.status === 200) {
+        const dlRes = await fetchH5Streams('/subject/download');
+        if (dlRes?.status === 200) {
           saw200 = true;
-          streams = Array.isArray(playRes.json?.data?.streams) ? playRes.json.data.streams : [];
-          captions = [];
+          streams = Array.isArray(dlRes.json?.data?.downloads) ? dlRes.json.data.downloads : [];
+          captions = Array.isArray(dlRes.json?.data?.captions) ? dlRes.json.data.captions : [];
           found = extractStreamsFromSubjectData({
             playStreams: streams,
             mediaType,

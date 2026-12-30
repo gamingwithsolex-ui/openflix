@@ -1251,7 +1251,7 @@ export function createApiHandler({
     const providerUrl = secrets.STREAM_PROVIDER_URL?.trim();
     if (!providerUrl) {
       if (secrets.MOVIEBOX_ENABLED !== 'false') {
-        const mbCacheKeyUrl = `https://cinova.internal/moviebox-resolved/v2/${mediaType}/${id}/s${resolvedSeason ?? 0}e${resolvedEpisode ?? 0}`;
+        const mbCacheKeyUrl = `https://cinova.internal/moviebox-resolved/v9/${mediaType}/${id}/s${resolvedSeason ?? 0}e${resolvedEpisode ?? 0}`;
         let movieboxResult = null;
 
         if (edgeCache) {
