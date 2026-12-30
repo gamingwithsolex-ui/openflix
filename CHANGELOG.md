@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-30
+- `shared/movieboxProvider.mjs`, `shared/apiHandlers.mjs`, `relay/server.mjs`, `.github/workflows/server1-canary.yml`, `tests/movieboxHost.test.mjs`: Fixed Server 1 returning only the 23s notice clip (`freeNum: 0`) by sending `seep=all`, `streamSignType=1`, `supportCodecs[h264]=1`, and `x-fetch-thief1: everyday1\u00A0` on `/subject/play` (tried before `/subject/download`), upgrading `extractH5PlayHeadersFromBundle` to parse ternary + spread header definitions (`const s=o?DS:Ng`), bumping cache keys (`moviebox-resolved/v9`, `relay:resolve:v8`), and upgrading `server1-canary.yml` to open/update/auto-close a `server1-alert` GitHub Issue (plus optional `CANARY_WEBHOOK_URL`) on outage/recovery.
+
 ## 2026-12-29
 - `public/cinova.apk`, `public/_headers`, `src/components/DownloadAppPage.jsx`, `shared/{appUpdatePolicy,appUpdatePolicyCore}.mjs`, `rust/app-update-policy-rs/{src/port.rs,app_update_policy_rs.node}`, `wrangler.jsonc`, `tests/{cinova,updateGate150}.test.mjs`: Published signed native Android `v1.5.0` (Build `8`, `15,564,865` bytes / `14.8 MB`, v3/v3.1 key rotation), updated `/download` copy and APK headers to `1.5.0`, and enabled `ANDROID_150_UPDATE_GATE=true` blocking all Android versions below `1.5.0` with HTTP `426` and the Happy New Year 2027 message (web browsers unaffected; rollback by setting `ANDROID_150_UPDATE_GATE="false"`).
 - `native-android/crates/cinova-app/ui/app.slint`: Re-added the Saved / My List (`CinovaIconBookmark`) quick button to the top header right beside the Settings icon (with active crimson highlight when `active-tab == "mylist"`) and slightly tightened header button/spacing sizes (`34px` / `6px` gap) so all icons + `Sign In` fit cleanly on `360px` phones (APK not rebuilt).

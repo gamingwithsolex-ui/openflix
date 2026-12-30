@@ -5,12 +5,17 @@ on:
     - cron: '*/30 * * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   canary:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - name: Probe Server 1 Real Playback (/probe?deep=1)
+        id: probe
         env:
           RENDER_RELAY_URL: ${{ vars.MOVIEBOX_API_URL }}
         run: |
@@ -19,10 +24,94 @@ jobs:
           echo "Checking $URL"
           RESPONSE_FILE=$(mktemp)
           STATUS=$(curl -sS --max-time 45 -o "$RESPONSE_FILE" -w "%{http_code}" "$URL" || true)
+          BODY=$(cat "$RESPONSE_FILE")
           echo "HTTP status: $STATUS"
-          cat "$RESPONSE_FILE"
-          echo ""
+          echo "$BODY"
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "body<<EOF"
+            echo "$BODY"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
           if [ "$STATUS" != "200" ]; then
+            echo "ok=false" >> "$GITHUB_OUTPUT"
             echo "::error::Server 1 deep playback canary failed (HTTP $STATUS)"
-            exit 1
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Open or update alert issue on failure (close on recovery)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const ok = '${{ steps.probe.outputs.ok }}' === 'true';
+            const status = '${{ steps.probe.outputs.status }}';
+            const probeUrl = '${{ steps.probe.outputs.url }}';
+            const bodyText = process.env.PROBE_BODY || '';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const label = 'server1-alert';
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              ...context.repo,
+              state: 'open',
+              labels: label,
+              per_page: 5,
+            });
+
+            if (!ok) {
+              try {
+                await github.rest.issues.createLabel({
+                  ...context.repo,
+                  name: label,
+                  color: 'E50914',
+                  description: 'Automated Server 1 playback canary alerts',
+                });
+              } catch {
+                // Label already exists
+              }
+              const msg = `Server 1 deep playback canary failed (**HTTP ${status}**).\n\n- Endpoint: \`${probeUrl}\`\n- Workflow run: ${runUrl}\n\n\`\`\`json\n${bodyText.slice(0, 1500)}\n\`\`\``;
+              if (openIssues.length > 0) {
+                await github.rest.issues.createComment({
+                  ...context.repo,
+                  issue_number: openIssues[0].number,
+                  body: msg,
+                });
+              } else {
+                await github.rest.issues.create({
+                  ...context.repo,
+                  title: 'Server 1 playback canary is failing',
+                  labels: [label],
+                  body: msg,
+                });
+              }
+            } else if (openIssues.length > 0) {
+              for (const issue of openIssues) {
+                await github.rest.issues.createComment({
+                  ...context.repo,
+                  issue_number: issue.number,
+                  body: `Server 1 deep playback canary recovered (**HTTP ${status}**).\n\n- Workflow run: ${runUrl}`,
+                });
+                await github.rest.issues.update({
+                  ...context.repo,
+                  issue_number: issue.number,
+                  state: 'closed',
+                });
+              }
+            }
+        env:
+          PROBE_BODY: ${{ steps.probe.outputs.body }}
+
+      - name: Send optional webhook alert on failure
+        if: steps.probe.outputs.ok != 'true' && env.CANARY_WEBHOOK_URL != ''
+        env:
+          CANARY_WEBHOOK_URL: ${{ secrets.CANARY_WEBHOOK_URL }}
+          PROBE_STATUS: ${{ steps.probe.outputs.status }}
+        run: |
+          curl -fsS --max-time 10 -H "Content-Type: application/json" \
+            -d "{\"content\":\"CINOVA Server 1 canary failed (HTTP ${PROBE_STATUS}). See ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
+            "$CANARY_WEBHOOK_URL" || true
+
+      - name: Fail job when canary failed
+        if: steps.probe.outputs.ok != 'true'
+        run: exit 1

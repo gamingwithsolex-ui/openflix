@@ -152,9 +152,11 @@ test('resolveMovieBoxDirect uses /subject/download streams + inline captions whe
     if (parsed.pathname.endsWith('/subject/download')) {
       const fetcUrl = init?.headers?.['x-fetc-url'] || init?.headers?.['X-Fetc-Url'];
       const fetchThief = init?.headers?.['x-fetch-thief'] || init?.headers?.['X-Fetch-Thief'];
+      const fetchThief1 = init?.headers?.['x-fetch-thief1'] || init?.headers?.['X-Fetch-Thief1'];
       const noRisk = init?.headers?.['X-No-High-Risk-Restrict'] || init?.headers?.['x-no-high-risk-restrict'];
       assert.equal(fetcUrl, 'h5sec\u00A0', 'Must preserve trailing NBSP on x-fetc-url');
       assert.equal(fetchThief, 'everyday\u00A0', 'Must preserve trailing NBSP on x-fetch-thief');
+      assert.equal(fetchThief1, 'everyday1\u00A0', 'Must preserve trailing NBSP on x-fetch-thief1');
       assert.equal(noRisk, '0', 'Must send X-No-High-Risk-Restrict: 0');
       return new Response(
         JSON.stringify({
@@ -233,7 +235,63 @@ test('resolveMovieBoxDirect uses /subject/download streams + inline captions whe
     ['en', 'ar']
   );
   assert.ok(!calledPaths.some((p) => p.endsWith('/subject/caption')), 'Should reuse inline /subject/download captions');
-  assert.ok(!calledPaths.some((p) => p.endsWith('/subject/play')), 'Should not need /subject/play when /subject/download succeeds');
+  assert.ok(calledPaths.some((p) => p.endsWith('/subject/play')), 'Should try /subject/play?seep=all first');
+  assert.ok(calledPaths.indexOf('/wefeed-h5api-bff/subject/play') < calledPaths.indexOf('/wefeed-h5api-bff/subject/download'));
+});
+
+test('resolveMovieBoxDirect sends seep=all on /subject/play and returns full streams without hitting /subject/download', async () => {
+  const called = [];
+  const mockFetch = async (url, init = {}) => {
+    const parsed = new URL(String(url));
+    called.push({ path: parsed.pathname, seep: parsed.searchParams.get('seep'), headers: init.headers || {} });
+    if (parsed.pathname.endsWith('/media-player/get-domain')) {
+      return new Response(JSON.stringify({ code: 0, data: 'https://mzfi.me/' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'x-user': JSON.stringify({ token: 'tok-seep' }) },
+      });
+    }
+    if (parsed.pathname.endsWith('/subject/search')) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            items: [{ subjectId: '7976741359531216672', detailPath: 'the-matrix-WVUBuQIyfv9', title: 'The Matrix', releaseDate: '1999-03-31', subjectType: 1, hasResource: true }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (parsed.pathname.endsWith('/subject/play')) {
+      const ok =
+        parsed.searchParams.get('seep') === 'all' &&
+        init.headers?.['x-fetch-thief1'] === 'everyday1\u00A0';
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            streams: ok
+              ? [{ id: 's1080', format: 'MP4', resolutions: '1080', codecName: 'h264', duration: 8180, url: 'https://bcdnxw.hakunaymatata.com/resource/matrix1080.mp4' }]
+              : [{ id: '1', format: 'MP4', resolutions: '', codecName: 'h264', duration: 23, url: 'https://macdn.aoneroom.com/other/2026/10/10/80da52722ee7de7a4303290af6783424.mp4' }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ code: 0, data: { captions: [] } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  const result = await resolveMovieBoxDirect({
+    titles: ['The Matrix'],
+    year: '1999',
+    mediaType: 'movie',
+    fetchImpl: mockFetch,
+    proxyUrls: true,
+  });
+  assert.equal(result.sources.length, 1);
+  assert.equal(result.sources[0].label, '1080p');
+  assert.equal(called.some((c) => c.path.endsWith('/subject/download')), false);
 });
 
 test('relay /probe?deep=1 checks real stream resolution and MP4 ftyp header without leaking upstream URLs', async () => {
@@ -355,6 +413,15 @@ test('extractH5PlayHeadersFromBundle parses rotated MovieBox headers safely and 
     'x-next-gate': 'alpha\u00A0',
     'x-check-v2': 'beta\u00A0',
     'X-No-High-Risk-Restrict': '1',
+  });
+
+  const spreadTernarySample =
+    'const Ng={"x-fetc-url":"h5sec\\xA0","x-fetch-thief":"everyday\\xA0"},DS={...Ng,"x-fetch-thief1":"everyday1\\xA0"},La=(e,t={})=>{const o=r==="/wefeed-h5api-bff/subject/play"||r==="/wefeed-h5api-bff/subject/play/v2";if(o||r==="/wefeed-h5api-bff/detail"){const s=o?DS:Ng;for(const[i,a]of Object.entries(s))n.set(i,a)}},Ld="X-No-High-Risk-Restrict",FS="0"';
+  assert.deepEqual(extractH5PlayHeadersFromBundle(spreadTernarySample), {
+    'x-fetc-url': 'h5sec\u00A0',
+    'x-fetch-thief': 'everyday\u00A0',
+    'x-fetch-thief1': 'everyday1\u00A0',
+    'X-No-High-Risk-Restrict': '0',
   });
 
   assert.equal(extractH5PlayHeadersFromBundle('not a bundle'), null);
