@@ -16,5 +16,5 @@ jobs:
         run: |
           TARGET="${RENDER_RELAY_URL:-https://cinova-moviebox-relay.onrender.com}"
           NETMIRROR_TARGET="${NETMIRROR_PROXY_URL:-https://cinova-netmirror-proxy.onrender.com}"
-          curl -f -s "${TARGET%/}/health" || exit 1
-          curl -f -s "${NETMIRROR_TARGET%/}/health" || exit 1
+          curl -f -s --max-time 25 --retry 2 --retry-delay 3 --retry-all-errors "${TARGET%/}/health" || exit 1
+          curl -f -s --max-time 25 --retry 2 --retry-delay 3 --retry-all-errors "${NETMIRROR_TARGET%/}/health" || exit 1

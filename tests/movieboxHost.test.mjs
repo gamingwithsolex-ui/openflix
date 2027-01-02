@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   extractH5PlayHeadersFromBundle,
   resolveMovieBoxDirect,
+  resolveMovieBoxForTmdb,
 } from '../shared/movieboxProvider.mjs';
 import { createRelayServer } from '../relay/server.mjs';
 
@@ -546,4 +547,56 @@ test('resolveMovieBoxDirect auto-refreshes rotated H5 play headers from allowlis
   assert.equal(second.sources.length, 1);
   assert.equal(htmlFetches, 1);
   assert.equal(bundleFetches, 1);
+});
+
+test('resolveMovieBoxForTmdb retries once on transient Render 502 HTML response', async () => {
+  let relayAttempts = 0;
+  const mockFetch = async (url) => {
+    const parsed = new URL(String(url));
+    if (parsed.pathname === '/resolve') {
+      relayAttempts += 1;
+      if (relayAttempts === 1) {
+        return new Response('<!DOCTYPE html><title>502</title>', {
+          status: 502,
+          headers: { 'Content-Type': 'text/html' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          subjectId: '7976741359531216672',
+          referer: 'https://mzfi.me/',
+          sources: [
+            {
+              label: '1080p',
+              url: 'https://bcdnxw.hakunaymatata.com/resource/matrix1080.mp4?sign=ok&t=1',
+              type: 'video/mp4',
+              codec: 'h264',
+            },
+          ],
+          subtitles: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response('', { status: 404 });
+  };
+
+  const result = await resolveMovieBoxForTmdb({
+    mediaType: 'movie',
+    id: 603,
+    tmdbFetch: async () => ({
+      status: 200,
+      text: JSON.stringify({ title: 'The Matrix', release_date: '1999-03-31' }),
+    }),
+    secrets: {
+      TMDB_ACCESS_TOKEN: 'dummy',
+      MOVIEBOX_API_URL: 'https://relay.example.com',
+    },
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(relayAttempts, 2);
+  assert.equal(result.sources.length, 1);
+  assert.equal(result.sources[0].label, '1080p');
 });
