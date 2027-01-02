@@ -851,10 +851,18 @@ async function resolveFromExternalMovieBoxApi({
     if (forceRefresh) {
       resolveParams.set('refresh', '1');
     }
-    const rRes = await fetchImpl(`${cleanBase}/resolve?${resolveParams.toString()}`, {
-      headers: reqHeaders,
-      signal: controller.signal,
-    }).catch(() => null);
+    const resolveUrl = `${cleanBase}/resolve?${resolveParams.toString()}`;
+    let rRes = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      rRes = await fetchImpl(resolveUrl, {
+        headers: reqHeaders,
+        signal: controller.signal,
+      }).catch(() => null);
+      const isTransient = !rRes || [502, 503, 504].includes(rRes.status);
+      if (!isTransient || attempt === 1) break;
+      await rRes?.body?.cancel?.().catch(() => {});
+      await new Promise((r) => setTimeout(r, 400));
+    }
 
     if (rRes?.ok) {
       const rJson = await rRes.json().catch(() => null);
